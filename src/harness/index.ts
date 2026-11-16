@@ -1,0 +1,39 @@
+export type SessionRole = 'companion' | 'worker' | 'user';
+
+export interface AppTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  execute(args: Record<string, unknown>): Promise<unknown>;
+}
+
+export type HarnessEvent =
+  | { type: 'text'; text: string }
+  | { type: 'tool-start' | 'tool-end'; name: string };
+
+export interface RunResult {
+  text: string;
+}
+
+export interface ExecutionSession {
+  readonly ref: string;
+  readonly toolNames: string[];
+  run(text: string): Promise<RunResult>;
+  steer(text: string): Promise<void>;
+  abort(): Promise<void>;
+  dispose(): void;
+}
+
+export interface ExecutionFactory {
+  open(options: {
+    id: string;
+    cwd: string;
+    ref?: string;
+    appendPrompt?: string;
+    tools?: AppTool[];
+    onEvent(event: HarnessEvent): void;
+  }): Promise<ExecutionSession>;
+  readHistory(ref: string): Promise<string>;
+}
+
+export { PiFactory } from './pi.js';

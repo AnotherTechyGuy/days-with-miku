@@ -1,0 +1,161 @@
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, redactError, type AppConfig } from './config.js';
+import { companionTools, loadPersona } from './companion/index.js';
+import { PiFactory, type ExecutionFactory } from './harness/index.js';
+import { WorkService } from './work/index.js';
+import type { ConnectionInfo } from './protocol.js';
+
+function json(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(value));
+}
+
+async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new Error('请求超过 1 MiB');
+    chunks.push(chunk);
+  }
+  const value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('请求必须是 JSON 对象');
+  return value;
+}
+
+function text(input: Record<string, unknown>, key: string, fallback?: string): string {
+  const value = input[key] ?? fallback;
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} 必须为非空文本`);
+  return value;
+}
+
+function acquireLock(path: string): void {
+  if (existsSync(path)) {
+    const pid = Number(readFileSync(path, 'utf8'));
+    if (!Number.isInteger(pid) || pid < 1) throw new Error('后台锁文件异常，请核对后处理');
+    let alive = true;
+    try { process.kill(pid, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') alive = false;
+    }
+    if (alive) throw new Error('这个数据目录已有后台进程；请连接已有后台');
+    unlinkSync(path);
+  }
+  const fd = openSync(path, 'wx', 0o600);
+  try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
+}
+
+export async function startServer(config: AppConfig, factory: ExecutionFactory = new PiFactory(config)) {
+  const lockPath = resolve(config.dataDir, 'server.lock');
+  const connectionPath = resolve(config.dataDir, 'server.json');
+  acquireLock(lockPath);
+  let work: WorkService;
+  try {
+    work = new WorkService({
+      dataDir: config.dataDir, workspace: config.workspace,
+      companionPrompt: loadPersona(config.personaPath), factory, maxWorkers: config.maxWorkers,
+      formatError: error => redactError(error, config),
+    });
+    work.setCompanionTools(companionTools(work));
+  } catch (error) { unlinkSync(lockPath); throw error; }
+  const token = randomBytes(32).toString('hex');
+  const streams = new Set<ServerResponse>();
+  let closed = false;
+  const server = createServer((request, response) => {
+    void handle(request, response).catch(error => {
+      if (!response.headersSent) json(response, 400, { error: redactError(error, config) });
+      else response.destroy();
+    });
+  });
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (request.headers.authorization !== `Bearer ${token}`) return json(response, 401, { error: '需要本机连接凭据' });
+    if (request.headers.origin) return json(response, 403, { error: '此阶段仅接受本机 CLI；Web 接入需显式配置来源' });
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    if (request.method === 'GET') {
+      if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
+      if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
+      if (parts[0] === 'runs' && parts[1]) return json(response, 200, work.getRun(parts[1]));
+      if (parts[0] === 'tasks' && parts[1]) return json(response, 200, work.taskResult(parts[1]));
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'history') {
+        const offset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number(url.searchParams.get('limit') ?? 16000);
+        if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 64000) throw new Error('记录分页参数不合法');
+        const history = await work.history(parts[1]);
+        return json(response, 200, { text: history.slice(offset, offset + limit), nextOffset: Math.min(offset + limit, history.length), total: history.length });
+      }
+      if (url.pathname === '/events') {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        streams.add(response);
+        const write = (value: unknown) => {
+          if (!response.write(`data: ${JSON.stringify(value)}\n\n`)) response.destroy();
+        };
+        // Snapshot and subscription are synchronous; no awaited gap can lose a transition.
+        write({ type: 'snapshot', ...work.snapshot() });
+        const unsubscribe = work.subscribe(write);
+        const heartbeat = setInterval(() => { if (!response.write(': alive\n\n')) response.destroy(); }, 20000);
+        heartbeat.unref();
+        response.on('close', () => { unsubscribe(); clearInterval(heartbeat); streams.delete(response); });
+        return;
+      }
+    }
+    if (request.method === 'POST') {
+      const input = await body(request);
+      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', text(input, 'title', '工作 session'), text(input, 'cwd', config.workspace)));
+      if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), text(input, 'cwd', config.workspace)));
+      if (url.pathname === '/messages') {
+        const id = text(input, 'sessionId', work.companionId);
+        if (input.mode === 'steer') { await work.steer(id, text(input, 'text')); return json(response, 202, { accepted: true, mode: 'steer' }); }
+        return json(response, 202, work.submit(id, text(input, 'text')));
+      }
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'stop') {
+        work.getSession(parts[1]);
+        void work.stop(parts[1]).catch(() => { /* Run result reports cancellation errors. */ });
+        return json(response, 202, { accepted: true, message: '已请求停止；最终状态以运行记录为准' });
+      }
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'resume') return json(response, 202, work.resume(parts[1]));
+      if (url.pathname === '/shutdown') {
+        json(response, 202, { accepted: true });
+        setImmediate(() => { void close(); });
+        return;
+      }
+    }
+    json(response, 404, { error: '接口不存在' });
+  }
+
+  async function close(): Promise<void> {
+    if (closed) return;
+    closed = true;
+    for (const response of streams) response.end();
+    const stopped = new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
+    await work.close();
+    await stopped;
+    if (existsSync(connectionPath)) unlinkSync(connectionPath);
+    if (existsSync(lockPath)) unlinkSync(lockPath);
+  }
+
+  try {
+    await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('无法取得本机监听端口');
+    const connection: ConnectionInfo = { port: address.port, token, pid: process.pid };
+    writeFileSync(connectionPath, JSON.stringify(connection), { mode: 0o600 });
+    return { connection, work, close };
+  } catch (error) { await work.close(); server.close(); if (existsSync(lockPath)) unlinkSync(lockPath); throw error; }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const config = loadConfig();
+  try {
+    const app = await startServer(config);
+    console.log(`Days with Miku 后台已启动（PID ${process.pid}，仅本机）。`);
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void app.close(); });
+  } catch (error) {
+    console.error(redactError(error, config));
+    process.exitCode = 1;
+  }
+}
