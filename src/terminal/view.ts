@@ -56,7 +56,7 @@ export class TerminalView {
   update(state: TerminalState): void {
     const current = state.latest();
     this.title.lines = [bold(` Days with Miku  /  ${safeText(state.session.title)}  ·  ${state.session.role === 'companion' ? '主对话' : state.session.role === 'worker' ? 'Worker' : '工作 session'}`),
-      dim(` ${safeText(state.session.cwd)}`)];
+      ...(state.session.role === 'companion' ? [] : [dim(` ${safeText(state.session.cwd)}`)])];
     if (this.lastSession !== state.selected) {
       this.blocks.clear(); this.tui.resetTextSelection(); this.scroll.scrollToEnd(); this.lastSession = state.selected;
     }

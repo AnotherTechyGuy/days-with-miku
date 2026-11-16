@@ -56,8 +56,10 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
   let app: App | undefined;
   try {
     await until(() => factory.pending.has(a.sessionId) && factory.pending.has(b.sessionId));
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal });
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
     await until(() => app!.state.connected);
+    assert.equal(app.state.session.role, 'companion');
+    assert.doesNotMatch(screen(app), /companion-workspace/);
     assert.match(screen(app), /检查界面/);
     terminal.paste('你好，Miku\n这是尚未发送的中文草稿');
     const aEvents = factory.opened.find(opened => opened.id === a.sessionId)!;
@@ -122,7 +124,7 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     assert.equal(backend.work.taskResult(b.id).run.status, 'running');
 
     const second = new TestTerminal();
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal: second, sessionId: a.sessionId });
+    app = await openTerminal({ dataDir: config.dataDir, terminal: second, sessionId: a.sessionId });
     await until(() => app!.state.connected);
     assert.match(screen(app), /请保留现有功能/);
     assert.match(screen(app), /已停止/);
@@ -136,7 +138,7 @@ test('Pi TUI creates a worker through its list and resynchronizes on backend res
   const terminal = new TestTerminal();
   let app: App | undefined;
   try {
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal });
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
     await until(() => app!.state.connected);
     terminal.key('\x1bOQ'); terminal.key('\r');
     await until(() => screen(app!).includes('Worker 名称'));
@@ -144,7 +146,8 @@ test('Pi TUI creates a worker through its list and resynchronizes on backend res
     await until(() => screen(app!).includes('工作目标与必要背景'));
     terminal.send('检查项目\n保持已有修改');
     await until(() => screen(app!).includes('实际工作目录（直接修改'));
-    terminal.key('\r'); // Default cwd.
+    assert.doesNotMatch(screen(app), /companion-workspace/);
+    terminal.send(config.workspace); // An explicit project, never the main agent's private directory.
     await until(() => app!.state.tasks.length === 1);
     const task = app.state.tasks[0]!;
     await until(() => factory.pending.has(task.sessionId));
@@ -178,7 +181,7 @@ test('Pi TUI creates a worker through its list and resynchronizes on backend res
     factory.opened.find(item => item.id === task.sessionId)!.onEvent({ type: 'text', text: '已有实时输出' });
     await until(() => app!.state.preview(task.runId)?.text === '已有实时输出');
     await app.close();
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal: new TestTerminal(), sessionId: task.sessionId });
+    app = await openTerminal({ dataDir: config.dataDir, terminal: new TestTerminal(), sessionId: task.sessionId });
     await until(() => app!.state.connected);
     assert.match(screen(app), /已有实时输出/);
 
@@ -202,9 +205,9 @@ test('TUI queues next-turn input, continues a returned worker and shows direct r
   const backend = await startServer(config, factory), terminal = new TestTerminal();
   let app: App | undefined;
   try {
-    const task = backend.work.delegate('直接工作', '修改文档');
+    const task = backend.work.delegate('直接工作', '修改文档', config.workspace);
     await until(() => factory.pending.has(task.sessionId));
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal, sessionId: task.sessionId });
+    app = await openTerminal({ dataDir: config.dataDir, terminal, sessionId: task.sessionId });
     await until(() => app!.state.connected);
     terminal.send('/queue 完成后再检查');
     await until(() => app!.state.snapshot.runs.some(run => run.status === 'queued'));
@@ -254,7 +257,7 @@ test('TUI loads legacy records separately and preserves apply/undo without putti
   const backend = await startServer(config, factory), terminal = new TestTerminal();
   let app: App | undefined;
   try {
-    app = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, terminal });
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
     await until(() => app!.state.connected);
     assert.ok(!('files' in app.state.snapshot));
     terminal.send('/deliveries');

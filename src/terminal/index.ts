@@ -1,5 +1,6 @@
 import { CombinedAutocompleteProvider, ProcessTerminal, matchesKey, type Terminal } from '@earendil-works/pi-tui';
-import { events, request } from '../client.js';
+import { resolve } from 'node:path';
+import { events, installSource, request } from '../client.js';
 import type { MessageReceipt, ResourceInfo, RevisionDiff, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
@@ -43,7 +44,6 @@ const help = `直接输入与当前会话交流。空闲时立即处理；运行
 
 interface TerminalOptions {
   dataDir: string;
-  workspace: string;
   sessionId?: string;
   terminal?: Terminal;
   formatError?: (error: unknown) => string;
@@ -56,7 +56,7 @@ export async function openTerminal(options: TerminalOptions) {
   const view = new TerminalView(options.terminal ?? new ProcessTerminal());
   const abort = new AbortController();
   let disposed = false, sending = false, creating = false;
-  const creationDrafts = { worker: { title: '', goal: '', cwd: options.workspace }, user: { title: '', goal: '', cwd: options.workspace } };
+  const creationDrafts = { worker: { title: '', goal: '', cwd: '' }, user: { title: '', goal: '', cwd: '' } };
   let finish!: () => void;
   const closed = new Promise<void>(resolve => { finish = resolve; });
   const render = () => { if (!disposed) view.update(state); };
@@ -72,7 +72,7 @@ export async function openTerminal(options: TerminalOptions) {
   async function resources(action?: 'install' | 'remove', source?: string) {
     connected();
     if (action) message('正在修改共享资源；可继续交流。安装状态不明确时先查看 /resources，不自动重试。');
-    const info = await request<ResourceInfo>(options.dataDir, '/resources', action ? { action, source } : undefined, action ? 300000 : 15000);
+    const info = await request<ResourceInfo>(options.dataDir, '/resources', action ? { action, source: action === 'install' && source ? installSource(source) : source } : undefined, action ? 300000 : 15000);
     if (disposed) return;
     if (action) { message('共享资源已更新，后续执行加载最新配置；/resources 查看。'); return; }
     view.show('Pi 共享资源', `目录：${info.directory}\n\nMCP 配置：${info.mcpConfig}\n\n${info.packages.map(item => `- ${item.source} · ${item.installed ? '已安装' : '路径不存在'}`).join('\n') || '暂无已登记的包。也可将 SKILL.md 放入 skills/名称/，将 Pi 扩展放入 extensions/。'}\n\n安装一份，所有会话按需加载；新一轮执行读取最新配置。请在使用相关扩展的工作结束后再移除它。`);
@@ -234,9 +234,10 @@ export async function openTerminal(options: TerminalOptions) {
       const goal = role === 'worker' ? await view.prompt('工作目标与必要背景（支持多行，不限制交接格式）', draft.goal, text => { draft.goal = text; }) : undefined;
       if (role === 'worker' && !goal || disposed) return;
       draft.goal = goal ?? '';
-      const cwd = workspaceId ? options.workspace : await view.prompt('实际工作目录（直接修改文件）', draft.cwd, text => { draft.cwd = text; });
-      if (!cwd || disposed) return;
-      draft.cwd = cwd;
+      const input = workspaceId ? undefined : await view.prompt('实际工作目录（直接修改文件，必填）', draft.cwd, text => { draft.cwd = text; });
+      if ((!workspaceId && !input?.trim()) || disposed) return;
+      const cwd = input ? resolve(input) : undefined;
+      if (cwd) draft.cwd = cwd;
       connected();
       if (role === 'worker') {
         await request<TaskRecord>(options.dataDir, '/tasks', { title, goal, cwd, workspaceId });
@@ -247,7 +248,7 @@ export async function openTerminal(options: TerminalOptions) {
         if (!state.snapshot.sessions.some(item => item.id === session.id)) state.snapshot.sessions.push(session);
         select(session.id);
       }
-      creationDrafts[role] = { title: '', goal: '', cwd: options.workspace };
+      creationDrafts[role] = { title: '', goal: '', cwd: '' };
     } finally { creating = false; }
   }
 

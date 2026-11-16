@@ -18,7 +18,7 @@ export class PiFactory implements ExecutionFactory {
 
   private getRuntime(): Promise<ModelRuntime> {
     if (!this.config.model.provider || !this.config.model.model) {
-      throw new Error('尚未配置模型。请填写 .miku/config.json 中的 model.provider 和 model.model，并配置本机密钥。');
+      throw new Error(`尚未配置模型。请填写 ${resolve(this.config.dataDir, 'config.json')} 中的 model.provider 和 model.model，并配置本机密钥。`);
     }
     this.runtime ??= this.createRuntime().catch(error => { this.runtime = undefined; throw error; });
     return this.runtime;
@@ -52,7 +52,7 @@ export class PiFactory implements ExecutionFactory {
       throw new Error('找不到所配置模型。请核对 provider/model；自定义服务还需填写 baseUrl、api 与模型限制。');
     }
     if (!(await runtime.checkAuth(config.model.provider))) {
-      throw new Error('模型凭据尚未配置。请在本机设置所选环境变量或 .miku/api-key，配置后重试。');
+      throw new Error('模型凭据尚未配置。请设置配置中选定的环境变量或数据目录下的密钥文件，配置后重试。');
     }
     return runtime;
   }

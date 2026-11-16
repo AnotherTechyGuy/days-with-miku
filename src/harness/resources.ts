@@ -22,7 +22,7 @@ export class PiResources {
   readonly directory: string;
   private changing = false;
 
-  constructor(private readonly config: AppConfig) {
+  constructor(config: AppConfig) {
     this.directory = resolve(config.dataDir, 'pi');
   }
 
@@ -30,10 +30,10 @@ export class PiResources {
     mkdirSync(this.directory, { recursive: true });
     // Shared explicit installs only. Do not execute project-local resources merely
     // because an agent was asked to read a new directory.
-    const settings = SettingsManager.create(this.config.workspace, this.directory, { projectTrusted: false });
+    const settings = SettingsManager.create(this.directory, this.directory, { projectTrusted: false });
     const errors = settings.drainErrors();
     if (errors.length) throw new Error('Pi settings.json 无法读取，请检查共享资源目录中的配置。');
-    return { settings, packages: new DefaultPackageManager({ cwd: this.config.workspace, agentDir: this.directory, settingsManager: settings }) };
+    return { settings, packages: new DefaultPackageManager({ cwd: this.directory, agentDir: this.directory, settingsManager: settings }) };
   }
 
   list(): ResourceInfo {
@@ -50,11 +50,7 @@ export class PiResources {
       const { settings, packages } = this.manager();
       if (action === 'install') await packages.installAndPersist(source);
       else {
-        // Pi stores local package sources relative to agentDir. A source copied
-        // from the list must resolve there; a new path resolves in the project.
-        const listed = packages.listConfiguredPackages().some(item => item.scope === 'user' && item.source === source);
-        const remover = listed ? new DefaultPackageManager({ cwd: this.directory, agentDir: this.directory, settingsManager: settings }) : packages;
-        if (!await remover.removeAndPersist(source)) throw new Error('此来源未安装；请用 resources 查看原始来源。');
+        if (!await packages.removeAndPersist(source)) throw new Error('此来源未安装；请用 resources 查看原始来源。');
       }
       await settings.flush();
       if (settings.drainErrors().length) throw new Error('Pi 资源配置未能保存，请检查共享目录权限。');

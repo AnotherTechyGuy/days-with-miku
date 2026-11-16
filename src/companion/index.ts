@@ -19,9 +19,9 @@ export function companionTools(work: WorkService): AppTool[] {
   return [
     {
       name: 'work_delegate',
-      description: '把工作交给普通 Pi worker，立即返回标识，期间可继续交流。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 是实际执行目录，省略时使用用户项目目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',
-      parameters: schema({ title: text, goal: text, cwd: text }, ['title', 'goal']),
-      execute: async args => work.delegate(string(args, 'title'), string(args, 'goal'), args.cwd === undefined ? undefined : string(args, 'cwd')),
+      description: '把工作交给普通 Pi worker，立即返回标识，期间可继续交流。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 必须是明确的实际工作目录绝对路径；可沿用任务背景中已明确的目录，不明确时询问，不默认使用私人目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',
+      parameters: schema({ title: text, goal: text, cwd: text }),
+      execute: async args => work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd')),
     },
     {
       name: 'work_list', description: '查看委托任务的主题与状态，不自动读取全部执行细节。',

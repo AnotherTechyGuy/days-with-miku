@@ -64,7 +64,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     model: { provider: 'miku-protocol-fixture', model: 'protocol-fixture', apiKeyFile: 'api-key', baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions' as const } };
   writeFileSync(join(config.dataDir, 'api-key'), 'local-test-key-not-a-secret');
   const factory = new PiFactory(config);
-  let work = new WorkService({ dataDir: config.dataDir, workspace, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory });
+  let work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory });
   work.setCompanionTools(companionTools(work));
   try {
     const main = work.submit(work.companionId, 'DELEGATE_FIXTURE');
@@ -107,7 +107,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     await work.stop(user.id);
     assert.equal(work.getRun(cancelled.id).status, 'stopped');
     await work.close();
-    work = new WorkService({ dataDir: config.dataDir, workspace, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory, notifyCompanion: false });
+    work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory, notifyCompanion: false });
     assert.equal(work.getRun(cancelled.id).status, 'stopped');
     const resumed = work.submit(task.sessionId, 'CHECK_HISTORY');
     await work.wait(task.sessionId);

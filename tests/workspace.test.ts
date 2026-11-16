@@ -153,7 +153,7 @@ test('partially written apply is journaled; restart never replays it; explicit r
 
 test('legacy copies and file operations survive upgrade while new work uses the original directory', async () => {
   const tmp = temporary(), source = tmp.dir('project'), factory = new ControlledFactory();
-  const options = { dataDir: tmp.dir('project/.miku'), workspace: source, factory, companionPrompt: '', notifyCompanion: false };
+  const options = { dataDir: tmp.dir('project/.miku'), factory, companionPrompt: '', notifyCompanion: false };
   write(source, 'file.txt', 'base');
   const legacy = new WorkspaceManager(options.dataDir);
   const copy = await legacyWorkspace(options.dataDir, source, 'old work');
@@ -164,7 +164,7 @@ test('legacy copies and file operations survive upgrade while new work uses the 
   try {
     const operation = await work.applyRevision(revision.id);
     const shared = work.createSession('user', 'existing history', undefined, { workspaceId: copy.id });
-    const direct = work.delegate('new work', 'work');
+    const direct = work.delegate('new work', 'work', source);
     await work.send(shared.id, 'continue');
     await until(() => factory.pending.size === 2);
     assert.equal(work.getSession(direct.sessionId).cwd, source);

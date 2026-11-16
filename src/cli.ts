@@ -5,7 +5,7 @@ import { createInterface, clearLine, cursorTo } from 'node:readline';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readApiKey, redactError } from './config.js';
-import { events, request } from './client.js';
+import { events, installSource, request } from './client.js';
 import type { MessageReceipt, RunRecord, Snapshot } from './protocol.js';
 
 const config = loadConfig();
@@ -60,12 +60,13 @@ async function chat(id?: string): Promise<void> {
       const value = line.trim();
       try {
         if (value === '/quit') break;
-        if (value === '/help') console.log('运行中默认排队。/sessions  /tasks  /new 名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
+        if (value === '/help') console.log('运行中默认排队。/sessions  /tasks  /new 工作目录  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
         else if (value === '/sessions' || value === '/tasks') {
           const state = await request<Snapshot>(config.dataDir, '/snapshot');
           console.log(JSON.stringify(value === '/sessions' ? state.sessions : state.tasks.map(task => ({ ...task, status: state.runs.find(run => run.id === task.runId)?.status })), null, 2));
-        } else if (value.startsWith('/new ')) {
-          const session = await request<{ id: string }>(config.dataDir, '/sessions', { title: value.slice(5), cwd: config.workspace });
+        } else if (value === '/new') throw new Error('请使用 /new 工作目录；创建普通 session 需要明确目录。');
+        else if (value.startsWith('/new ')) {
+          const session = await request<{ id: string }>(config.dataDir, '/sessions', { title: '工作 session', cwd: resolve(value.slice(5).trim()) });
           selected = session.id; console.log(`已进入 ${selected}`);
         } else if (value.startsWith('/use ')) {
           const target = value.slice(5).trim();
@@ -99,11 +100,11 @@ try {
     case 'init': {
       const path = resolve(config.dataDir, 'config.json');
       if (existsSync(path)) { console.log(`配置已存在：${path}`); break; }
-      writeFileSync(path, JSON.stringify({ workspace: config.workspace, maxWorkers: 4, model: { provider: '', model: '', apiKeyEnv: 'MIKU_API_KEY', apiKeyFile: 'api-key' } }, null, 2), { flag: 'wx', mode: 0o600 });
+      writeFileSync(path, JSON.stringify({ maxWorkers: 4, model: { provider: '', model: '', apiKeyEnv: 'MIKU_API_KEY', apiKeyFile: 'api-key' } }, null, 2), { flag: 'wx', mode: 0o600 });
       console.log(`已创建 ${path}。填写模型；密钥存入 MIKU_API_KEY 或同目录 api-key 文件，勿提交 Git。`); break;
     }
     case 'doctor':
-      console.log(JSON.stringify({ node: process.version, dataDir: config.dataDir, workspace: config.workspace, personaExists: existsSync(config.personaPath), provider: config.model.provider || '(未配置)', model: config.model.model || '(未配置)', projectKeyPresent: Boolean(readApiKey(config)) }, null, 2)); break;
+      console.log(JSON.stringify({ node: process.version, dataDir: config.dataDir, personaExists: existsSync(config.personaPath), provider: config.model.provider || '(未配置)', model: config.model.model || '(未配置)', projectKeyPresent: Boolean(readApiKey(config)) }, null, 2)); break;
     case 'start': await start(); break;
     case 'shutdown': console.log(await request(config.dataDir, '/shutdown', {})); break;
     case 'status': console.log(JSON.stringify(await request(config.dataDir, '/snapshot'), null, 2)); break;
@@ -114,7 +115,7 @@ try {
       }
       if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('TUI 需要交互式终端；脚本请使用 message/status 或 chat --plain。');
       const { openTerminal } = await import('./terminal/index.js');
-      const terminal = await openTerminal({ dataDir: config.dataDir, workspace: config.workspace, sessionId: args[0], formatError: error => redactError(error, config) });
+      const terminal = await openTerminal({ dataDir: config.dataDir, sessionId: args[0], formatError: error => redactError(error, config) });
       await terminal.closed;
       console.log('已离开前台，后台工作继续。'); break;
     }
@@ -122,7 +123,9 @@ try {
       const state = await request<Snapshot>(config.dataDir, '/snapshot');
       console.log(await request(config.dataDir, '/messages', { sessionId: state.companionId, text: args.join(' ') })); break;
     }
-    case 'session': console.log(await request(config.dataDir, '/sessions', { title: args[0] ?? '工作 session', cwd: args[1] ?? config.workspace })); break;
+    case 'session':
+      if (!args[1]?.trim()) throw new Error('用法：session <名称> <工作目录>；工作目录必须明确指定。');
+      console.log(await request(config.dataDir, '/sessions', { title: args[0] ?? '工作 session', cwd: resolve(args[1]) })); break;
     case 'share': console.log(await request(config.dataDir, '/sessions', { workspaceId: args[0], title: args[1] ?? '协作会话' })); break;
     case 'deliveries': console.log(JSON.stringify(await request(config.dataDir, '/deliveries'), null, 2)); break;
     case 'checkpoint': console.log(await request(config.dataDir, `/sessions/${args[0]}/checkpoint`, {})); break;
@@ -132,7 +135,7 @@ try {
     case 'recover': console.log(await request(config.dataDir, `/operations/${args[0]}/recover`, { action: args[1] })); break;
     case 'resources': console.log(JSON.stringify(await request(config.dataDir, '/resources'), null, 2)); break;
     case 'install':
-    case 'uninstall': console.log(await request(config.dataDir, '/resources', { action: command === 'install' ? 'install' : 'remove', source: args.join(' ') }, 300000)); break;
+    case 'uninstall': console.log(await request(config.dataDir, '/resources', { action: command === 'install' ? 'install' : 'remove', source: command === 'install' ? installSource(args.join(' ')) : args.join(' ') }, 300000)); break;
     case 'queue':
       console.log(args.length > 1 ? await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' '), mode: 'followUp' })
         : (await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => run.sessionId === args[0] && run.status === 'queued')); break;
@@ -147,6 +150,6 @@ try {
     case 'history': console.log(JSON.stringify(await request(config.dataDir, `/sessions/${args[0]}/history?offset=${Number(args[1] ?? 0)}`), null, 2)); break;
     default:
       console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。用户运行中普通输入默认排队。');
-      console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session <名称> [工作目录] | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
+      console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session <名称> <工作目录> | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
   }
 } catch (error) { console.error(redactError(error, config)); process.exitCode = 1; }

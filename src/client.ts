@@ -8,6 +8,12 @@ export function connection(dataDir: string): ConnectionInfo {
   catch { throw new Error('后台尚未启动；请先运行 npm run cli -- start'); }
 }
 
+// A local install path belongs to the invoking terminal, not the backend cwd.
+// Sources copied from Pi's package list are passed unchanged when uninstalling.
+export function installSource(source: string): string {
+  return /^\.{1,2}([\\/]|$)/.test(source) ? resolve(source) : source;
+}
+
 export async function request<T = unknown>(dataDir: string, path: string, body?: unknown, timeoutMs = 15000): Promise<T> {
   const info = connection(dataDir);
   const response = await fetch(`http://127.0.0.1:${info.port}${path}`, {

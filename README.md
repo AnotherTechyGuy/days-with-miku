@@ -9,6 +9,7 @@
 
 - 独立常驻后台；CLI 退出不停止工作。
 - 主 Agent 默认入口、可编辑人格、非阻塞 worker 委托与结果通知。
+- 主 Agent 无需选择项目；普通 session 和 worker 创建时明确指定工作目录。个人数据位置固定，启动位置不改变身份。
 - 用户自开普通 session；普通输入、执行中插话、下一轮消息、结束后继续修改使用同一入口。
 - 独立 Pi 配置与会话；共享安装 Skill／扩展，复用 Pi 原生 MCP。普通 session 不带主身份、委托工具或长期记忆。
 - SQLite 保存产品任务与运行关系，Pi 自己保存原始会话；重启识别遗留运行并标为中断。
@@ -33,15 +34,20 @@ npm run build
 npm run cli -- init
 ```
 
-init 只在配置不存在时创建 .miku/config.json，不覆盖已有配置。所有命令默认从仓库根目录运行；MIKU_HOME 可指向另一份独立本地数据目录。
+init 只在配置不存在时创建数据目录下的 config.json，并显示实际路径，不覆盖已有配置。文中的 npm 命令从安装目录运行；也可在任意目录通过 `node "安装目录/dist/cli.js" ...` 调用，Miku 的身份与数据位置不会随启动目录变化。
+
+默认用户数据位置：Windows 为 `%LOCALAPPDATA%/Days with Miku`，macOS 为 `~/Library/Application Support/Days with Miku`，Linux 为 `$XDG_DATA_HOME/days-with-miku`（未设置时使用 `~/.local/share/days-with-miku`）。首次使用在这个位置的 `data-directory` 文件登记固定的绝对路径。
+
+升级时，若这里还没有数据，会识别安装目录原有的 `.miku` 并登记其绝对路径，继续原地使用配置、历史、共享扩展和旧工作资料；不搬数据库，不改写历史路径。此后从哪里启动都使用同一位置。**已登记的旧 `.miku` 仍是实际数据，请保留它。** 找不到已登记目录时明确报错，不静默创建另一个空白身份。已有用户数据优先，不自动合并多份记录。其他旧数据目录可用 `MIKU_HOME` 显式指定。
+
+`MIKU_HOME` 优先于默认登记，必须是绝对路径，适合自定义数据位置；设置它不会覆盖默认登记。运行 `npm run cli -- doctor` 查看实际 dataDir。项目目录与个人数据目录是两回事，创建工作 session 或 worker 时再指定项目。
 
 ## 配置模型
 
-编辑 .miku/config.json，指定实际工作目录、服务商和模型。字段含义如下；没有暗中预选的远程模型。
+编辑 init 显示的 config.json，指定服务商和模型，无需指定工作项目。旧配置中的 workspace 字段会保留，但不再参与运行。字段含义如下；没有暗中预选的远程模型。
 
 ```json
 {
-  "workspace": "X:/path/to/isolated-test-project",
   "maxWorkers": 4,
   "model": {
     "provider": "YOUR_PROVIDER",
@@ -52,7 +58,7 @@ init 只在配置不存在时创建 .miku/config.json，不覆盖已有配置。
 }
 ```
 
-在本机设置 MIKU_API_KEY，或把密钥单独写入 .miku/api-key 文件。环境变量优先；apiKeyFile 相对本地数据目录解析。不要把密钥写进已跟踪文件或发送到聊天里。doctor 仅显示凭据是否存在，不显示内容。
+在本机设置 MIKU_API_KEY，或把密钥单独写入数据目录下的 api-key 文件。环境变量优先；apiKeyFile 相对本地数据目录解析。不要把密钥写进已跟踪文件或发送到聊天里。doctor 仅显示凭据是否存在，不显示内容。
 
 使用 Pi 内置提供商时填入其准确 provider 和 model。自定义兼容服务额外填写 baseUrl 和 api，例如：
 
@@ -70,7 +76,7 @@ init 只在配置不存在时创建 .miku/config.json，不覆盖已有配置。
 
 将此对象放入配置的 model 字段，替换示例地址和模型，并按服务的实际限制填写 contextWindow、maxTokens。支持的协议值见 src/config.ts；兼容服务仍需实际试跑，不能仅凭协议名称认定完整兼容。自定义模型尚未配置价格，SDK 中的零价格占位不能当成实际费用。
 
-人格默认位于 personas/miku.md，可直接编辑，或通过配置 personaPath 指向自己的文件。修改模型、人格或配置后重启后台生效；shutdown 会中断仍在执行的工作，后续需核对并继续。
+人格默认位于安装目录的 personas/miku.md，可直接编辑，或通过配置 personaPath 指向自己的文件；相对路径按安装目录解析，不随启动目录变化，也可以填写绝对路径。修改模型、人格或配置后重启后台生效；shutdown 会中断仍在执行的工作，后续需核对并继续。
 
 ```powershell
 npm run cli -- doctor
@@ -78,13 +84,13 @@ npm run cli -- start
 npm run cli -- chat
 ```
 
-start 启动隐藏的独立后台进程，日志在 .miku/server.log。开发时也可以在单独终端运行 npm run dev；该终端退出会结束它所持有的后台。
+start 启动隐藏的独立后台进程，日志在数据目录下的 server.log。开发时也可以在单独终端运行 npm run dev；该终端退出会结束它所持有的后台。
 
 `chat` 在交互式终端默认打开 TUI，也可显式运行 `npm run cli -- tui`。`chat --plain` 使用基础文本交互；非交互输入自动使用文本模式。升级前已有后台进程时，请在适当时机 `shutdown` 后再 `start`，避免新界面连接旧接口；关闭后台会中断仍在运行的工作。
 
 ## 使用
 
-在主对话中自然交代工作，由主 Agent 决定委托。执行中可以继续交流或交代新任务。
+主对话直接进入 Miku，不需要选择工作文件夹，界面不显示私人运行目录。她保留完整 Harness，系统自动提供执行需要的私人目录。在主对话中自然交代工作，由主 Agent 决定委托；创建 worker 时必须明确传入实际目录。已有任务背景明确时可直接沿用，信息不足时再询问，调研任务也应明确资料或输出位置。执行中可以继续交流或交代新任务。
 
 TUI 默认显示对话区、紧凑 Worker 列表和输入区。F2 展开 Worker 列表，可新建、进入会话、查看结果、追加要求、停止或继续；F3 打开会话列表，F4 返回主 Agent，F5 查看任务结果，F1 查看帮助。列表用上下方向键和 Enter 操作，Esc 返回。终端高度不足时收起紧凑列表，F2 仍可使用。
 
@@ -95,7 +101,7 @@ Enter 发送，Ctrl+J 换行；支持 Shift+Enter 的终端也可用它换行。
 | 命令 | 行为 |
 | --- | --- |
 | /sessions、/tasks | TUI 打开会话／Worker 选择列表；文本模式打印记录 |
-| /new [名称] | TUI 填写名称与目录，创建普通用户 session；文本模式用 /new 名称及默认目录 |
+| /new [名称] | TUI 填写名称与必填工作目录，创建普通用户 session；文本模式改用 /new 工作目录 |
 | /worker [名称] | TUI 填写工作目标与目录，创建后台 Worker；也可由主 Agent 自然委托 |
 | /use ID、/main | 切换会话或回到主 Agent |
 | 普通输入 | 运行中默认排队；空闲、结束或停止后沿用原会话立即开始 |
@@ -132,11 +138,13 @@ npm run cli -- shutdown
 
 history 默认读取前 16000 个字符，返回 nextOffset；可将 offset 作为第三个参数继续读取。会话、运行、任务 ID 含义不同，status 可以查看关联。
 
+`session 名称 工作目录` 的目录参数必填。TUI 创建表单不预选目录；目录输入明确填写后，相对路径按该终端的启动目录解析再发给后台。HTTP `/sessions`、`/tasks` 与主 Agent 的委托工具要求绝对路径，缺失时不回退到后台目录。继续已有会话、选择已有历史副本时沿用已保存的实际路径。
+
 纯文本聊天中也可用 `/queue` 查看待发送记录、`/guide 消息ID` 立即引导、`/cancel 消息ID` 取消。
 
 ## Skill、扩展与 MCP
 
-资源放在 `.miku/pi`（自定义 MIKU_HOME 时为其下的 pi 目录）。同一个后台只安装一份，主 Agent、worker 和普通 session 分别加载；共享安装不共享会话状态或长期记忆。不会自动读取电脑上其他 Pi 的全局配置。当前只加载这一共享目录中显式安装的资源，不自动信任各工作目录的 `.pi` 可执行扩展、配置或 MCP。
+资源放在固定数据目录的 `pi/` 下，升级保留旧数据时仍是原 `.miku/pi`。同一个后台只安装一份，主 Agent、worker 和普通 session 分别加载；共享安装不共享会话状态或长期记忆。不会自动读取电脑上其他 Pi 的全局配置。当前只加载这一共享目录中显式安装的资源，不自动信任各工作目录的 `.pi` 可执行扩展、配置或 MCP。
 
 ```powershell
 npm run cli -- resources
@@ -145,12 +153,13 @@ npm run cli -- install "npm:PACKAGE_NAME"
 npm run cli -- uninstall "SOURCE_FROM_RESOURCES"
 ```
 
-来源支持 Pi 的本地路径、npm 包和 Git 来源。相对安装路径按配置的 workspace 解析，包列表中的本地来源由 Pi 按共享资源目录保存；可直接复制列表中的来源来卸载。也可以把普通 Skill 放进 `.miku/pi/skills/名称/SKILL.md`，把扩展放进 `.miku/pi/extensions/`。Skill 沿用 Pi 的按需读取，也支持 `/skill:名称`；提示模板与扩展文本命令交给 Pi。包依赖由 Pi 管理，不为 worker 复制安装目录。安装／移除后下一轮执行读取最新资源；请等使用相关扩展的工作结束再移除。安装请求超时或断线时先检查 resources，不自动重复安装。
+来源支持 Pi 的本地路径、npm 包和 Git 来源。本地包使用绝对路径，或在 CLI／TUI 中输入以 `./`、`../` 开头的路径，由前端按启动目录解析；后台包管理统一以共享资源目录为基准，不依赖任何项目。包列表中的本地来源由 Pi 按共享资源目录保存，可直接复制来卸载。也可以把普通 Skill 放进数据目录的 `pi/skills/名称/SKILL.md`，把扩展放进 `pi/extensions/`。Skill 沿用 Pi 的按需读取，也支持 `/skill:名称`；提示模板与扩展文本命令交给 Pi。包依赖由 Pi 管理，不为 worker 复制安装目录。安装／移除后下一轮执行读取最新资源；请等使用相关扩展的工作结束再移除。安装请求超时或断线时先检查 resources，不自动重复安装。
 
-MCP 直接使用 Pi 的 `.miku/pi/mcp.json` 格式，也可使用随依赖安装的 Pi CLI 管理它。在仓库根目录运行（自定义 MIKU_HOME 时替换目录）：
+MCP 直接使用数据目录下的 `pi/mcp.json`，也可使用随依赖安装的 Pi CLI 管理它。在安装目录运行，先从 doctor 取得实际路径：
 
 ```powershell
-$env:PI_CODING_AGENT_DIR = (Resolve-Path ".miku/pi").Path
+$mikuData = (node ./dist/cli.js doctor | ConvertFrom-Json).dataDir
+$env:PI_CODING_AGENT_DIR = Join-Path $mikuData "pi"
 npx --no-install pi mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem "X:/path/to/project"
 npx --no-install pi mcp list
 npx --no-install pi mcp remove filesystem
@@ -199,18 +208,20 @@ npm run cli -- share WORKSPACE_ID "继续已有副本"
 
 ## 本地数据与边界
 
+下表路径均相对于 doctor 显示的 dataDir；用户位置的 data-directory 只登记这个实际路径。
+
 | 位置 | 内容 |
 | --- | --- |
-| .miku/config.json、api-key | 本机配置与可选凭据 |
-| .miku/work.sqlite | 普通工作只使用 session／运行／任务表；显式访问历史文件功能时才打开副本／文件版本／操作日志表 |
-| .miku/sessions/ | Pi 原始 JSONL 工作记录 |
-| .miku/pi/ | 本项目专用的 Pi 模型与认证状态，不加载宿主全局目录 |
-| .miku/companion-workspace/ | 主 Agent 的独立默认工作目录 |
-| .miku/workspaces/ | 旧版本留下的副本；现有会话可能仍指向这里 |
-| .miku/file-versions/ | 旧文件内容版本；新直接执行不自动生成 |
-| .miku/server.json、server.lock | 本机接口连接凭据与进程归属 |
+| config.json、api-key | 本机配置与可选凭据 |
+| work.sqlite | 普通工作只使用 session／运行／任务表；显式访问历史文件功能时才打开副本／文件版本／操作日志表 |
+| sessions/ | Pi 原始 JSONL 工作记录 |
+| pi/ | 共享 Pi 资源、模型与认证状态，不加载宿主全局目录 |
+| companion-workspace/ | 主 Agent 的独立默认工作目录 |
+| workspaces/ | 旧版本留下的副本；现有会话可能仍指向这里 |
+| file-versions/ | 旧文件内容版本；新直接执行不自动生成 |
+| server.json、server.lock | 本机接口连接凭据与进程归属 |
 
-上述数据全部被 Git 忽略；本机凭据、JSONL 记录、SQLite 文件、构建产物与日志也有忽略规则。仓库内临时放置的用户项目和导出记录可使用根目录的 workspaces/、transcripts/，配置示例 miku.example.json 仍纳入版本管理。自定义 MIKU_HOME 优先放在仓库外；若另选仓库内目录，应把该整个目录加入本地忽略规则，避免其他状态文件进入提交。worker 的工具仍具有当前系统用户的实际权限；本阶段的资源加载隔离不等于操作系统沙箱。允许应用使用什么目录和工具，须与实际交代的工作一致。
+新安装数据位于仓库外，升级保留的 .miku 仍被 Git 忽略；本机凭据、JSONL 记录、SQLite 文件、构建产物与日志也有忽略规则。仓库内临时放置的用户项目和导出记录可使用根目录的 workspaces/、transcripts/，配置示例 miku.example.json 仍纳入版本管理。自定义 MIKU_HOME 优先放在仓库外；若另选仓库内目录，应把该整个目录加入本地忽略规则，避免其他状态文件进入提交。worker 的工具仍具有当前系统用户的实际权限；本阶段的资源加载隔离不等于操作系统沙箱。允许应用使用什么目录和工具，须与实际交代的工作一致。
 
 HTTP 只监听 127.0.0.1，要求本机连接令牌；当前拒绝带 Origin 的浏览器请求。Web 界面接入时再明确配置同源连接，不直接开放任意来源。
 

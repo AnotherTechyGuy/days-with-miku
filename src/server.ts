@@ -55,7 +55,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   let work: WorkService;
   try {
     work = new WorkService({
-      dataDir: config.dataDir, workspace: config.workspace,
+      dataDir: config.dataDir,
       companionPrompt: loadPersona(config.personaPath), factory, maxWorkers: config.maxWorkers,
       formatError: error => redactError(error, config),
     });
@@ -114,8 +114,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         return json(response, 200, await resources.change(input.action, text(input, 'source')));
       }
       const workspaceId = input.workspaceId === undefined ? undefined : text(input, 'workspaceId');
-      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', text(input, 'title', '工作 session'), text(input, 'cwd', config.workspace), { workspaceId }));
-      if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), text(input, 'cwd', config.workspace), { workspaceId }));
+      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', text(input, 'title', '工作 session'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
+      if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'checkpoint') return json(response, 201, await work.checkpoint(parts[1]));
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'apply') return json(response, 200, await work.applyRevision(parts[1]));
       if (parts[0] === 'operations' && parts[1] && parts[2] === 'undo') return json(response, 200, await work.undoOperation(parts[1]));

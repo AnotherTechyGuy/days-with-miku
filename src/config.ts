@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface ModelConfig {
@@ -15,13 +16,40 @@ export interface ModelConfig {
 
 export interface AppConfig {
   dataDir: string;
-  workspace: string;
   personaPath: string;
   model: ModelConfig;
   maxWorkers: number;
 }
 
-export function loadConfig(dataDir = process.env.MIKU_HOME ?? resolve('.miku')): AppConfig {
+const installationDir = fileURLToPath(new URL('../', import.meta.url));
+
+export function userDataDir(): string {
+  if (process.platform === 'win32') return resolve(process.env.LOCALAPPDATA || resolve(homedir(), 'AppData', 'Local'), 'Days with Miku');
+  if (process.platform === 'darwin') return resolve(homedir(), 'Library', 'Application Support', 'Days with Miku');
+  return resolve(process.env.XDG_DATA_HOME || resolve(homedir(), '.local', 'share'), 'days-with-miku');
+}
+
+// One stable location record, not a data migration framework. Existing SQLite,
+// Pi refs, package paths and legacy workspaces stay at their original paths.
+export function defaultDataDir(root = userDataDir(), legacy = resolve(installationDir, '.miku')): string {
+  root = resolve(root); legacy = resolve(legacy);
+  const location = resolve(root, 'data-directory');
+  if (!existsSync(location)) {
+    mkdirSync(root, { recursive: true });
+    const directory = readdirSync(root).length === 0 && existsSync(legacy) && readdirSync(legacy).length > 0 ? legacy : root;
+    try { writeFileSync(location, directory + '\n', { flag: 'wx', mode: 0o600 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
+  const directory = readFileSync(location, 'utf8').trim();
+  if (!isAbsolute(directory) || !existsSync(directory) || !statSync(directory).isDirectory()) {
+    throw new Error(`已登记的 Miku 数据目录不可用；请检查 ${location}，不会自动创建空白身份。`);
+  }
+  return directory;
+}
+
+export function loadConfig(dataDir?: string): AppConfig {
+  dataDir ??= process.env.MIKU_HOME ?? defaultDataDir();
+  if (!dataDir.trim() || !isAbsolute(dataDir)) throw new Error('MIKU_HOME／数据目录必须为绝对路径');
   dataDir = resolve(dataDir);
   mkdirSync(dataDir, { recursive: true });
   const path = resolve(dataDir, 'config.json');
@@ -29,7 +57,7 @@ export function loadConfig(dataDir = process.env.MIKU_HOME ?? resolve('.miku')):
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('config.json 必须是对象');
   const model = input.model ?? {};
   if (typeof model !== 'object' || Array.isArray(model)) throw new Error('model 必须是对象');
-  for (const key of ['workspace', 'personaPath']) {
+  for (const key of ['personaPath']) {
     if (input[key] !== undefined && typeof input[key] !== 'string') throw new Error(`${key} 必须是字符串`);
   }
   for (const key of ['provider', 'model', 'apiKeyEnv', 'apiKeyFile', 'baseUrl', 'api']) {
@@ -43,8 +71,8 @@ export function loadConfig(dataDir = process.env.MIKU_HOME ?? resolve('.miku')):
   }
   return {
     dataDir,
-    workspace: resolve(input.workspace ?? process.cwd()),
-    personaPath: resolve(input.personaPath ?? fileURLToPath(new URL('../personas/miku.md', import.meta.url))),
+    // Old workspace remains in the user's file but no longer chooses task cwd.
+    personaPath: resolve(installationDir, input.personaPath ?? 'personas/miku.md'),
     model: { provider: '', model: '', ...model },
     maxWorkers,
   };

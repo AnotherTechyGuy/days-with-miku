@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { AppTool, ExecutionFactory, ExecutionSession, SessionRole } from '../harness/index.js';
 import { workspacePath, WorkspaceManager } from '../workspace/index.js';
 import { WorkStore } from './store.js';
@@ -21,7 +21,6 @@ interface ActiveRun {
 
 interface WorkOptions {
   dataDir: string;
-  workspace: string;
   companionPrompt: string;
   factory: ExecutionFactory;
   maxWorkers?: number;
@@ -94,13 +93,15 @@ export class WorkService {
     return record;
   }
 
-  createSession(role: SessionRole, title: string, cwd = this.options.workspace, options: { workspaceId?: string } = {}): SessionRecord {
+  createSession(role: SessionRole, title: string, cwd?: string, options: { workspaceId?: string } = {}): SessionRecord {
     if (this.closing) throw new Error('后台正在关闭');
     // workspaceId only reopens an existing legacy copy. New sessions use cwd directly.
     const workspace = options.workspaceId ? this.getFiles().get(options.workspaceId) : undefined;
     if (workspace && workspace.status !== 'ready') throw new Error('历史副本尚未准备完成；请先核对其已有文件，不自动重建');
+    const directory = workspace?.cwd ?? cwd;
+    if (!directory?.trim() || !isAbsolute(directory)) throw new Error('请明确指定工作目录的绝对路径');
     const session: SessionRecord = {
-      id: randomUUID(), role, title, cwd: workspacePath(workspace?.cwd ?? cwd), workspaceId: workspace?.id, createdAt: new Date().toISOString(),
+      id: randomUUID(), role, title, cwd: workspacePath(directory), workspaceId: workspace?.id, createdAt: new Date().toISOString(),
     };
     this.store.saveSession(session);
     this.emit({ type: 'session', sessionId: session.id });
@@ -142,9 +143,11 @@ export class WorkService {
     this.emit({ type: 'run', sessionId, runId: run.id });
   }
 
-  delegate(title: string, goal: string, cwd = this.options.workspace, options: { workspaceId?: string } = {}): TaskRecord {
+  delegate(title: string, goal: string, cwd?: string, options: { workspaceId?: string } = {}): TaskRecord {
     if (!title.trim() || !goal.trim()) throw new Error('任务名称和目标不能为空');
-    const target = options.workspaceId ? this.getFiles().get(options.workspaceId).cwd : workspacePath(cwd);
+    const directory = options.workspaceId ? this.getFiles().get(options.workspaceId).cwd : cwd;
+    if (!directory?.trim() || !isAbsolute(directory)) throw new Error('请明确指定工作目录的绝对路径');
+    const target = workspacePath(directory);
     this.checkCapacity({ id: '', role: 'worker', title, cwd: target, createdAt: '' });
     const session = this.createSession('worker', title, cwd, options);
     const run = this.submit(session.id, goal, 'delegation');
@@ -309,7 +312,7 @@ export class WorkService {
       active.handle = await this.options.factory.open({
         id: session.id, cwd: session.cwd, ref: session.ref,
         appendPrompt: session.role === 'companion'
-          ? `${this.options.companionPrompt}\n用户默认工作目录：${this.options.workspace}\n你的当前目录是独立个人工作目录；worker 默认直接操作用户项目目录，文件修改直接生效。通过任务分工和追加消息协调，执行返回不等于已验证。仅在明确要求时创建 worktree。\n${collaboration}`
+          ? `${this.options.companionPrompt}\n你是用户的个人 Agent，不绑定某个项目；当前目录是系统提供的私人目录。创建 worker 时必须明确指定实际工作目录：从已明确的任务背景或已有会话取得，缺少必要信息时再询问用户，不把私人目录当作默认项目。调研等任务也需要明确材料或输出目录。通过任务分工和追加消息协调，执行返回不等于已验证。仅在明确要求时创建 worktree。\n${collaboration}`
           : collaboration,
         tools: session.role === 'companion' ? this.companionTools : [],
         onEvent: event => {

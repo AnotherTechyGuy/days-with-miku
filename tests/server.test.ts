@@ -18,6 +18,16 @@ test('local API requires authentication; disconnecting a frontend does not cance
     assert.equal((await fetch(url + '/snapshot')).status, 401);
     assert.equal((await fetch(url + '/snapshot', { headers: { Authorization: `Bearer ${app.connection.token}`, Origin: 'https://example.com' } })).status, 403);
     await until(() => snapshots === 1);
+    const main = app.work.getSession(app.work.companionId);
+    assert.notEqual(main.cwd, config.workspace);
+    assert.equal(app.work.snapshot().sessions.length, 1);
+    await assert.rejects(request(config.dataDir, '/sessions', { title: 'missing directory' }), /cwd/);
+    await assert.rejects(request(config.dataDir, '/tasks', { title: 'missing directory', goal: 'work' }), /cwd/);
+    await assert.rejects(request(config.dataDir, '/sessions', { title: 'relative directory', cwd: '.' }), /绝对路径/);
+    await assert.rejects(request(config.dataDir, '/tasks', { title: 'relative directory', goal: 'work', cwd: '.' }), /绝对路径/);
+    assert.throws(() => app.work.createSession('user', 'missing directory'), /明确指定/);
+    assert.throws(() => app.work.delegate('missing directory', 'work'), /明确指定/);
+    assert.equal(app.work.snapshot().sessions.length, 1);
     const session = await request<SessionRecord>(config.dataDir, '/sessions', { title: 'direct', cwd: config.workspace });
     const run = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: session.id, text: 'work' });
     await until(() => factory.pending.has(session.id));

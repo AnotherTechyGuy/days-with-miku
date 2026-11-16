@@ -98,9 +98,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   const address = model.address(); assert.ok(address && typeof address !== 'string');
   config.model.baseUrl = `http://127.0.0.1:${address.port}/v1`;
   const factory = new PiFactory(config);
-  const work = new WorkService({ dataDir: config.dataDir, workspace, companionPrompt: 'MAIN_ONLY', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'MAIN_ONLY', factory, notifyCompanion: false });
   try {
-    const tasks = [work.delegate('one', 'USE_RESOURCES'), work.delegate('two', 'USE_RESOURCES')];
+    const tasks = [work.delegate('one', 'USE_RESOURCES', workspace), work.delegate('two', 'USE_RESOURCES', workspace)];
     await Promise.all(tasks.map(item => work.wait(item.sessionId)));
     for (const task of tasks) {
       const run = work.taskResult(task.id).run;

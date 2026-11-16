@@ -10,7 +10,7 @@ import { ControlledFactory, temporary, until } from './helpers.js';
 
 test('two workers do not block conversation; steering and stopping are session-specific', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: 'main identity', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: 'main identity', factory, notifyCompanion: false });
   work.setCompanionTools(companionTools(work));
   try {
     const first = work.delegate('first', 'long first', tmp.dir('first'));
@@ -42,11 +42,11 @@ test('two workers do not block conversation; steering and stopping are session-s
 test('workers and user sessions share actual files, including overlapping directories, without copies or checkpoints', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const project = tmp.dir('project'), state = tmp.dir('state');
-  const work = new WorkService({ dataDir: state, workspace: project, companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: state, companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const a = work.delegate('one', 'work');
-    const b = work.delegate('two', 'work');
-    const user = work.createSession('user', 'direct');
+    const a = work.delegate('one', 'work', tmp.dir('project'));
+    const b = work.delegate('two', 'work', tmp.dir('project'));
+    const user = work.createSession('user', 'direct', tmp.dir('project'));
     const nested = work.createSession('user', 'nested', tmp.dir('project/nested'));
     await work.send(user.id, 'work'); await work.send(nested.id, 'work');
     await until(() => factory.pending.size === 4);
@@ -71,7 +71,7 @@ test('workers and user sessions share actual files, including overlapping direct
 
 test('completed workers coalesce into one idle-time notice without dumping their logs', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory });
   try {
     const first = work.delegate('first', 'do first', tmp.dir('first'));
     const second = work.delegate('second', 'do second', tmp.dir('second'));
@@ -93,7 +93,7 @@ test('completed workers coalesce into one idle-time notice without dumping their
 
 test('backend shutdown records interruption, retains stopped state and requires explicit continuation', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const options = { dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false };
+  const options = { dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false };
   let work = new WorkService(options);
   try {
     const stopped = work.delegate('stopped', 'original', tmp.dir('first'));
@@ -120,11 +120,11 @@ test('backend shutdown records interruption, retains stopped state and requires 
 
 test('execution errors remain failures and do not create duplicate terminal events', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   let terminal = 0;
   work.subscribe(event => { if (event.type === 'run' && event.runId && work.getRun(event.runId).status !== 'running') terminal++; });
   try {
-    const task = work.delegate('failure', 'work');
+    const task = work.delegate('failure', 'work', tmp.dir('project'));
     await until(() => factory.pending.has(task.sessionId));
     factory.pending.get(task.sessionId)!.reject(new Error('provider failed'));
     await work.wait(task.sessionId);
@@ -138,9 +138,9 @@ test('execution errors remain failures and do not create duplicate terminal even
 
 test('stopping before the first prompt does not persist a nonexistent conversation reference', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const task = work.delegate('stop immediately', 'original');
+    const task = work.delegate('stop immediately', 'original', tmp.dir('project'));
     await work.stop(task.sessionId);
     assert.equal(work.taskResult(task.id).run.status, 'stopped');
     assert.equal(work.getSession(task.sessionId).ref, undefined);
@@ -156,9 +156,9 @@ test('a failed initial steering delivery aborts the already-started execution be
   const tmp = temporary(), factory = new ControlledFactory();
   const originalOpen = factory.open.bind(factory);
   factory.open = async options => ({ ...await originalOpen(options), steer: async () => { throw new Error('steering failed'); } });
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const task = work.delegate('queued steering', 'work');
+    const task = work.delegate('queued steering', 'work', tmp.dir('project'));
     await work.send(task.sessionId, 'new requirement before initialization', 'steer');
     await work.wait(task.sessionId);
     assert.equal(work.taskResult(task.id).run.status, 'failed');
@@ -174,9 +174,9 @@ test('steering keeps arrival order across session initialization', async () => {
   factory.open = options => new Promise((resolve, reject) => {
     void originalOpen(options).then(handle => { ready = () => resolve(handle); }, reject);
   });
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const task = work.delegate('initialization', 'work');
+    const task = work.delegate('initialization', 'work', tmp.dir('project'));
     await until(() => Boolean(ready));
     await work.send(task.sessionId, 'first update', 'steer');
     ready!();
@@ -191,9 +191,9 @@ test('steering keeps arrival order across session initialization', async () => {
 
 test('one message entry steers, queues FIFO, and continues completed workers in the same Pi history', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const task = work.delegate('work', 'first');
+    const task = work.delegate('work', 'first', tmp.dir('project'));
     await until(() => factory.pending.has(task.sessionId));
     const ref = work.getSession(task.sessionId).ref;
     const update = await work.send(task.sessionId, 'keep existing changes', 'steer');
@@ -233,10 +233,10 @@ test('one message entry steers, queues FIFO, and continues completed workers in 
 
 test('stop and backend restart preserve queued text without automatically executing it', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const options = { dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false };
+  const options = { dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false };
   let work = new WorkService(options);
   try {
-    const session = work.createSession('user', 'work');
+    const session = work.createSession('user', 'work', tmp.dir('project'));
     await work.send(session.id, 'first');
     const queued = await work.send(session.id, 'do not run after stop', 'followUp');
     await work.stop(session.id);
@@ -273,9 +273,9 @@ test('input arriving at the end of execution starts a subsequent turn instead of
   const gate = new Promise<void>(resolve => { release = resolve; });
   const original = factory.open.bind(factory);
   factory.open = async options => ({ ...await original(options), steer: async () => { delivering = true; await gate; return false; } });
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const session = work.createSession('user', 'race');
+    const session = work.createSession('user', 'race', tmp.dir('project'));
     await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
     const receipt = work.send(session.id, 'late requirement', 'steer');
@@ -295,9 +295,9 @@ test('stopping during a late steering delivery cannot start a hidden follow-up',
   const gate = new Promise<void>(resolve => { release = resolve; });
   const original = factory.open.bind(factory);
   factory.open = async options => ({ ...await original(options), steer: async () => { delivering = true; await gate; return false; } });
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const session = work.createSession('user', 'stop race');
+    const session = work.createSession('user', 'stop race', tmp.dir('project'));
     await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
     const delivery = assert.rejects(work.send(session.id, 'late message', 'steer'), /停止/);
@@ -312,9 +312,9 @@ test('stopping during a late steering delivery cannot start a hidden follow-up',
 
 test('user input queues by default; promoting or cancelling a queued message cannot execute it twice', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const session = work.createSession('user', 'queue');
+    const session = work.createSession('user', 'queue', tmp.dir('project'));
     const first = await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
     const second = await work.send(session.id, 'change now');
@@ -322,7 +322,7 @@ test('user input queues by default; promoting or cancelling a queued message can
     const fourth = await work.send(session.id, 'next turn');
     assert.equal(second.delivery, 'queued');
     assert.equal(factory.steering.length, 0);
-    const other = work.createSession('user', 'other');
+    const other = work.createSession('user', 'other', tmp.dir('project'));
     await assert.rejects(work.send(other.id, { queuedRunId: second.runId }, 'steer'), /当前会话/);
     assert.throws(() => work.cancelQueued(other.id, third.runId), /此会话/);
     await Promise.all([work.send(session.id, { queuedRunId: second.runId }, 'steer'), work.send(session.id, { queuedRunId: second.runId }, 'steer')]);
@@ -347,9 +347,9 @@ test('a promoted message falling past the execution boundary keeps its original 
   const gate = new Promise<void>(resolve => { release = resolve; });
   const original = factory.open.bind(factory);
   factory.open = async options => ({ ...await original(options), steer: async () => { delivering = true; await gate; return false; } });
-  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
-    const session = work.createSession('user', 'race');
+    const session = work.createSession('user', 'race', tmp.dir('project'));
     await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
     const queued = await work.send(session.id, 'late update');

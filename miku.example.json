@@ -1,5 +1,4 @@
 {
-  "workspace": "X:/path/to/your/workspace",
   "maxWorkers": 4,
   "model": {
     "provider": "your-provider",
