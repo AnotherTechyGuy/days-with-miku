@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.miku/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
