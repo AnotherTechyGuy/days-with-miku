@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import type { ConnectionInfo } from './protocol.js';
+import type { ConnectionInfo, ServerEvent } from './protocol.js';
 
 export function connection(dataDir: string): ConnectionInfo {
   try { return JSON.parse(readFileSync(resolve(dataDir, 'server.json'), 'utf8')); }
@@ -21,7 +21,8 @@ export async function request<T = unknown>(dataDir: string, path: string, body?:
   return result;
 }
 
-export async function events(dataDir: string, receive: (event: Record<string, unknown>) => void, signal: AbortSignal): Promise<void> {
+export async function events(dataDir: string, receive: (event: ServerEvent) => void, signal: AbortSignal,
+  onConnection?: (connected: boolean) => void): Promise<void> {
   while (!signal.aborted) {
     try {
       const info = connection(dataDir);
@@ -37,11 +38,16 @@ export async function events(dataDir: string, receive: (event: Record<string, un
           let end: number;
           while ((end = buffer.indexOf('\n\n')) >= 0) {
             const message = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-            if (message.startsWith('data: ')) receive(JSON.parse(message.slice(6)));
+            if (message.startsWith('data: ')) {
+              const event = JSON.parse(message.slice(6)) as ServerEvent;
+              receive(event);
+              if (event.type === 'snapshot') onConnection?.(true);
+            }
           }
         }
       } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
     } catch { if (signal.aborted) break; }
+    if (!signal.aborted) onConnection?.(false);
     await setTimeout(750, undefined, { signal }).catch(() => {});
   }
 }

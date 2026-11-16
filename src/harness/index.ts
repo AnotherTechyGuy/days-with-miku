@@ -17,9 +17,9 @@ export interface RunResult {
 
 export interface ExecutionSession {
   readonly ref: string;
-  readonly toolNames: string[];
   run(text: string): Promise<RunResult>;
-  steer(text: string): Promise<void>;
+  /** False means execution has already ended; the caller can start a subsequent turn. */
+  steer(text: string): Promise<boolean>;
   abort(): Promise<void>;
   dispose(): void;
 }

@@ -6,10 +6,14 @@ export interface SessionRecord {
   title: string;
   cwd: string;
   ref?: string;
+  workspaceId?: string;
   createdAt: string;
 }
 
-export type RunStatus = 'running' | 'returned' | 'failed' | 'stopped' | 'interrupted';
+export type RunStatus = 'queued' | 'running' | 'returned' | 'failed' | 'stopped' | 'interrupted';
+
+export type MessageMode = 'steer' | 'followUp';
+export interface MessageReceipt { runId: string; delivery: 'started' | 'steering' | 'queued'; }
 
 export interface RunRecord {
   id: string;
@@ -23,6 +27,8 @@ export interface RunRecord {
   error?: string;
   directives: string[];
   stopRequested?: boolean;
+  revisionId?: string;
+  deliveryError?: string;
 }
 
 export interface TaskRecord {
@@ -41,6 +47,14 @@ export interface WorkSnapshot {
   tasks: TaskRecord[];
 }
 
+// Transient display data. Pi owns the durable execution history.
+export interface RunPreview {
+  runId: string;
+  text: string;
+  tool?: string;
+  truncated?: boolean;
+}
+
 export interface WorkEvent {
   seq: number;
   type: 'session' | 'run' | 'task' | 'text' | 'tool-start' | 'tool-end';
@@ -48,4 +62,7 @@ export interface WorkEvent {
   runId?: string;
   text?: string;
   name?: string;
+  session?: SessionRecord;
+  run?: RunRecord;
+  task?: TaskRecord;
 }

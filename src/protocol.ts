@@ -1,2 +1,14 @@
+import type { RunPreview, WorkEvent, WorkSnapshot } from './work/index.js';
+export type { MessageMode, MessageReceipt, RunPreview, RunRecord, RunStatus, SessionRecord, TaskRecord } from './work/index.js';
+export type { WorkspaceState, WorkspaceRecord, RevisionInfo, RevisionDiff, OperationInfo } from './workspace/index.js';
+
 // Local transport connection data. It never contains a model API key.
 export interface ConnectionInfo { port: number; token: string; pid: number; }
+
+export interface Snapshot extends WorkSnapshot {
+  companionId: string;
+  seq: number;
+  previews: RunPreview[];
+}
+
+export type ServerEvent = ({ type: 'snapshot' } & Snapshot) | WorkEvent;

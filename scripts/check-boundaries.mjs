@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
-const root = resolve('src');
+const root = resolve(process.argv[2] ?? 'src');
 const files = [];
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -26,12 +26,19 @@ for (const file of files) {
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText(source) === 'require')) specifier = node.arguments[0];
     if (specifier && ts.isStringLiteral(specifier)) {
       const path = specifier.text;
-      if (/^@earendil-works\/pi-/.test(path) && moduleOf(file) !== 'harness') errors.push(`${relative(root, file)} directly imports Pi`);
+      if (path.startsWith('@earendil-works/pi-tui')) {
+        if (moduleOf(file) !== 'terminal' || path !== '@earendil-works/pi-tui') errors.push(`${relative(root, file)} imports Pi TUI outside the terminal presentation module or bypasses its public entry`);
+      } else if (/^@earendil-works\/pi-/.test(path) && moduleOf(file) !== 'harness') errors.push(`${relative(root, file)} directly imports Pi execution SDK`);
+      if (moduleOf(file) === 'terminal' && /^node:(fs|sqlite|child_process)/.test(path)) errors.push(`${relative(root, file)} bypasses the client transport`);
       if (path.startsWith('.')) {
         const target = resolve(dirname(file), path.replace(/\.js$/, '.ts'));
         const from = moduleOf(file), to = moduleOf(target);
-        if (['work', 'harness', 'companion', 'workspace'].includes(to) && from !== to && !target.endsWith(`${sep}index.ts`)) errors.push(`${relative(root, file)} bypasses ${to}'s public entry`);
-        if (['client.ts', 'cli.ts'].includes(from) && !typeOnly && ['work', 'harness', 'companion', 'workspace', 'server.ts'].includes(to)) errors.push(`${from} imports backend implementation ${to}`);
+        if (['work', 'harness', 'companion', 'workspace', 'terminal'].includes(to) && from !== to && !target.endsWith(`${sep}index.ts`)) errors.push(`${relative(root, file)} bypasses ${to}'s public entry`);
+        const frontend = ['client.ts', 'cli.ts', 'terminal'];
+        const backend = ['work', 'harness', 'companion', 'workspace', 'server.ts'];
+        if (frontend.includes(from) && backend.includes(to)) errors.push(`${from} imports backend ${to}; use protocol types and client transport`);
+        if (backend.includes(from) && frontend.includes(to)) errors.push(`${from} imports frontend ${to}`);
+        if (from === 'protocol.ts' && !typeOnly) errors.push(`protocol.ts must not import runtime implementation`);
         if (!typeOnly && graph.has(target)) graph.get(file).push(target);
       }
     }

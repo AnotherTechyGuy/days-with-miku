@@ -102,18 +102,27 @@ export class PiFactory implements ExecutionFactory {
         options.onEvent({ type: event.type === 'tool_execution_start' ? 'tool-start' : 'tool-end', name: event.toolName });
       }
     });
+    let running = false;
     return {
       ref,
-      toolNames: session.getActiveToolNames(),
       run: async text => {
-        const before = session.messages.length;
-        await session.prompt(text);
-        const last = session.messages.slice(before).filter(message => message.role === 'assistant').at(-1);
-        if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
-        if (!last) throw new Error('模型运行没有产生新的 assistant 结果');
-        return { text: session.getLastAssistantText() ?? '' };
+        running = true;
+        try {
+          const before = session.messages.length;
+          await session.prompt(text);
+          const last = session.messages.slice(before).filter(message => message.role === 'assistant').at(-1);
+          if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
+          if (!last) throw new Error('模型运行没有产生新的 assistant 结果');
+          return { text: session.getLastAssistantText() ?? '' };
+        } finally { running = false; }
       },
-      steer: async text => { await session.steer(text); },
+      steer: async text => {
+        if (!running) return false;
+        const disposition = await session.steer(text);
+        // Input preprocessing may finish after prompt(). A message still in Pi's
+        // queue at that point was not consumed; work persists it for the next turn.
+        return disposition === 'handled' || running || !session.getSteeringMessages().includes(text);
+      },
       abort: () => session.abort(),
       dispose: () => { unsubscribe(); session.dispose(); },
     };

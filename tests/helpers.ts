@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { copyFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import type { ExecutionFactory, ExecutionSession, RunResult } from '../src/harness/index.js';
+import { Snapshots } from '../src/workspace/snapshots.js';
+import { WorkspaceStore, type WorkspaceRecord } from '../src/workspace/store.js';
+
+// Seed the old on-disk format directly. Production no longer creates copies.
+export async function legacyWorkspace(dataDir: string, source: string, title = 'legacy'): Promise<WorkspaceRecord> {
+  const id = randomUUID(), baselineId = randomUUID(), createdAt = new Date().toISOString();
+  const cwd = join(dataDir, 'workspaces', id);
+  mkdirSync(cwd, { recursive: true });
+  const files = await new Snapshots(dataDir).capture(source);
+  for (const name of Object.keys(files)) {
+    mkdirSync(dirname(join(cwd, name)), { recursive: true });
+    copyFileSync(join(source, name), join(cwd, name));
+  }
+  const workspace: WorkspaceRecord = { id, title, source, cwd, kind: 'copy', status: 'ready', baselineId, createdAt };
+  const store = new WorkspaceStore(join(dataDir, 'work.sqlite'));
+  try { store.saveRevision({ id: baselineId, workspaceId: id, createdAt, files }); store.saveWorkspace(workspace); }
+  finally { store.close(); }
+  return workspace;
+}
 
 export function temporary() {
   const parent = realpathSync(tmpdir());
@@ -34,13 +54,12 @@ export class ControlledFactory implements ExecutionFactory {
     this.opened.push(options);
     return {
       ref: options.ref ?? `controlled:${options.id}`,
-      toolNames: (options.tools ?? []).map(tool => tool.name),
       run: text => {
         this.inputs.push({ id: options.id, text });
         if (text.startsWith('后台工作有更新：')) return Promise.resolve({ text: '收到更新' });
         return new Promise<RunResult>((resolve, reject) => this.pending.set(options.id, { resolve, reject }));
       },
-      steer: async text => { this.steering.push({ id: options.id, text }); },
+      steer: async text => { if (!this.pending.has(options.id)) return false; this.steering.push({ id: options.id, text }); return true; },
       abort: async () => { this.pending.get(options.id)?.reject(new Error('aborted')); this.pending.delete(options.id); },
       dispose: () => {},
     };

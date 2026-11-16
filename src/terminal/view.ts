@@ -1,0 +1,171 @@
+import {
+  Container, Editor, Markdown, ScrollView, SelectList, Text, TuiAltScreen, VStack,
+  matchesKey, stripTerminalSequences, truncateToWidth,
+  type Component, type MarkdownTheme, type SelectItem, type SelectListTheme, type Terminal,
+} from '@earendil-works/pi-tui';
+import { runLabel, TerminalState } from './state.js';
+
+const tint = (code: number) => (text: string) => `\x1b[${code}m${text}\x1b[0m`;
+const accent = tint(36), dim = tint(90), bold = tint(1);
+export const safeText = (text: string) => stripTerminalSequences(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+const selectTheme: SelectListTheme = { selectedPrefix: accent, selectedText: accent, description: dim, scrollInfo: dim, noMatch: dim };
+const markdownTheme: MarkdownTheme = {
+  heading: bold, link: accent, linkUrl: dim, code: accent, codeBlock: text => text,
+  codeBlockBorder: dim, quote: dim, quoteBorder: dim, hr: dim, listBullet: accent,
+  bold, italic: tint(3), strikethrough: tint(9), underline: tint(4),
+};
+
+// Titles and task rows never wrap and steal the input area's height.
+class Lines implements Component {
+  lines: string[] = [];
+  render(width: number) { return this.lines.map(line => truncateToWidth(line, Math.max(1, width), '…')); }
+  invalidate() {}
+}
+
+export class TerminalView {
+  readonly tui: TuiAltScreen;
+  readonly editor: Editor;
+  private readonly title = new Lines();
+  private readonly workers = new Lines();
+  private readonly hint = new Lines();
+  private readonly status = new Lines();
+  private readonly transcript = new Container();
+  private readonly scroll = new ScrollView(this.transcript, { follow: 'end', primary: true });
+  private readonly blocks = new Map<string, { container: Container; input: Text; directives: Text; result: Markdown; status: Text }>();
+  private modal?: () => void;
+  private refreshModal?: () => void;
+  private lastSession?: string;
+
+  constructor(terminal: Terminal) {
+    // Native terminal selection remains available; do not capture mouse/clipboard.
+    this.tui = new TuiAltScreen(terminal, true, undefined, { mouse: false });
+    this.editor = new Editor(this.tui, { borderColor: accent, selectList: selectTheme }, { paddingX: 1, autocompleteMaxVisible: 5 });
+    this.tui.setLayoutRoot(new VStack([
+      { component: this.title, shrink: 0 },
+      { component: this.scroll, grow: 1, basis: 0, minSize: 1 },
+      { component: this.workers, shrink: 0, visible: viewport => viewport.height >= 24 && !this.editor.capturesViewportInput },
+      { component: this.status, shrink: 0 },
+      { component: this.hint, shrink: 0 },
+      { component: this.editor, shrink: 0 },
+    ]));
+    this.tui.setFocus(this.editor);
+  }
+
+  update(state: TerminalState): void {
+    const current = state.latest();
+    this.title.lines = [bold(` Days with Miku  /  ${safeText(state.session.title)}  ·  ${state.session.role === 'companion' ? '主对话' : state.session.role === 'worker' ? 'Worker' : '工作 session'}`),
+      dim(` ${safeText(state.session.cwd)}`)];
+    if (this.lastSession !== state.selected) {
+      this.blocks.clear(); this.tui.resetTextSelection(); this.scroll.scrollToEnd(); this.lastSession = state.selected;
+    }
+    this.transcript.clear();
+    const runs = state.snapshot.runs.filter(run => run.sessionId === state.selected);
+    if (!runs.length) this.transcript.addChild(new Text('开始交流吧。可以直接交代工作，也可以按 F2 查看后台 Worker。', 1, 1));
+    for (const run of runs) {
+      let block = this.blocks.get(run.id);
+      if (!block) {
+        const container = new Container(), input = new Text('', 1, 1), directives = new Text('', 1, 0);
+        const result = new Markdown('', 1, 1, markdownTheme), status = new Text('', 1, 0);
+        for (const item of [input, directives, result, status]) container.addChild(item);
+        block = { container, input, directives, result, status }; this.blocks.set(run.id, block);
+      }
+      const author = run.source === 'notification' ? '后台更新' : run.source === 'delegation' ? '委托要求' : '你';
+      block.input.setText(`${accent(author)}\n${safeText(run.input)}`);
+      block.directives.setText(run.directives.map(value => `${accent('追加要求')}\n${safeText(value)}`).join('\n'));
+      const preview = state.preview(run.id);
+      const reply = run.status === 'running' ? preview?.text ?? '' : run.result ?? '';
+      block.result.setText(safeText(reply));
+      block.status.setText(dim(`${runLabel(run)}${preview?.tool ? ` · 工具：${safeText(preview.tool)}` : ''}${preview?.truncated ? ' · 仅显示最近的执行输出，完整过程见 Pi 记录' : ''}${run.revisionId ? ' · /deliveries 历史版本' : ''}`) + (run.error ? `\n${safeText(run.error)}` : '') + (run.deliveryError ? `\n文件版本未保存：${safeText(run.deliveryError)}` : ''));
+      this.transcript.addChild(block.container);
+    }
+    const tasks = state.tasks;
+    const running = tasks.filter(task => state.latest(task.sessionId)?.status === 'running').length;
+    this.workers.lines = [dim(` ─ Worker 列表 · ${running} 运行 / ${tasks.length} 总计 · F2 展开 / 新建 ─`),
+      ...tasks.slice(0, 3).map(task => {
+        const run = state.latest(task.sessionId), tool = run && state.preview(run.id)?.tool;
+        return ` ${safeText(task.title)}  ·  ${runLabel(run)}${tool ? ` · ${safeText(tool)}` : ''}`;
+      }),
+      ...(!tasks.length ? [dim(' 暂无 Worker，交代工作后由主 Agent 委托，也可在列表中手动新建。')] : []),
+      ...(tasks.length > 3 ? [dim(` 还有 ${tasks.length - 3} 项，F2 查看全部`)] : []),
+    ];
+    this.status.lines = [state.connected ? (state.notice ? safeText(state.notice) : dim(' 已连接 · 关闭终端不停止后台')) : tint(33)(' 后台连接中断，正在重连 · 未发送的输入保留')];
+    this.hint.lines = [dim(current?.status === 'running'
+      ? ' Enter 追加要求 · Ctrl+J 换行 · F2 Workers · F3 会话 · F4 主对话 · /queue 下一轮 · /stop 停止'
+      : ' Enter 发送 · Ctrl+J 换行 · F2 Workers · F3 会话 · F4 主对话 · F5 结果 · F1 帮助')];
+    this.refreshModal?.();
+    this.tui.requestRender();
+  }
+
+  closeModal(): void { this.refreshModal = undefined; this.modal?.(); this.modal = undefined; }
+  get hasModal() { return Boolean(this.modal); }
+
+  pick(title: string, items: () => SelectItem[], choose: (value: string) => void): void {
+    this.closeModal();
+    let list: SelectList, signature = '';
+    const container: Container & Component = new Container();
+    const heading = new Text(`${bold(title)}\n${dim('↑↓ 选择 · Enter 确认 · Esc 返回')}`, 1, 1);
+    const refresh = () => {
+      const nextItems = items().map(item => ({ ...item, label: safeText(item.label), description: item.description && safeText(item.description) }));
+      const next = JSON.stringify(nextItems);
+      if (next === signature) return;
+      signature = next;
+      const selected = list?.getSelectedItem()?.value;
+      list = new SelectList(nextItems, Math.max(3, Math.min(12, this.tui.terminal.rows - 8)), selectTheme);
+      list.setSelectedIndex(Math.max(0, nextItems.findIndex(item => item.value === selected)));
+      list.onSelect = item => { this.closeModal(); choose(item.value); };
+      list.onCancel = () => this.closeModal();
+      container.clear(); container.addChild(heading); container.addChild(list);
+    };
+    container.handleInput = data => list.handleInput(data);
+    refresh();
+    const overlay = this.tui.showOverlay(container, { width: '90%', maxHeight: '90%' });
+    this.modal = () => overlay.hide(); this.refreshModal = refresh;
+  }
+
+  prompt(title: string, initial = '', onChange?: (text: string) => void): Promise<string | undefined> {
+    this.closeModal();
+    return new Promise(resolve => {
+      const editor = new Editor(this.tui, { borderColor: accent, selectList: selectTheme });
+      editor.setText(initial);
+      editor.onChange = () => onChange?.(editor.getExpandedText());
+      const container: Container & Component = new Container();
+      container.addChild(new Text(`${bold(title)}\n${dim('Enter 确认 · Ctrl+J 换行 · Esc 取消')}`, 1, 1));
+      container.addChild(editor);
+      // Forward focus so Pi's hardware cursor tracks the editor (including IME).
+      Object.defineProperty(container, 'focused', { get: () => editor.focused, set: (value: boolean) => { editor.focused = value; } });
+      container.handleInput = data => { if (matchesKey(data, 'escape')) this.closeModal(); else editor.handleInput(data); };
+      const overlay = this.tui.showOverlay(container, { width: '90%', maxHeight: '90%' });
+      this.modal = () => { overlay.hide(); resolve(undefined); };
+      editor.onSubmit = text => {
+        if (!text.trim()) { editor.setText(initial); return; }
+        this.modal = undefined; overlay.hide(); resolve(text.trim());
+      };
+    });
+  }
+
+  show(title: string, content: string): void {
+    this.closeModal();
+    const markdown = new Markdown(safeText(content), 1, 1, markdownTheme);
+    let offset = 0;
+    const terminal = this.tui.terminal;
+    const component: Component = {
+      render: width => {
+        const lines = markdown.render(width);
+        const height = Math.max(1, terminal.rows - 7);
+        offset = Math.min(offset, Math.max(0, lines.length - height));
+        return [truncateToWidth(bold(title), width), dim(' ↑↓ / PgUp PgDn 滚动 · Esc 返回'), ...lines.slice(offset, offset + height)];
+      },
+      invalidate: () => markdown.invalidate(),
+      handleInput: data => {
+        if (matchesKey(data, 'escape')) this.closeModal();
+        else if (matchesKey(data, 'up')) offset = Math.max(0, offset - 1);
+        else if (matchesKey(data, 'down')) offset++;
+        else if (matchesKey(data, 'pageUp')) offset = Math.max(0, offset - 10);
+        else if (matchesKey(data, 'pageDown')) offset += 10;
+        this.tui.requestRender();
+      },
+    };
+    const overlay = this.tui.showOverlay(component, { width: '94%', maxHeight: '95%' });
+    this.modal = () => overlay.hide();
+  }
+}

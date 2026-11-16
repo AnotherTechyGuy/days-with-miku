@@ -1,9 +1,38 @@
+# Dependencies and generated output
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
+
+# Local agent state, workspaces and transcripts
 .miku/
+/workspaces/
+/transcripts/
+*.jsonl
+*.sqlite
+*.sqlite-*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Local credentials; keep the shareable configuration example
 .env
 .env.*
 !.env.example
+api-key
+api-key.*
+auth.json
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Logs and local editor / operating-system files
 *.log
-*.tsbuildinfo
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
