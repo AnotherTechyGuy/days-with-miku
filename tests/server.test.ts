@@ -31,6 +31,13 @@ test('local API requires authentication; disconnecting a frontend does not cance
     assert.equal(continued.delivery, 'started');
     const queued = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: session.id, text: 'next', mode: 'followUp' });
     assert.equal(queued.delivery, 'queued');
+    const promotion = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: session.id, text: 'steer me' });
+    assert.equal(promotion.delivery, 'queued');
+    await request(config.dataDir, '/messages', { sessionId: session.id, queuedRunId: promotion.runId, mode: 'steer' });
+    assert.equal(app.work.getRun(promotion.runId).status, 'steered');
+    const cancelled = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: session.id, text: 'cancel me' });
+    await request(config.dataDir, `/sessions/${session.id}/queue/${cancelled.runId}/cancel`, {});
+    assert.equal(app.work.getRun(cancelled.runId).status, 'stopped');
     await assert.rejects(request(config.dataDir, '/messages', { sessionId: session.id, text: 'invalid', mode: 'unknown' }), /mode/);
     assert.equal(app.work.getSession(session.id).cwd, config.workspace);
     await app.work.stop(session.id);

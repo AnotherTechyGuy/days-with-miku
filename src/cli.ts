@@ -47,7 +47,7 @@ async function chat(id?: string): Promise<void> {
     if (event.type !== 'run' || typeof event.runId !== 'string') return;
     const runId = event.runId;
     void request<RunRecord>(config.dataDir, `/runs/${runId}`).then(run => {
-      if (run.status === 'running' || run.status === 'queued' || seen.has(run.id)) return;
+      if (run.status === 'running' || run.status === 'queued' || run.status === 'steered' || seen.has(run.id)) return;
       seen.add(run.id);
       if (run.sessionId === selected) print(`\n${run.result ?? ''}${run.error ? `\n${run.error}` : ''}\n[${run.status}]`);
       else print(`\n[其他会话 ${run.sessionId}：${run.status}]`);
@@ -60,7 +60,7 @@ async function chat(id?: string): Promise<void> {
       const value = line.trim();
       try {
         if (value === '/quit') break;
-        if (value === '/help') console.log('/sessions  /tasks  /new 名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue 下一轮要求  /resume [ID]  /result 任务ID  /quit');
+        if (value === '/help') console.log('运行中默认排队。/sessions  /tasks  /new 名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
         else if (value === '/sessions' || value === '/tasks') {
           const state = await request<Snapshot>(config.dataDir, '/snapshot');
           console.log(JSON.stringify(value === '/sessions' ? state.sessions : state.tasks.map(task => ({ ...task, status: state.runs.find(run => run.id === task.runId)?.status })), null, 2));
@@ -75,12 +75,15 @@ async function chat(id?: string): Promise<void> {
         } else if (value === '/main') selected = snapshot.companionId;
         else if (value === '/stop' || value.startsWith('/stop ')) console.log(await request(config.dataDir, `/sessions/${value.slice(5).trim() || selected}/stop`, {}));
         else if (value.startsWith('/queue ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, text: value.slice(7), mode: 'followUp' }));
+        else if (value === '/queue') console.log((await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => run.sessionId === selected && run.status === 'queued'));
+        else if (value.startsWith('/guide ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, queuedRunId: value.slice(7).trim(), mode: 'steer' }));
+        else if (value.startsWith('/cancel ')) console.log(await request(config.dataDir, `/sessions/${selected}/queue/${encodeURIComponent(value.slice(8).trim())}/cancel`, {}));
+        else if (value === '/resources') console.log(await request(config.dataDir, '/resources'));
         else if (value.startsWith('/steer ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, text: value.slice(7), mode: 'steer' }));
         else if (value === '/resume' || value.startsWith('/resume ')) console.log(await request(config.dataDir, `/sessions/${value.slice(7).trim() || selected}/resume`, {}));
         else if (value.startsWith('/result ')) console.log(JSON.stringify(await request(config.dataDir, `/tasks/${value.slice(8).trim()}`), null, 2));
         else if (value === '/deliveries') console.log(JSON.stringify(await request(config.dataDir, '/deliveries'), null, 2));
         else if (value === '/checkpoint') console.log(await request(config.dataDir, `/sessions/${selected}/checkpoint`, {}));
-        else if (value.startsWith('/')) throw new Error('未知命令；/help 查看可用命令');
         else if (value) {
           const receipt = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: selected, text: value });
           console.log(`[已接收 ${receipt.runId} · ${receipt.delivery}]`);
@@ -127,7 +130,14 @@ try {
     case 'apply': console.log(await request(config.dataDir, `/revisions/${args[0]}/apply`, {})); break;
     case 'undo': console.log(await request(config.dataDir, `/operations/${args[0]}/undo`, {})); break;
     case 'recover': console.log(await request(config.dataDir, `/operations/${args[0]}/recover`, { action: args[1] })); break;
-    case 'queue': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' '), mode: 'followUp' })); break;
+    case 'resources': console.log(JSON.stringify(await request(config.dataDir, '/resources'), null, 2)); break;
+    case 'install':
+    case 'uninstall': console.log(await request(config.dataDir, '/resources', { action: command === 'install' ? 'install' : 'remove', source: args.join(' ') }, 300000)); break;
+    case 'queue':
+      console.log(args.length > 1 ? await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' '), mode: 'followUp' })
+        : (await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => run.sessionId === args[0] && run.status === 'queued')); break;
+    case 'guide': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], queuedRunId: args[1], mode: 'steer' })); break;
+    case 'cancel': console.log(await request(config.dataDir, `/sessions/${args[0]}/queue/${args[1]}/cancel`, {})); break;
     case 'message': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' ') })); break;
     case 'steer': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' '), mode: 'steer' })); break;
     case 'stop': console.log(await request(config.dataDir, `/sessions/${args[0]}/stop`, {})); break;
@@ -136,6 +146,7 @@ try {
     case 'task': console.log(JSON.stringify(await request(config.dataDir, `/tasks/${args[0]}`), null, 2)); break;
     case 'history': console.log(JSON.stringify(await request(config.dataDir, `/sessions/${args[0]}/history?offset=${Number(args[1] ?? 0)}`), null, 2)); break;
     default:
+      console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。用户运行中普通输入默认排队。');
       console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session <名称> [工作目录] | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
   }
 } catch (error) { console.error(redactError(error, config)); process.exitCode = 1; }

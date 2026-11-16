@@ -10,7 +10,7 @@ export interface SessionRecord {
   createdAt: string;
 }
 
-export type RunStatus = 'queued' | 'running' | 'returned' | 'failed' | 'stopped' | 'interrupted';
+export type RunStatus = 'queued' | 'steered' | 'running' | 'returned' | 'failed' | 'stopped' | 'interrupted';
 
 export type MessageMode = 'steer' | 'followUp';
 export interface MessageReceipt { runId: string; delivery: 'started' | 'steering' | 'queued'; }

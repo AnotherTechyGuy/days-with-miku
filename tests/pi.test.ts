@@ -81,7 +81,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     assert.ok(JSON.stringify(mainRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
     assert.ok(!JSON.stringify(workerRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
     assert.ok(!workerRequest.tools?.some(tool => /work_delegate|memory/.test(tool.function.name)));
-    await work.send(task.sessionId, 'STEERING_REQUIREMENT: keep the written file intact');
+    await work.send(task.sessionId, 'STEERING_REQUIREMENT: keep the written file intact', 'steer');
     const followUp = await work.send(task.sessionId, 'FOLLOW_UP_FIXTURE: inspect the result after finishing', 'followUp');
     assert.equal(work.getRun(followUp.runId).status, 'queued');
     releaseWorker();

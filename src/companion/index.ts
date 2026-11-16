@@ -32,14 +32,14 @@ export function companionTools(work: WorkService): AppTool[] {
       parameters: schema({ taskId: text }), execute: async args => work.taskResult(string(args, 'taskId')),
     },
     {
-      name: 'work_message', description: '继续与指定 worker 或普通工作会话交流。默认在运行中追加要求，空闲或结束后沿用原记录开始下一轮；mode=followUp 表示等当前执行结束再处理。不新建任务、副本或需求版本。',
+      name: 'work_message', description: '继续与指定 worker 或普通工作会话交流。自行选择 mode=steer 立即引导（默认），或 mode=followUp 等当前执行结束后处理；空闲时都会沿用原会话立即执行。不新建任务、副本或需求版本。',
       parameters: schema({ sessionId: text, message: text, mode: { type: 'string', enum: ['steer', 'followUp'] } }, ['sessionId', 'message']),
       execute: async args => {
         const id = string(args, 'sessionId');
         if (id === work.companionId) throw new Error('此工具用于工作会话，主对话直接回复用户');
         const mode = args.mode;
         if (mode !== undefined && mode !== 'steer' && mode !== 'followUp') throw new Error('未知消息模式');
-        return work.send(id, string(args, 'message'), mode);
+        return work.send(id, string(args, 'message'), mode ?? 'steer', 'delegation');
       },
     },
     {

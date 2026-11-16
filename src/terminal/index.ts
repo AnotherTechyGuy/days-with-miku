@@ -1,6 +1,6 @@
 import { CombinedAutocompleteProvider, ProcessTerminal, matchesKey, type Terminal } from '@earendil-works/pi-tui';
 import { events, request } from '../client.js';
-import type { MessageReceipt, RevisionDiff, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
+import type { MessageReceipt, ResourceInfo, RevisionDiff, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
 
@@ -8,16 +8,18 @@ const commands = [
   { name: 'tasks', description: 'Worker 列表与新建' }, { name: 'sessions', description: '切换工作会话' },
   { name: 'new', description: '新建普通 session' }, { name: 'worker', description: '手动创建 Worker' },
   { name: 'main', description: '回到主 Agent' }, { name: 'use', description: '进入指定 session' },
-  { name: 'stop', description: '停止当前或指定 session' }, { name: 'steer', description: '追加要求或继续修改' }, { name: 'queue', description: '当前执行结束后再处理' },
+  { name: 'stop', description: '停止当前或指定 session' }, { name: 'steer', description: '立即引导或空闲时开始' }, { name: 'queue', description: '查看待发送消息；带文本时排到下一轮' },
   { name: 'resume', description: '核对记录后继续' }, { name: 'result', description: '查看 Worker 结果' },
   { name: 'help', description: '使用说明' }, { name: 'quit', description: '离开前台，后台继续' },
   { name: 'deliveries', description: '查看历史副本资料' }, { name: 'checkpoint', description: '手动保存历史副本' },
+  { name: 'resources', description: '共享扩展列表与配置路径' },
+  { name: 'install', description: '安装 Pi package 或本地资源路径' }, { name: 'uninstall', description: '移除共享 Pi package' },
 ];
 function receiptText(receipt: MessageReceipt): string {
   return { started: '输入已接收，沿用当前会话开始执行。', steering: '追加要求已接收，将在回合边界生效。', queued: '消息已保存，将在当前执行结束后处理。' }[receipt.delivery];
 }
 
-const help = `直接输入与当前会话交流。运行中发送的内容作为追加要求，在 Pi 的回合边界生效。
+const help = `直接输入与当前会话交流。空闲时立即处理；运行中默认排队，当前执行结束后处理。
 
 - Enter 发送；Ctrl+J 换行（支持的终端也可用 Shift+Enter）；支持多行粘贴。
 - F2 或 /tasks：Worker 列表、新建、进入、追加要求、停止和继续。
@@ -27,8 +29,11 @@ const help = `直接输入与当前会话交流。运行中发送的内容作为
 - /checkpoint：仅用于手动保存已有历史副本；普通任务不生成文件快照。
 - /worker [名称]：手动创建后台 Worker，填写目标与工作目录。
 - /stop [sessionId]：仅停止当前或指定会话；/resume [sessionId]：核对现状后继续。
-- /queue 要求：等当前执行结束后处理；空闲时立即开始。/steer 是普通发送的别名。
+- F6 或 /queue：查看待发送消息，可将一条立即引导或取消。
+- /queue 要求：与普通发送相同。/steer 要求：按 Pi 回合边界引导当前执行，空闲时立即开始。
 - /result taskId：查看返回结果。停止会取消尚未执行的排队消息。
+- /resources 查看共享扩展目录与包；/install 来源、/uninstall 来源复用 Pi 安装管理。
+- /skill:名称、提示模板和扩展命令交给 Pi。Pi 原生弹窗、快捷键与自定义 UI 暂不兼容。
 - PgUp / PgDn 滚动对话；Ctrl+End 回到末尾；选择列表用 ↑↓、Enter、Esc。
 - /quit：只关闭前台。Ctrl+C 有草稿时先清空，空输入时离开；弹窗内先关闭弹窗。
 
@@ -64,6 +69,15 @@ export async function openTerminal(options: TerminalOptions) {
   const connected = () => { if (!state.connected) throw new Error('后台尚未连接，输入已保留；连接恢复后再发送。'); };
   const invoke = (action: () => void | Promise<void>) => { void Promise.resolve().then(action).catch(report); };
 
+  async function resources(action?: 'install' | 'remove', source?: string) {
+    connected();
+    if (action) message('正在修改共享资源；可继续交流。安装状态不明确时先查看 /resources，不自动重试。');
+    const info = await request<ResourceInfo>(options.dataDir, '/resources', action ? { action, source } : undefined, action ? 300000 : 15000);
+    if (disposed) return;
+    if (action) { message('共享资源已更新，后续执行加载最新配置；/resources 查看。'); return; }
+    view.show('Pi 共享资源', `目录：${info.directory}\n\nMCP 配置：${info.mcpConfig}\n\n${info.packages.map(item => `- ${item.source} · ${item.installed ? '已安装' : '路径不存在'}`).join('\n') || '暂无已登记的包。也可将 SKILL.md 放入 skills/名称/，将 Pi 扩展放入 extensions/。'}\n\n安装一份，所有会话按需加载；新一轮执行读取最新配置。请在使用相关扩展的工作结束后再移除它。`);
+  }
+
   function select(id: string) {
     if (!state.snapshot.sessions.some(session => session.id === id)) throw new Error('session 不存在');
     state.drafts.set(state.selected, view.editor.getExpandedText());
@@ -79,7 +93,7 @@ export async function openTerminal(options: TerminalOptions) {
     message(kind === 'stop' ? '已请求停止该会话，最终状态以后台记录为准。' : '已请求核对现状后继续。');
   }
 
-  async function steer(id: string, mode: 'steer' | 'followUp' = 'steer') {
+  async function steer(id: string, mode: 'steer' | 'followUp' = 'followUp') {
     const text = await view.prompt(mode === 'followUp' ? '当前执行结束后处理的要求' : '追加要求或继续修改（所选 Worker）');
     if (!text || disposed) return;
     connected();
@@ -100,19 +114,43 @@ export async function openTerminal(options: TerminalOptions) {
       const run = state.latest(task.sessionId);
       return [
         { value: 'open', label: '进入工作会话', description: '查看记录并继续交流' },
-        { value: 'steer', label: '追加要求／继续修改', description: '沿用当前会话和工作目录' },
+        { value: 'message', label: '发送消息／继续修改', description: '忙时排队，空闲时直接执行' },
         { value: 'result', label: '查看当前返回', description: runLabel(run) },
         ...(run?.status === 'running' ? [
-          { value: 'queue', label: '下一轮处理', description: '当前执行结束后再处理这条消息' },
+          { value: 'steer', label: '立即引导', description: '按回合边界插入当前执行' },
+          { value: 'queue', label: '查看待发送消息', description: '选择一条引导或取消' },
           { value: 'stop', label: '停止这项工作', description: '不撤回已有文件修改' },
         ] : [{ value: 'resume', label: '核对现状后继续', description: '显式开始新一轮' }]),
       ];
     }, action => invoke(async () => {
       if (action === 'open') select(task.sessionId);
       else if (action === 'result') result(taskId);
-      else if (action === 'steer' || action === 'queue') await steer(task.sessionId, action === 'queue' ? 'followUp' : 'steer');
+      else if (action === 'message' || action === 'steer') await steer(task.sessionId, action === 'steer' ? 'steer' : 'followUp');
+      else if (action === 'queue') queuedMessages(task.sessionId);
       else if (action === 'stop' || action === 'resume') await control(action, task.sessionId);
     }));
+  }
+
+  function queuedMessages(sessionId = state.selected) {
+    if (!state.queued(sessionId).length) { message('此会话没有待发送消息。'); return; }
+    view.pick('待发送消息', () => state.queued(sessionId).map((run, index) => ({ value: run.id,
+      label: `${index + 1}. ${run.input.replace(/\s+/g, ' ')}`, description: '等待当前执行结束，可立即引导或取消' })), runId => {
+      const run = state.snapshot.runs.find(item => item.id === runId);
+      if (!run) return;
+      view.pick(run.input, () => [
+        { value: 'steer', label: '立即引导', description: '提前交给当前执行，不再重复排队' },
+        { value: 'cancel', label: '取消这条消息', description: '保留记录，不停止正在执行的工作' },
+      ], action => invoke(async () => {
+        connected();
+        if (action === 'steer') {
+          const receipt = await request<MessageReceipt>(options.dataDir, '/messages', { sessionId, queuedRunId: runId, mode: 'steer' });
+          message(receiptText(receipt));
+        } else {
+          await request(options.dataDir, `/sessions/${sessionId}/queue/${runId}/cancel`, {});
+          message('已取消这条待发送消息。');
+        }
+      }));
+    });
   }
 
   function tasks() {
@@ -234,11 +272,13 @@ export async function openTerminal(options: TerminalOptions) {
       else if (command === '/worker') await create('worker', arg);
       else if (command === '/stop' || command === '/resume') await control(command.slice(1) as 'stop' | 'resume', arg || id);
       else if (command === '/result') result(arg);
-      else if (command && command !== '/steer' && command !== '/queue') throw new Error('未知命令；按 F1 查看帮助。');
+      else if (command === '/queue' && !arg) queuedMessages();
+      else if (command === '/resources') await resources();
+      else if (command === '/install' || command === '/uninstall') invoke(() => resources(command === '/install' ? 'install' : 'remove', arg));
       else {
         connected();
         const text = command === '/steer' || command === '/queue' ? arg : value;
-        const mode = command === '/queue' ? 'followUp' : 'steer';
+        const mode = command === '/steer' ? 'steer' : 'followUp';
         message('正在发送，请等待后台确认；期间可继续编辑下一条输入。');
         const receipt = await request<MessageReceipt>(options.dataDir, '/messages', { sessionId: id, text, mode });
         message(receiptText(receipt));
@@ -264,6 +304,7 @@ export async function openTerminal(options: TerminalOptions) {
     else if (matchesKey(data, 'f3')) sessions();
     else if (matchesKey(data, 'f4')) { view.closeModal(); select(state.snapshot.companionId); }
     else if (matchesKey(data, 'f5')) view.pick('任务结果', () => state.tasks.map(task => ({ value: task.id, label: task.title, description: runLabel(state.latest(task.sessionId)) })), result);
+    else if (matchesKey(data, 'f6')) queuedMessages();
     else return undefined;
     view.tui.requestRender(); return { consume: true };
   });

@@ -2,18 +2,19 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
-  type ResourceLoader, type ToolDefinition,
+  createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension,
+  DefaultPackageManager, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import type { AppConfig } from '../config.js';
-import { readApiKey } from '../config.js';
+import { readApiKey, redactError } from '../config.js';
 import type { ExecutionFactory, ExecutionSession } from './index.js';
+import { configurePiDirectory } from './resources.js';
 
 export class PiFactory implements ExecutionFactory {
   private runtime?: Promise<ModelRuntime>;
 
-  constructor(private readonly config: AppConfig) {}
+  constructor(private readonly config: AppConfig) { configurePiDirectory(config.dataDir); }
 
   private getRuntime(): Promise<ModelRuntime> {
     if (!this.config.model.provider || !this.config.model.model) {
@@ -64,19 +65,27 @@ export class PiFactory implements ExecutionFactory {
     if (options.ref && !existsSync(options.ref)) throw new Error('原 Pi 会话文件不存在，不能静默创建新会话冒充恢复');
     const manager = options.ref ? SessionManager.open(options.ref, sessionDir, options.cwd) : SessionManager.create(options.cwd, sessionDir);
     const projectInstructions = resolve(options.cwd, 'AGENTS.md');
-    const resources: ResourceLoader = {
-      getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-      getSkills: () => ({ skills: [], diagnostics: [] }),
-      getPrompts: () => ({ prompts: [], diagnostics: [] }),
-      getThemes: () => ({ themes: [], diagnostics: [] }),
-      getAgentsFiles: () => ({ agentsFiles: existsSync(projectInstructions)
+    const settings = SettingsManager.create(options.cwd, agentDir, { projectTrusted: false });
+    // Native discovery also includes ~/.agents/skills independently of agentDir.
+    // Reuse Pi's resolver, but pass only shared or explicitly configured skills
+    // to the loader. Do not bring the host's unrelated agent skills into prompts.
+    const paths = await new DefaultPackageManager({ cwd: options.cwd, agentDir, settingsManager: settings }).resolve();
+    const skillPaths = paths.skills.filter(item => item.enabled && (item.metadata.source !== 'auto'
+      || item.metadata.origin === 'package' || resolve(item.metadata.baseDir ?? agentDir) === agentDir)).map(item => item.path);
+    const resources = new DefaultResourceLoader({
+      cwd: options.cwd, agentDir, settingsManager: settings, noThemes: true, noContextFiles: true,
+      noSkills: true, additionalSkillPaths: skillPaths,
+      extensionFactories: [createCodemodeExtension(), createToolSearchExtension(), createMcpExtension()],
+      agentsFilesOverride: () => ({ agentsFiles: existsSync(projectInstructions)
         ? [{ path: projectInstructions, content: readFileSync(projectInstructions, 'utf8') }] : [] }),
-      getSystemPrompt: () => undefined,
-      getSystemPromptSource: () => undefined,
-      getAppendSystemPrompt: () => options.appendPrompt ? [options.appendPrompt] : [],
-      getAppendSystemPromptSources: () => [],
-      extendResources: () => {}, reload: async () => {},
-    };
+      systemPromptOverride: () => undefined,
+      appendSystemPromptOverride: () => options.appendPrompt ? [options.appendPrompt] : [],
+    });
+    await resources.reload();
+    if (settings.drainErrors().length) throw new Error('Pi 资源配置无法读取，请检查共享目录的 settings.json。');
+    const resourceErrors = resources.getExtensions().errors;
+    if (resourceErrors.length) throw new Error(`Pi 扩展加载失败：${resourceErrors.map(item => item.path).join(', ')}。请检查对应扩展。`);
+    settings.applyOverrides({ retry: { enabled: true, maxRetries: 2 }, compaction: { enabled: true } });
     const customTools: ToolDefinition[] = (options.tools ?? []).map(tool => ({
       name: tool.name, label: tool.name, description: tool.description,
       promptSnippet: tool.description, parameters: tool.parameters as TSchema,
@@ -89,12 +98,21 @@ export class PiFactory implements ExecutionFactory {
       cwd: options.cwd, agentDir, modelRuntime: runtime,
       model: runtime.getModel(this.config.model.provider, this.config.model.model)!,
       sessionManager: manager, resourceLoader: resources,
-      settingsManager: SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 2 }, compaction: { enabled: true } }),
-      tools: ['read', 'write', 'edit', 'grep', 'find', 'ls', process.platform === 'win32' ? 'powershell' : 'bash', ...customTools.map(tool => tool.name)],
+      settingsManager: settings,
+      // Modifiers keep extension and dynamic MCP tools available.
+      tools: ['+grep', '+find', '+ls', ...(process.platform === 'win32' ? ['-bash', '+powershell'] : []), ...customTools.map(tool => `+${tool.name}`)],
       customTools,
     });
+    const dispose = async () => {
+      try { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); }
+      finally { session.dispose(); }
+    };
+    const notices: string[] = [];
+    try {
+      await session.bindExtensions({ mode: 'print', onError: error => { notices.push(`扩展错误：${redactError(error.error, this.config)}`); } });
+    } catch (error) { await dispose(); throw error; }
     const ref = manager.getSessionFile();
-    if (!ref) { session.dispose(); throw new Error('Pi 未提供持久会话路径'); }
+    if (!ref) { await dispose(); throw new Error('Pi 未提供持久会话路径'); }
     const unsubscribe = session.subscribe(event => {
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         options.onEvent({ type: 'text', text: event.assistantMessageEvent.delta });
@@ -112,8 +130,10 @@ export class PiFactory implements ExecutionFactory {
           await session.prompt(text);
           const last = session.messages.slice(before).filter(message => message.role === 'assistant').at(-1);
           if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
-          if (!last) throw new Error('模型运行没有产生新的 assistant 结果');
-          return { text: session.getLastAssistantText() ?? '' };
+          const output = last ? session.getLastAssistantText() ?? '' : session.messages.slice(before)
+            .filter(message => message.role === 'custom').map(message => typeof message.content === 'string'
+              ? message.content : message.content.filter(item => item.type === 'text').map(item => item.text).join('\n')).join('\n');
+          return { text: [output || '本轮未产生模型回复。扩展可能已处理输入；当前终端不提供 Pi 原生交互组件。', ...notices.splice(0)].join('\n') };
         } finally { running = false; }
       },
       steer: async text => {
@@ -124,7 +144,7 @@ export class PiFactory implements ExecutionFactory {
         return disposition === 'handled' || running || !session.getSteeringMessages().includes(text);
       },
       abort: () => session.abort(),
-      dispose: () => { unsubscribe(); session.dispose(); },
+      dispose: async () => { unsubscribe(); await dispose(); },
     };
   }
 

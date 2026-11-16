@@ -85,6 +85,11 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     await until(() => app!.state.selected === a.sessionId);
     assert.match(screen(app), /正在检查界面/);
     terminal.send('请保留现有功能');
+    await until(() => app!.state.queued().length === 1);
+    assert.equal(factory.steering.length, 0);
+    terminal.key('\x1b[17~'); // F6 queue, choose message then promote it.
+    assert.match(screen(app), /待发送消息/);
+    terminal.key('\r'); terminal.key('\r');
     await until(() => factory.steering.some(item => item.id === a.sessionId && item.text === '请保留现有功能'));
     await until(() => app!.state.notice.includes('追加要求已接收'));
     terminal.send('/stop');
@@ -206,10 +211,19 @@ test('TUI queues next-turn input, continues a returned worker and shows direct r
     assert.equal(app.state.latest()?.id, task.runId);
     assert.match(screen(app), /等待下一轮/);
     assert.equal(factory.inputs.filter(item => item.text === '完成后再检查').length, 0);
+    terminal.send('取消这一条');
+    await until(() => app!.state.queued().length === 2);
+    terminal.key('\x1b[17~'); // F6, second queued message, cancel.
+    terminal.key('\x1b[B'); terminal.key('\r');
+    terminal.key('\x1b[B'); terminal.key('\r');
+    await until(() => app!.state.queued().length === 1);
+    assert.match(app.state.notice, /已取消/);
     factory.finish(task.sessionId, '第一次结果');
     await until(() => factory.inputs.some(item => item.text === '完成后再检查'));
     factory.finish(task.sessionId, '检查结束');
     await until(() => app!.state.latest()?.status === 'returned');
+    assert.equal(app.state.latest()?.result, '检查结束');
+    assert.equal(factory.inputs.filter(item => item.text === '取消这一条').length, 0);
     terminal.send('再调整一下内容');
     await until(() => factory.inputs.some(item => item.text === '再调整一下内容'));
     writeFileSync(join(config.workspace, 'note.md'), '直接生效');

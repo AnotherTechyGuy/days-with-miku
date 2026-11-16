@@ -27,6 +27,7 @@ export class TerminalView {
   readonly editor: Editor;
   private readonly title = new Lines();
   private readonly workers = new Lines();
+  private readonly queue = new Lines();
   private readonly hint = new Lines();
   private readonly status = new Lines();
   private readonly transcript = new Container();
@@ -44,6 +45,7 @@ export class TerminalView {
       { component: this.title, shrink: 0 },
       { component: this.scroll, grow: 1, basis: 0, minSize: 1 },
       { component: this.workers, shrink: 0, visible: viewport => viewport.height >= 24 && !this.editor.capturesViewportInput },
+      { component: this.queue, shrink: 0 },
       { component: this.status, shrink: 0 },
       { component: this.hint, shrink: 0 },
       { component: this.editor, shrink: 0 },
@@ -59,7 +61,7 @@ export class TerminalView {
       this.blocks.clear(); this.tui.resetTextSelection(); this.scroll.scrollToEnd(); this.lastSession = state.selected;
     }
     this.transcript.clear();
-    const runs = state.snapshot.runs.filter(run => run.sessionId === state.selected);
+    const runs = state.snapshot.runs.filter(run => run.sessionId === state.selected && run.status !== 'steered');
     if (!runs.length) this.transcript.addChild(new Text('开始交流吧。可以直接交代工作，也可以按 F2 查看后台 Worker。', 1, 1));
     for (const run of runs) {
       let block = this.blocks.get(run.id);
@@ -89,8 +91,10 @@ export class TerminalView {
       ...(tasks.length > 3 ? [dim(` 还有 ${tasks.length - 3} 项，F2 查看全部`)] : []),
     ];
     this.status.lines = [state.connected ? (state.notice ? safeText(state.notice) : dim(' 已连接 · 关闭终端不停止后台')) : tint(33)(' 后台连接中断，正在重连 · 未发送的输入保留')];
+    const queued = state.queued();
+    this.queue.lines = queued.length ? [accent(` 待发送 ${queued.length} 条 · F6 查看 / 立即引导 / 取消`)] : [];
     this.hint.lines = [dim(current?.status === 'running'
-      ? ' Enter 追加要求 · Ctrl+J 换行 · F2 Workers · F3 会话 · F4 主对话 · /queue 下一轮 · /stop 停止'
+      ? ' Enter 排队 · /steer 立即引导 · F6 待发送 · Ctrl+J 换行 · F2 Workers · /stop 停止'
       : ' Enter 发送 · Ctrl+J 换行 · F2 Workers · F3 会话 · F4 主对话 · F5 结果 · F1 帮助')];
     this.refreshModal?.();
     this.tui.requestRender();

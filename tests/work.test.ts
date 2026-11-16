@@ -22,7 +22,7 @@ test('two workers do not block conversation; steering and stopping are session-s
     assert.equal(work.getRun(chat.id).status, 'returned');
     assert.equal(work.taskResult(first.id).run.status, 'running');
     assert.equal(work.taskResult(second.id).run.status, 'running');
-    await work.send(first.sessionId, 'preserve the public API');
+    await work.send(first.sessionId, 'preserve the public API', 'steer');
     assert.deepEqual(factory.steering, [{ id: first.sessionId, text: 'preserve the public API' }]);
     await work.stop(first.sessionId);
     assert.equal(work.taskResult(first.id).run.status, 'stopped');
@@ -159,7 +159,7 @@ test('a failed initial steering delivery aborts the already-started execution be
   const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
   try {
     const task = work.delegate('queued steering', 'work');
-    await work.send(task.sessionId, 'new requirement before initialization');
+    await work.send(task.sessionId, 'new requirement before initialization', 'steer');
     await work.wait(task.sessionId);
     assert.equal(work.taskResult(task.id).run.status, 'failed');
     assert.match(work.taskResult(task.id).run.error!, /steering failed/);
@@ -178,12 +178,12 @@ test('steering keeps arrival order across session initialization', async () => {
   try {
     const task = work.delegate('initialization', 'work');
     await until(() => Boolean(ready));
-    await work.send(task.sessionId, 'first update');
+    await work.send(task.sessionId, 'first update', 'steer');
     ready!();
-    await work.send(task.sessionId, 'second update');
+    await work.send(task.sessionId, 'second update', 'steer');
     await until(() => factory.steering.length === 2);
     assert.deepEqual(factory.steering.map(item => item.text), ['first update', 'second update']);
-    await work.send(task.sessionId, 'third update');
+    await work.send(task.sessionId, 'third update', 'steer');
     assert.equal(factory.steering.at(-1)!.text, 'third update');
     factory.finish(task.sessionId); await work.wait(task.sessionId);
   } finally { ready?.(); await work.close(); tmp.cleanup(); }
@@ -196,7 +196,7 @@ test('one message entry steers, queues FIFO, and continues completed workers in 
     const task = work.delegate('work', 'first');
     await until(() => factory.pending.has(task.sessionId));
     const ref = work.getSession(task.sessionId).ref;
-    const update = await work.send(task.sessionId, 'keep existing changes');
+    const update = await work.send(task.sessionId, 'keep existing changes', 'steer');
     assert.equal(update.delivery, 'steering');
     assert.equal(update.runId, task.runId);
     const a = await work.send(task.sessionId, 'second', 'followUp');
@@ -219,6 +219,13 @@ test('one message entry steers, queues FIFO, and continues completed workers in 
     assert.equal(factory.inputs[3]!.text, 'fourth: adjust the result');
     assert.equal(factory.opened.at(-1)!.ref, ref);
     assert.equal(work.snapshot().tasks.length, 1);
+    await tool.execute({ sessionId: task.sessionId, message: 'main chooses immediate steering' });
+    assert.equal(factory.steering.at(-1)!.text, 'main chooses immediate steering');
+    await tool.execute({ sessionId: task.sessionId, message: 'main chooses next turn', mode: 'followUp' });
+    assert.equal(factory.steering.at(-1)!.text, 'main chooses immediate steering');
+    factory.finish(task.sessionId);
+    await until(() => factory.inputs.length === 5);
+    assert.equal(factory.inputs[4]!.text, 'main chooses next turn');
     factory.finish(task.sessionId); await work.wait(task.sessionId);
     assert.equal(work.taskResult(task.id).run.result, 'controlled result');
   } finally { await work.close(); tmp.cleanup(); }
@@ -271,7 +278,7 @@ test('input arriving at the end of execution starts a subsequent turn instead of
     const session = work.createSession('user', 'race');
     await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
-    const receipt = work.send(session.id, 'late requirement');
+    const receipt = work.send(session.id, 'late requirement', 'steer');
     await until(() => delivering);
     factory.finish(session.id); release();
     assert.equal((await receipt).delivery, 'queued');
@@ -293,12 +300,67 @@ test('stopping during a late steering delivery cannot start a hidden follow-up',
     const session = work.createSession('user', 'stop race');
     await work.send(session.id, 'first');
     await until(() => factory.pending.has(session.id));
-    const delivery = assert.rejects(work.send(session.id, 'late message'), /停止/);
+    const delivery = assert.rejects(work.send(session.id, 'late message', 'steer'), /停止/);
     await until(() => delivering);
     const stopped = work.stop(session.id);
     release(); await delivery; await stopped;
     assert.equal(factory.inputs.length, 1);
     assert.equal(work.snapshot().runs.filter(run => run.status === 'queued').length, 0);
     assert.equal(work.snapshot().runs[0]!.status, 'stopped');
+  } finally { release(); await work.close(); tmp.cleanup(); }
+});
+
+test('user input queues by default; promoting or cancelling a queued message cannot execute it twice', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  try {
+    const session = work.createSession('user', 'queue');
+    const first = await work.send(session.id, 'first');
+    await until(() => factory.pending.has(session.id));
+    const second = await work.send(session.id, 'change now');
+    const third = await work.send(session.id, 'cancel this');
+    const fourth = await work.send(session.id, 'next turn');
+    assert.equal(second.delivery, 'queued');
+    assert.equal(factory.steering.length, 0);
+    const other = work.createSession('user', 'other');
+    await assert.rejects(work.send(other.id, { queuedRunId: second.runId }, 'steer'), /当前会话/);
+    assert.throws(() => work.cancelQueued(other.id, third.runId), /此会话/);
+    await Promise.all([work.send(session.id, { queuedRunId: second.runId }, 'steer'), work.send(session.id, { queuedRunId: second.runId }, 'steer')]);
+    assert.deepEqual(factory.steering, [{ id: session.id, text: 'change now' }]);
+    assert.equal(work.getRun(second.runId).status, 'steered');
+    assert.deepEqual(work.getRun(first.runId).directives, ['change now']);
+    work.cancelQueued(session.id, third.runId);
+    await assert.rejects(work.send(session.id, { queuedRunId: third.runId }, 'steer'), /已停止/);
+    factory.finish(session.id);
+    await until(() => factory.inputs.length === 2);
+    // A late click after FIFO has already started this message is also safe.
+    await work.send(session.id, { queuedRunId: fourth.runId }, 'steer');
+    factory.finish(session.id); await work.wait(session.id);
+    assert.deepEqual(factory.inputs.map(item => item.text), ['first', 'next turn']);
+    assert.equal(factory.steering.length, 1);
+  } finally { await work.close(); tmp.cleanup(); }
+});
+
+test('a promoted message falling past the execution boundary keeps its original queued identity', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  let release!: () => void, delivering = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const original = factory.open.bind(factory);
+  factory.open = async options => ({ ...await original(options), steer: async () => { delivering = true; await gate; return false; } });
+  const work = new WorkService({ dataDir: tmp.dir('state'), workspace: tmp.dir('project'), companionPrompt: '', factory, notifyCompanion: false });
+  try {
+    const session = work.createSession('user', 'race');
+    await work.send(session.id, 'first');
+    await until(() => factory.pending.has(session.id));
+    const queued = await work.send(session.id, 'late update');
+    const promotion = work.send(session.id, { queuedRunId: queued.runId }, 'steer');
+    await until(() => delivering);
+    factory.finish(session.id); release();
+    assert.deepEqual(await promotion, { runId: queued.runId, delivery: 'queued' });
+    await until(() => factory.inputs.length === 2);
+    factory.finish(session.id); await work.wait(session.id);
+    assert.equal(work.snapshot().runs.length, 2);
+    assert.equal(work.getRun(queued.runId).status, 'returned');
+    assert.equal(work.snapshot().runs[0]!.directives.length, 0);
   } finally { release(); await work.close(); tmp.cleanup(); }
 });

@@ -8,13 +8,13 @@ export function connection(dataDir: string): ConnectionInfo {
   catch { throw new Error('后台尚未启动；请先运行 npm run cli -- start'); }
 }
 
-export async function request<T = unknown>(dataDir: string, path: string, body?: unknown): Promise<T> {
+export async function request<T = unknown>(dataDir: string, path: string, body?: unknown, timeoutMs = 15000): Promise<T> {
   const info = connection(dataDir);
   const response = await fetch(`http://127.0.0.1:${info.port}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { Authorization: `Bearer ${info.token}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const result = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);

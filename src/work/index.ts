@@ -11,7 +11,7 @@ interface ActiveRun {
   abort: AbortController;
   record: RunRecord;
   handle?: ExecutionSession;
-  pending: string[];
+  pending: { text: string; queuedId?: string }[];
   done: Promise<void>;
   deliveries: Promise<unknown>;
   accepting: boolean;
@@ -170,35 +170,71 @@ export class WorkService {
     }));
   }
 
-  async send(sessionId: string, text: string, mode: MessageMode = 'steer', source: RunRecord['source'] = 'user'): Promise<MessageReceipt> {
+  async send(sessionId: string, input: string | { queuedRunId: string }, mode: MessageMode = 'followUp', source: RunRecord['source'] = 'user'): Promise<MessageReceipt> {
     if (this.closing) throw new Error('后台正在关闭');
-    if (!text.trim()) throw new Error('输入不能为空');
     if (mode !== 'steer' && mode !== 'followUp') throw new Error('消息模式必须为 steer 或 followUp');
-    this.getSession(sessionId);
+    const session = this.getSession(sessionId);
+    const queued = typeof input === 'string' ? undefined : this.getRun(input.queuedRunId);
+    if (queued && (queued.sessionId !== sessionId || mode !== 'steer')) throw new Error('只能引导当前会话的排队消息');
+    const previousDelivery = () => {
+      if (!queued) return;
+      const current = this.getRun(queued.id);
+      if (current.status === 'steered') return { runId: current.id, delivery: 'steering' as const };
+      if (current.status === 'running' || current.status === 'returned') return { runId: current.id, delivery: 'started' as const };
+      if (current.status !== 'queued') throw new Error('这条消息已停止或中断；请核对后重新发送');
+    };
+    const previous = previousDelivery();
+    if (previous) return previous;
+    const text = queued?.input ?? (input as string);
+    if (!text.trim()) throw new Error('输入不能为空');
     const active = this.active.get(sessionId);
-    if (!active) return { runId: this.submit(sessionId, text, source).id, delivery: 'started' };
+    if (!active) {
+      if (!queued) return { runId: this.submit(sessionId, text, source).id, delivery: 'started' };
+      this.checkCapacity(session);
+      this.startRun(session, queued);
+      return { runId: queued.id, delivery: 'started' };
+    }
     if (active.record.stopRequested) throw new Error('该会话正在停止；停止完成后可继续发送消息');
-    if (mode === 'followUp' || !active.accepting) return this.queueMessage(sessionId, text, source);
+    const enqueue = () => this.queueMessage(sessionId, text, queued?.source ?? source, queued?.id);
+    if (mode === 'followUp' || !active.accepting) return enqueue();
     // Serialize input delivery only, never other sessions or the shared directory.
     const delivery = active.deliveries.then(async (): Promise<MessageReceipt> => {
       if (this.closing) throw new Error('后台正在关闭');
+      const previous = previousDelivery();
+      if (previous) return previous;
       if (active.record.stopRequested) throw new Error('该会话正在停止；消息未发送');
-      if (!active.accepting) return this.queueMessage(sessionId, text, source);
+      if (!active.accepting) return enqueue();
       const index = active.record.directives.length;
       active.record.directives.push(text);
-      this.store.saveRun(active.record);
+      this.store.transaction(() => {
+        this.store.saveRun(active.record);
+        // Accepted into the active run, not a second executable turn. This also
+        // makes repeated clicks safe; acceptance does not prove model consumption.
+        if (queued) this.store.saveRun({ ...queued, status: 'steered', endedAt: new Date().toISOString() });
+      });
+      if (queued) this.emit({ type: 'run', sessionId, runId: queued.id });
+      let removed = false;
+      const removeDirective = () => {
+        if (removed) return;
+        removed = true;
+        if (active.record.directives[index] === text) active.record.directives.splice(index, 1);
+        this.store.saveRun(active.record);
+      };
       try {
         // Keep startup messages ahead of later input until the initial buffer is drained.
-        if (!active.handle || active.pending.length) active.pending.push(text);
+        if (!active.handle || active.pending.length) active.pending.push({ text, queuedId: queued?.id });
         else if (!await active.handle.steer(text)) {
-          active.record.directives.splice(index, 1);
-          this.store.saveRun(active.record);
+          removeDirective();
           if (active.record.stopRequested || active.shutdown || this.closing) throw new Error('执行已停止，消息未发送；可核对后重新发送');
-          return this.queueMessage(sessionId, text, source);
+          return enqueue();
         }
       } catch (error) {
-        active.record.directives.splice(index, 1);
-        this.store.saveRun(active.record);
+        removeDirective();
+        if (queued) {
+          this.store.saveRun({ ...queued, status: active.record.stopRequested ? 'stopped' : 'interrupted',
+            endedAt: new Date().toISOString(), error: '引导未确认送达；核对当前记录后再发送，不自动重试。' });
+          this.emit({ type: 'run', sessionId, runId: queued.id });
+        }
         throw error;
       }
       this.emit({ type: 'run', sessionId, runId: active.record.id });
@@ -208,11 +244,23 @@ export class WorkService {
     return delivery;
   }
 
-  private queueMessage(sessionId: string, text: string, source: RunRecord['source']): MessageReceipt {
-    const run: RunRecord = { id: randomUUID(), sessionId, input: text, source, status: 'queued', startedAt: '', directives: [] };
+  private queueMessage(sessionId: string, text: string, source: RunRecord['source'], existingId?: string): MessageReceipt {
+    const run: RunRecord = existingId
+      ? { ...this.getRun(existingId), status: 'queued', endedAt: undefined, error: undefined }
+      : { id: randomUUID(), sessionId, input: text, source, status: 'queued', startedAt: '', directives: [] };
     this.store.saveRun(run);
     this.emit({ type: 'run', sessionId, runId: run.id });
     return { runId: run.id, delivery: 'queued' };
+  }
+
+  cancelQueued(sessionId: string, runId: string): void {
+    if (this.closing) throw new Error('后台正在关闭');
+    const run = this.getRun(runId);
+    if (run.sessionId !== sessionId) throw new Error('消息不属于此会话');
+    if (run.status === 'stopped') return;
+    if (run.status !== 'queued') throw new Error('消息已开始执行或引导，不能从等待列表取消');
+    this.store.saveRun({ ...run, status: 'stopped', endedAt: new Date().toISOString(), error: '用户取消了这条排队消息。' });
+    this.emit({ type: 'run', sessionId, runId });
   }
 
   private endQueued(sessionId: string, status: 'stopped' | 'interrupted', reason: string): void {
@@ -286,11 +334,16 @@ export class WorkService {
         void pending.catch(() => {});
         // Steering is queued by Pi and takes effect at its documented turn boundary.
         await active.deliveries;
-        for (const text of active.pending) {
+        for (const { text, queuedId } of active.pending) {
           if (!await active.handle.steer(text)) {
             run.directives.splice(run.directives.indexOf(text), 1);
             this.store.saveRun(run);
-            if (!run.stopRequested && !active.shutdown && !this.closing) this.queueMessage(session.id, text, run.source);
+            if (!run.stopRequested && !active.shutdown && !this.closing) this.queueMessage(session.id, text, run.source, queuedId);
+            else if (queuedId) {
+              this.store.saveRun({ ...this.getRun(queuedId), status: run.stopRequested ? 'stopped' : 'interrupted',
+                endedAt: new Date().toISOString(), error: '执行已停止，引导未送达。' });
+              this.emit({ type: 'run', sessionId: session.id, runId: queuedId });
+            }
           }
         }
         active.pending.length = 0;
@@ -305,7 +358,7 @@ export class WorkService {
     } finally {
       active.accepting = false;
       await active.deliveries;
-      try { active.handle?.dispose(); } catch { /* Preserve the run result if disposal fails. */ }
+      try { await active.handle?.dispose(); } catch { /* Preserve the run result if disposal fails. */ }
       run.endedAt = new Date().toISOString();
       this.store.transaction(() => {
         this.store.saveRun(run);

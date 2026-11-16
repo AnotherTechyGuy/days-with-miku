@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, redactError, type AppConfig } from './config.js';
 import { companionTools, loadPersona } from './companion/index.js';
-import { PiFactory, type ExecutionFactory } from './harness/index.js';
+import { PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
 
@@ -62,6 +62,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     work.setCompanionTools(companionTools(work));
   } catch (error) { unlinkSync(lockPath); throw error; }
   const token = randomBytes(32).toString('hex');
+  const resources = new PiResources(config);
   const streams = new Set<ServerResponse>();
   let closed = false;
   const server = createServer((request, response) => {
@@ -79,6 +80,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     if (request.method === 'GET') {
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
+      if (url.pathname === '/resources') return json(response, 200, resources.list());
       if (url.pathname === '/deliveries') return json(response, 200, work.listWorkspaces());
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'diff') return json(response, 200, await work.revisionDiff(parts[1]));
       if (parts[0] === 'runs' && parts[1]) return json(response, 200, work.getRun(parts[1]));
@@ -107,6 +109,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (url.pathname === '/resources') {
+        if (input.action !== 'install' && input.action !== 'remove') throw new Error('action 必须为 install 或 remove');
+        return json(response, 200, await resources.change(input.action, text(input, 'source')));
+      }
       const workspaceId = input.workspaceId === undefined ? undefined : text(input, 'workspaceId');
       if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', text(input, 'title', '工作 session'), text(input, 'cwd', config.workspace), { workspaceId }));
       if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), text(input, 'cwd', config.workspace), { workspaceId }));
@@ -120,7 +126,13 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/messages') {
         const id = text(input, 'sessionId', work.companionId);
         if (input.mode !== undefined && input.mode !== 'steer' && input.mode !== 'followUp') throw new Error('mode 必须为 steer 或 followUp');
-        return json(response, 202, await work.send(id, text(input, 'text'), input.mode));
+        if (input.queuedRunId !== undefined && input.text !== undefined) throw new Error('引导已有消息时不要重复提交文本');
+        const message = input.queuedRunId === undefined ? text(input, 'text') : { queuedRunId: text(input, 'queuedRunId') };
+        return json(response, 202, await work.send(id, message, input.mode));
+      }
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'queue' && parts[3] && parts[4] === 'cancel') {
+        work.cancelQueued(parts[1], parts[3]);
+        return json(response, 200, { cancelled: true });
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'stop') {
         work.getSession(parts[1]);

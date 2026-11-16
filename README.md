@@ -10,7 +10,7 @@
 - 独立常驻后台；CLI 退出不停止工作。
 - 主 Agent 默认入口、可编辑人格、非阻塞 worker 委托与结果通知。
 - 用户自开普通 session；普通输入、执行中插话、下一轮消息、结束后继续修改使用同一入口。
-- 项目独立 Pi 配置、会话和空 Skill／扩展加载；普通 session 不带主身份、委托工具或长期记忆。
+- 独立 Pi 配置与会话；共享安装 Skill／扩展，复用 Pi 原生 MCP。普通 session 不带主身份、委托工具或长期记忆。
 - SQLite 保存产品任务与运行关系，Pi 自己保存原始会话；重启识别遗留运行并标为中断。
 - 本机带连接令牌的 HTTP 与 SSE 接口；重新连接先获取快照。
 - Pi Editor／Markdown／SelectList／滚动与渲染组件构成的 TUI：中文与多行输入、流式展示、Worker 列表、会话选择及本次连接中的草稿保留。
@@ -19,7 +19,7 @@
 
 新 worker 和普通 session 直接读写选定目录，不自动复制、不锁整个目录、不在每轮结束保存整目录快照，也没有应用成果的必经步骤。各自上下文独立，文件共享；模型通过分工与读取现状协调，系统不保证并发修改绝无冲突。仅在明确要求时使用标准 Git worktree，可把已有 worktree 路径作为工作目录。**旧会话保留实际 cwd，旧副本、版本和成果不删除、不自动迁移。**
 
-长期记忆、Skill 优化、实际扩展加载和图形界面尚未实现；本轮不新增任务运行限额。TUI 展示流式预览与工具活动，回合结束后以登记结果为准；纯文本模式在回合结束时显示回复。模型返回记录标为 returned（已返回 · 待核验），不等于成果已经验收。
+长期记忆、Skill 优化和图形界面尚未实现；本轮不新增任务运行限额。TUI 展示流式预览与工具活动，回合结束后以登记结果为准；纯文本模式在回合结束时显示回复。模型返回记录标为 returned（已返回 · 待核验），不等于成果已经验收。
 
 ## 安装与检查
 
@@ -98,8 +98,12 @@ Enter 发送，Ctrl+J 换行；支持 Shift+Enter 的终端也可用它换行。
 | /new [名称] | TUI 填写名称与目录，创建普通用户 session；文本模式用 /new 名称及默认目录 |
 | /worker [名称] | TUI 填写工作目标与目录，创建后台 Worker；也可由主 Agent 自然委托 |
 | /use ID、/main | 切换会话或回到主 Agent |
-| 普通输入、/steer 新要求 | 运行中按 Pi 回合边界追加；空闲、结束或停止后沿用原会话继续 |
+| 普通输入 | 运行中默认排队；空闲、结束或停止后沿用原会话立即开始 |
+| /steer 新要求 | 运行中按 Pi 回合边界引导；空闲时立即开始 |
 | /queue 要求 | 当前执行结束后按顺序处理；空闲时立即开始 |
+| F6、/queue（不带文本） | 查看待发送消息；TUI 可选中一条立即引导或取消 |
+| /resources | 共享 Pi 包列表及资源、MCP 配置路径 |
+| /install 来源、/uninstall 来源 | TUI 安装／移除共享 Pi package；纯文本模式使用下面的一次性 CLI 命令 |
 | /stop [sessionId] | 停止指定会话，并取消未开始的下一轮消息；不停止其他会话 |
 | /resume [sessionId] | 显式继续已有会话，先核对当前记录和文件 |
 | /result taskId | 查看委托结果与记录入口 |
@@ -107,7 +111,7 @@ Enter 发送，Ctrl+J 换行；支持 Shift+Enter 的终端也可用它换行。
 | /checkpoint | 仅用于手动保存已有历史副本；普通工作目录不生成快照 |
 | /quit | 断开前台，后台继续 |
 
-TUI、文本 CLI 和主 Agent 的 work_message 都由后台统一决定如何接收消息。普通输入忙时追加、闲时继续；/queue 把内容持久保存为下一轮，等待当前执行结束。前一轮失败、停止或后台重启时，尚未执行的消息保留记录但不会自动续跑。停止进行中发送的新消息会明确报未接收。不同 worker 不占用主对话运行名额；完成通知在主对话空闲时汇总，不灌入全部工具日志。现有 maxWorkers 只控制同时执行数量，达到时新独立工作仍报错，本轮未实现全局任务等待队列。
+TUI、文本 CLI 和主 Agent 的 work_message 都通过同一后台消息入口。用户默认忙时排队、闲时立即开始；需要影响当前执行时使用 /steer，或从待发送列表中选择“立即引导”。转为引导的消息不会再作为下一轮重复发送。主 Agent 操控 worker 时自行选择 steer 或 followUp；省略模式沿用 steer。前一轮失败、停止或后台重启时，尚未执行的消息保留记录但不会自动续跑。停止进行中发送的新消息会明确报未接收。不同 worker 不占用主对话运行名额；完成通知在主对话空闲时汇总，不灌入全部工具日志。现有 maxWorkers 保留原行为，达到时新独立工作仍报错；计划模式和全局任务等待队列本轮均未加入。
 
 界面从后台记录恢复输入、追加要求和最终返回，执行中文本预览有 64000 字符上限，重连时恢复最近预览；完整中间工具输出保存在 Pi 原始记录，使用下方 history 命令查看。后台退出后不恢复 token 生成现场。连接中断会显示状态，未确认的请求不会自动重发；网络错误时先核对任务／会话记录再决定是否重试。
 
@@ -118,12 +122,55 @@ npm run cli -- status
 npm run cli -- session "独立工作" "X:/path/to/another-test-project"
 npm run cli -- message SESSION_ID "检查这个项目并说明发现"
 npm run cli -- queue SESSION_ID "完成当前工作后再补充说明"
+npm run cli -- queue SESSION_ID
+npm run cli -- guide SESSION_ID QUEUED_RUN_ID
+npm run cli -- cancel SESSION_ID QUEUED_RUN_ID
 npm run cli -- run RUN_ID
 npm run cli -- history SESSION_ID
 npm run cli -- shutdown
 ```
 
 history 默认读取前 16000 个字符，返回 nextOffset；可将 offset 作为第三个参数继续读取。会话、运行、任务 ID 含义不同，status 可以查看关联。
+
+纯文本聊天中也可用 `/queue` 查看待发送记录、`/guide 消息ID` 立即引导、`/cancel 消息ID` 取消。
+
+## Skill、扩展与 MCP
+
+资源放在 `.miku/pi`（自定义 MIKU_HOME 时为其下的 pi 目录）。同一个后台只安装一份，主 Agent、worker 和普通 session 分别加载；共享安装不共享会话状态或长期记忆。不会自动读取电脑上其他 Pi 的全局配置。当前只加载这一共享目录中显式安装的资源，不自动信任各工作目录的 `.pi` 可执行扩展、配置或 MCP。
+
+```powershell
+npm run cli -- resources
+npm run cli -- install "X:/path/to/pi-package"
+npm run cli -- install "npm:PACKAGE_NAME"
+npm run cli -- uninstall "SOURCE_FROM_RESOURCES"
+```
+
+来源支持 Pi 的本地路径、npm 包和 Git 来源。相对安装路径按配置的 workspace 解析，包列表中的本地来源由 Pi 按共享资源目录保存；可直接复制列表中的来源来卸载。也可以把普通 Skill 放进 `.miku/pi/skills/名称/SKILL.md`，把扩展放进 `.miku/pi/extensions/`。Skill 沿用 Pi 的按需读取，也支持 `/skill:名称`；提示模板与扩展文本命令交给 Pi。包依赖由 Pi 管理，不为 worker 复制安装目录。安装／移除后下一轮执行读取最新资源；请等使用相关扩展的工作结束再移除。安装请求超时或断线时先检查 resources，不自动重复安装。
+
+MCP 直接使用 Pi 的 `.miku/pi/mcp.json` 格式，也可使用随依赖安装的 Pi CLI 管理它。在仓库根目录运行（自定义 MIKU_HOME 时替换目录）：
+
+```powershell
+$env:PI_CODING_AGENT_DIR = (Resolve-Path ".miku/pi").Path
+npx --no-install pi mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem "X:/path/to/project"
+npx --no-install pi mcp list
+npx --no-install pi mcp remove filesystem
+```
+
+MCP 支持 stdio 和 streamable HTTP；配置只写一次，连接和 stdio 服务进程随各个执行会话创建、关闭。环境变量密钥在后台进程启动时继承，新增变量后需重启后台。也可以直接编辑 `mcp.json`，例如：
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://your-server.example/mcp",
+      "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" },
+      "exposure": "direct"
+    }
+  }
+}
+```
+
+复用当前锁定的 Pi 1.5.2 的加载器、包管理和原生 MCP，不另建插件平台。当前适配扩展工具、执行事件和无需原生 UI 的文本命令；Pi 的自定义弹窗、快捷键、主题和完整 InteractiveMode 没有接入，不承诺所有 Pi 扩展都可直接使用。参考随依赖安装的 [packages.md](./node_modules/@earendil-works/pi-coding-agent/docs/packages.md)、[skills.md](./node_modules/@earendil-works/pi-coding-agent/docs/skills.md)、[extensions.md](./node_modules/@earendil-works/pi-coding-agent/docs/extensions.md)、[mcp.md](./node_modules/@earendil-works/pi-coding-agent/docs/mcp.md)。
 
 前台关闭与后台停止是不同操作。后台崩溃、退出或机器关机时，本机任务不会继续。后台重启不会自动重放中断工作；resume 利用 Pi 原会话和当前文件继续判断，不恢复任意工具的进程现场。
 
@@ -171,6 +218,6 @@ HTTP 只监听 127.0.0.1，要求本机连接令牌；当前拒绝带 Origin 的
 
 npm run check 检查类型、Pi 引用范围、模块公开入口、前后端依赖及循环依赖。Pi 执行 SDK 仅在 src/harness/，Pi TUI 仅在 src/terminal/；终端经 client/protocol 接后台，不嵌入 Pi InteractiveMode、不访问任务数据库。npm test 覆盖并发交流、指定会话控制、通知汇总、会话恢复、共享目录、统一消息、下一轮顺序与停止边界、TUI 输入／列表／重连／结果、历史资料按需读取与应用／撤回、旧数据兼容、写入中断及子进程直接退出后的恢复，以及违反模块边界的反例。
 
-其中真实 Pi 集成测试使用本地、确定性的模型协议返回器：Pi 实际调用委托工具、执行文件写入，处理改向与取消，再打开原 JSONL 继续。TUI 行为测试使用真实 Pi 组件、虚拟终端和受控执行器。**这些证明工程接线与交互行为，不证明模型会正确规划或完成真实任务。** 最新验证结果见开发实施指南的当前进度；真实模型任务对照尚未执行。
+其中真实 Pi 集成测试使用本地、确定性的模型协议返回器：Pi 实际调用委托工具、执行文件写入，处理改向与取消，再打开原 JSONL 继续；另外验证两个 worker 共用安装的 Skill／扩展／真实 stdio MCP、按需读 Skill、扩展命令和资源清理。TUI 行为测试使用真实 Pi 组件、虚拟终端和受控执行器。**这些证明工程接线与交互行为，不证明模型会正确规划或完成真实任务。** 最新验证结果见开发实施指南的当前进度；真实模型任务对照尚未执行。
 
 Pi 组件 TUI、共享目录执行、统一会话消息与下一轮排队已经接通；旧副本能力仅保留历史兼容。配置真实服务后进行 3—5 个直接 Pi／主 Agent 委托对照，再依据问题调整并接一个主记忆候选和薄 Web 界面，不提前搭建扩展平台。

@@ -21,7 +21,7 @@ export interface ExecutionSession {
   /** False means execution has already ended; the caller can start a subsequent turn. */
   steer(text: string): Promise<boolean>;
   abort(): Promise<void>;
-  dispose(): void;
+  dispose(): void | Promise<void>;
 }
 
 export interface ExecutionFactory {
@@ -37,3 +37,4 @@ export interface ExecutionFactory {
 }
 
 export { PiFactory } from './pi.js';
+export { PiResources, type ResourceInfo } from './resources.js';

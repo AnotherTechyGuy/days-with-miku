@@ -23,6 +23,7 @@ coverage/
 api-key
 api-key.*
 auth.json
+mcp-auth.json
 *.key
 *.pem
 *.p12

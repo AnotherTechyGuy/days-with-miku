@@ -3,7 +3,7 @@ import type { RunPreview, RunRecord, ServerEvent, Snapshot } from '../protocol.j
 export function runLabel(run?: RunRecord): string {
   if (!run) return '尚未运行';
   if (run.status === 'running' && run.stopRequested) return '正在停止';
-  return { queued: '等待下一轮', running: '运行中', returned: '已返回 · 待核验', failed: '失败', stopped: '已停止', interrupted: '已中断' }[run.status];
+  return { queued: '等待下一轮', steered: '已转为引导', running: '运行中', returned: '已返回 · 待核验', failed: '失败', stopped: '已停止', interrupted: '已中断' }[run.status];
 }
 
 // A disposable projection of server facts, plus local drafts. No scheduling or persistence here.
@@ -51,7 +51,8 @@ export class TerminalState {
 
   get session() { return this.snapshot.sessions.find(session => session.id === this.selected)!; }
   latest(sessionId = this.selected) { return this.snapshot.runs.findLast(run => run.sessionId === sessionId && run.status === 'running')
-    ?? this.snapshot.runs.findLast(run => run.sessionId === sessionId); }
+    ?? this.snapshot.runs.findLast(run => run.sessionId === sessionId && Boolean(run.startedAt)); }
+  queued(sessionId = this.selected) { return this.snapshot.runs.filter(run => run.sessionId === sessionId && run.status === 'queued'); }
   preview(runId: string): RunPreview | undefined { return this.snapshot.previews.find(preview => preview.runId === runId); }
   get tasks() {
     return [...this.snapshot.tasks].sort((a, b) => {
