@@ -1,7 +1,7 @@
 import { CombinedAutocompleteProvider, ProcessTerminal, matchesKey, type Terminal } from '@earendil-works/pi-tui';
 import { resolve } from 'node:path';
 import { events, installSource, request } from '../client.js';
-import type { MessageReceipt, ResourceInfo, RevisionDiff, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
+import type { MessageReceipt, ResourceInfo, RevisionDiff, SessionModels, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
 
@@ -14,6 +14,7 @@ const commands = [
   { name: 'help', description: '使用说明' }, { name: 'quit', description: '离开前台，后台继续' },
   { name: 'deliveries', description: '查看历史副本资料' }, { name: 'checkpoint', description: '手动保存历史副本' },
   { name: 'resources', description: '共享扩展列表与配置路径' },
+  { name: 'model', description: '搜索并切换当前会话的模型' },
   { name: 'install', description: '安装 Pi package 或本地资源路径' }, { name: 'uninstall', description: '移除共享 Pi package' },
 ];
 function receiptText(receipt: MessageReceipt): string {
@@ -34,6 +35,7 @@ const help = `直接输入与当前会话交流。空闲时立即处理；运行
 - /queue 要求：与普通发送相同。/steer 要求：按 Pi 回合边界引导当前执行，空闲时立即开始。
 - /result taskId：查看返回结果。停止会取消尚未执行的排队消息。
 - /resources 查看共享扩展目录与包；/install 来源、/uninstall 来源复用 Pi 安装管理。
+- /model [搜索词]：选择当前会话的模型；沿用 Pi 模型目录与已有凭据，从下一轮执行生效。
 - /skill:名称、提示模板和扩展命令交给 Pi。Pi 原生弹窗、快捷键与自定义 UI 暂不兼容。
 - PgUp / PgDn 滚动对话；Ctrl+End 回到末尾；选择列表用 ↑↓、Enter、Esc。
 - /quit：只关闭前台。Ctrl+C 有草稿时先清空，空输入时离开；弹窗内先关闭弹窗。
@@ -68,6 +70,22 @@ export async function openTerminal(options: TerminalOptions) {
   };
   const connected = () => { if (!state.connected) throw new Error('后台尚未连接，输入已保留；连接恢复后再发送。'); };
   const invoke = (action: () => void | Promise<void>) => { void Promise.resolve().then(action).catch(report); };
+
+  async function models(query: string) {
+    connected();
+    const id = state.selected, title = state.session.title;
+    const catalog = await request<SessionModels>(options.dataDir, `/sessions/${encodeURIComponent(id)}/models`);
+    if (disposed || state.selected !== id) return;
+    if (!catalog.models.length) {
+      view.show('暂无可用模型', 'Pi 没有找到具备凭据的模型。请先在 Miku 共享 Pi 目录完成服务商登录，或配置已有本机密钥；自定义接口使用 pi/models.json。配置方法见 README 的“配置模型”。/model 负责选择模型，不会把命令发给模型。');
+      return;
+    }
+    view.models(`${title} · 选择模型`, catalog, model => invoke(async () => {
+      connected();
+      await request<SessionRecord>(options.dataDir, `/sessions/${encodeURIComponent(id)}/model`, { provider: model.provider, id: model.id });
+      message(`「${title}」已选择 ${model.provider}/${model.id}，下一轮执行生效；其他会话不变。`);
+    }), query);
+  }
 
   async function resources(action?: 'install' | 'remove', source?: string) {
     connected();
@@ -275,6 +293,7 @@ export async function openTerminal(options: TerminalOptions) {
       else if (command === '/result') result(arg);
       else if (command === '/queue' && !arg) queuedMessages();
       else if (command === '/resources') await resources();
+      else if (command === '/model') await models(arg);
       else if (command === '/install' || command === '/uninstall') invoke(() => resources(command === '/install' ? 'install' : 'remove', arg));
       else {
         connected();

@@ -55,3 +55,41 @@ test('local API requires authentication; disconnecting a frontend does not cance
     await assert.rejects(startServer(config, factory), /已有后台进程/);
   } finally { abort.abort(); await stream; await app.close(); tmp.cleanup(); }
 });
+
+test('model selection persists through delayed opening and restart without changing active or other sessions', async () => {
+  const tmp = temporary(), factory = new ControlledFactory(), config = loadConfig(tmp.dir('state'));
+  const alpha = { provider: 'fixture', id: 'alpha', name: 'Alpha' }, beta = { provider: 'fixture', id: 'beta', name: 'Beta' };
+  Object.assign(factory, { getModels: async () => ({ models: [alpha, beta], defaultModel: alpha }) });
+  const originalOpen = factory.open.bind(factory);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  factory.open = async options => { const handle = await originalOpen(options); await gate; return handle; };
+  let backend = await startServer(config, factory);
+  try {
+    const id = backend.work.companionId;
+    const other = backend.work.createSession('user', 'other', tmp.dir('project'));
+    assert.equal((await fetch(`http://127.0.0.1:${backend.connection.port}/sessions/${id}/models`)).status, 401);
+    await request(config.dataDir, '/messages', { text: 'first' });
+    await until(() => factory.opened.length === 1);
+    await assert.rejects(request(config.dataDir, `/sessions/${id}/model`, { provider: 'fixture', id: 'missing' }), /不可用/);
+    assert.equal(backend.work.getSession(id).model, undefined);
+    await request(config.dataDir, `/sessions/${id}/model`, { provider: beta.provider, id: beta.id });
+    assert.equal(factory.opened[0]!.model, undefined); // The opening run keeps its original selection.
+    release(); await until(() => factory.pending.has(id));
+    assert.equal(backend.work.getSession(id).model?.id, 'beta'); // Saving the history ref must not overwrite the selection.
+    assert.equal(backend.work.getSession(other.id).model, undefined);
+    const queued = await request<MessageReceipt>(config.dataDir, '/messages', { text: 'queued next turn' });
+    assert.equal(queued.delivery, 'queued');
+    factory.finish(id);
+    await until(() => factory.opened.length === 2 && factory.pending.has(id));
+    assert.deepEqual(factory.opened.at(-1)!.model, { provider: beta.provider, id: beta.id });
+    factory.finish(id); await backend.work.wait(id);
+    await backend.close();
+    backend = await startServer(config, factory);
+    assert.equal(backend.work.getSession(id).model?.id, 'beta');
+    await request(config.dataDir, '/messages', { text: 'next' });
+    await until(() => factory.pending.has(id));
+    assert.deepEqual(factory.opened.at(-1)!.model, { provider: beta.provider, id: beta.id });
+    factory.finish(id); await backend.work.wait(id);
+  } finally { release(); await backend.close(); tmp.cleanup(); }
+});

@@ -15,6 +15,7 @@
 - SQLite 保存产品任务与运行关系，Pi 自己保存原始会话；重启识别遗留运行并标为中断。
 - 本机带连接令牌的 HTTP 与 SSE 接口；重新连接先获取快照。
 - Pi Editor／Markdown／SelectList／滚动与渲染组件构成的 TUI：中文与多行输入、流式展示、Worker 列表、会话选择及本次连接中的草稿保留。
+- TUI `/model [搜索词]`：搜索已有凭据可用的 Pi 模型，保存当前会话的选择，下一轮执行生效。
 - 多 worker 与普通 session 可共享实际项目目录并发执行，修改直接生效；F5 查看任务结果。
 - 旧版本的副本与文件记录继续保留，通过 /deliveries 访问，不再由新任务自动生成。
 
@@ -44,7 +45,19 @@ init 只在配置不存在时创建数据目录下的 config.json，并显示实
 
 ## 配置模型
 
-编辑 init 显示的 config.json，指定服务商和模型，无需指定工作项目。旧配置中的 workspace 字段会保留，但不再参与运行。字段含义如下；没有暗中预选的远程模型。
+在 TUI 输入 `/model` 打开模型列表，或用 `/model 搜索词` 直接筛选。继续输入可搜索服务商、模型名称与 ID，↑↓ 选择、Enter 确认、Esc 取消。列表标明当前会话已选的模型；切换会保存，重启后保留。从下一轮执行（包括已排队消息）生效，当前执行继续使用原模型，其他会话不变。没有新增设置框架或全局模型管理界面。
+
+列表复用 Pi 模型目录、数据目录下的 `pi/models.json` 和已有凭据，只传递模型名称与标识，不向前端返回密钥。`/model` 是模型选择入口，尚不包含 `/login` 或 API Key 编辑。没有凭据时显示配置引导，不把命令发送给模型。可以在安装目录运行 Pi 原生登录命令，把凭据保存到 Miku 的共享 Pi 目录：
+
+```powershell
+$mikuData = (node ./dist/cli.js doctor | ConvertFrom-Json).dataDir
+$env:PI_CODING_AGENT_DIR = Join-Path $mikuData "pi"
+npx --no-install pi auth login openai --api-key
+```
+
+将 `openai` 替换为实际服务商；支持账户登录的服务商也可不带 `--api-key`，由 Pi 引导。密钥在 Pi 的终端提示中输入，不放在命令参数里。配置好后重新打开 `/model`；模型定义等文件在后台已加载后发生变化时，先结束工作再重启后台。模型可用列表不是实际任务成功的保证。
+
+没有会话单独选择时，默认模型沿用 Miku 配置中的 provider/model；未填写时读取共享 Pi `settings.json` 的默认模型。新建 worker 或普通 session 仍使用该默认值；切换主对话不会修改其他会话或新任务的默认值。也可以继续编辑 init 显示的 config.json 设置默认服务商、模型和已有密钥来源，无需指定工作项目。旧配置中的 workspace 字段保留但不参与运行。字段含义如下；没有暗中预选的远程模型。
 
 ```json
 {
@@ -76,7 +89,7 @@ init 只在配置不存在时创建数据目录下的 config.json，并显示实
 
 将此对象放入配置的 model 字段，替换示例地址和模型，并按服务的实际限制填写 contextWindow、maxTokens。支持的协议值见 src/config.ts；兼容服务仍需实际试跑，不能仅凭协议名称认定完整兼容。自定义模型尚未配置价格，SDK 中的零价格占位不能当成实际费用。
 
-人格默认位于安装目录的 personas/miku.md，可直接编辑，或通过配置 personaPath 指向自己的文件；相对路径按安装目录解析，不随启动目录变化，也可以填写绝对路径。修改模型、人格或配置后重启后台生效；shutdown 会中断仍在执行的工作，后续需核对并继续。
+人格默认位于安装目录的 personas/miku.md，可直接编辑，或通过配置 personaPath 指向自己的文件；相对路径按安装目录解析，不随启动目录变化，也可以填写绝对路径。手动修改模型连接、人格或配置后重启后台生效；TUI `/model` 切换无需重启。shutdown 会中断仍在执行的工作，后续需核对并继续。
 
 ```powershell
 npm run cli -- doctor
@@ -109,6 +122,7 @@ Enter 发送，Ctrl+J 换行；支持 Shift+Enter 的终端也可用它换行。
 | /queue 要求 | 当前执行结束后按顺序处理；空闲时立即开始 |
 | F6、/queue（不带文本） | 查看待发送消息；TUI 可选中一条立即引导或取消 |
 | /resources | 共享 Pi 包列表及资源、MCP 配置路径 |
+| /model [搜索词] | TUI 搜索并切换当前会话的模型，下一轮执行生效；不更改其他会话或全局默认值 |
 | /install 来源、/uninstall 来源 | TUI 安装／移除共享 Pi package；纯文本模式使用下面的一次性 CLI 命令 |
 | /stop [sessionId] | 停止指定会话，并取消未开始的下一轮消息；不停止其他会话 |
 | /resume [sessionId] | 显式继续已有会话，先核对当前记录和文件 |

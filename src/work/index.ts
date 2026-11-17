@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { AppTool, ExecutionFactory, ExecutionSession, SessionRole } from '../harness/index.js';
+import type { AppTool, ExecutionFactory, ExecutionSession, ModelSelection, SessionRole } from '../harness/index.js';
 import { workspacePath, WorkspaceManager } from '../workspace/index.js';
 import { WorkStore } from './store.js';
 import type { MessageMode, MessageReceipt, RunPreview, RunRecord, SessionRecord, TaskRecord, WorkEvent } from './types.js';
@@ -91,6 +91,23 @@ export class WorkService {
     const record = this.store.runs().find(value => value.id === id);
     if (!record) throw new Error('找不到运行');
     return record;
+  }
+
+  async models(sessionId: string) {
+    this.getSession(sessionId);
+    if (!this.options.factory.getModels) throw new Error('当前执行器不提供模型选择');
+    const catalog = await this.options.factory.getModels();
+    return { ...catalog, selected: this.getSession(sessionId).model ?? catalog.defaultModel };
+  }
+
+  async selectModel(sessionId: string, model: ModelSelection): Promise<SessionRecord> {
+    const catalog = await this.models(sessionId);
+    if (!catalog.models.some(item => item.provider === model.provider && item.id === model.id)) throw new Error('模型不可用，请重新打开 /model 核对模型及凭据');
+    if (this.closing) throw new Error('后台正在关闭');
+    const session = { ...this.getSession(sessionId), model: { provider: model.provider, id: model.id } };
+    this.store.saveSession(session);
+    this.emit({ type: 'session', sessionId });
+    return session;
   }
 
   createSession(role: SessionRole, title: string, cwd?: string, options: { workspaceId?: string } = {}): SessionRecord {
@@ -310,7 +327,7 @@ export class WorkService {
       workspacePath(session.cwd);
       const collaboration = '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
       active.handle = await this.options.factory.open({
-        id: session.id, cwd: session.cwd, ref: session.ref,
+        id: session.id, cwd: session.cwd, ref: session.ref, model: session.model,
         appendPrompt: session.role === 'companion'
           ? `${this.options.companionPrompt}\n你是用户的个人 Agent，不绑定某个项目；当前目录是系统提供的私人目录。创建 worker 时必须明确指定实际工作目录：从已明确的任务背景或已有会话取得，缺少必要信息时再询问用户，不把私人目录当作默认项目。调研等任务也需要明确材料或输出目录。通过任务分工和追加消息协调，执行返回不等于已验证。仅在明确要求时创建 worktree。\n${collaboration}`
           : collaboration,
@@ -329,7 +346,8 @@ export class WorkService {
       });
       if (!run.stopRequested && !active.shutdown) {
         session.ref = active.handle.ref;
-        this.store.saveSession(session);
+        // Model selection may have changed while this execution was opening.
+        this.store.saveSession({ ...this.getSession(session.id), ref: session.ref });
         this.emit({ type: 'session', sessionId: session.id });
         const pending = active.handle.run(run.input);
         // Observe rejection immediately while queued steering is being delivered.
@@ -374,7 +392,7 @@ export class WorkService {
         this.endQueued(session.id, 'interrupted', '前一轮未正常完成，排队消息未执行；核对记录后显式继续。');
       } else {
         const next = this.store.runs().find(item => item.sessionId === session.id && item.status === 'queued');
-        if (next) this.startRun(session, next);
+        if (next) this.startRun(this.getSession(session.id), next);
       }
       if (run.source !== 'notification' && !this.closing) this.drainNotifications();
     }

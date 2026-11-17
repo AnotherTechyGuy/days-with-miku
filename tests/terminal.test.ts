@@ -45,6 +45,42 @@ function screen(app: App): string {
   return lines.map(stripTerminalSequences).join('\n');
 }
 
+test('/model searches Pi-style choices, saves only the selected session and does not submit a prompt', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const choices = [{ provider: 'fixture', id: 'alpha', name: 'Alpha' }, { provider: 'fixture', id: 'beta', name: 'Beta' }];
+  const getModels = async () => ({ models: choices, defaultModel: choices[0] });
+  Object.assign(factory, { getModels });
+  const config = loadConfig(tmp.dir('state')), terminal = new TestTerminal();
+  const backend = await startServer(config, factory);
+  const worker = backend.work.delegate('后台工作', 'continue', tmp.dir('project'));
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
+    await until(() => app!.state.connected && factory.pending.has(worker.sessionId));
+    terminal.send('/model');
+    await until(() => screen(app!).includes('选择模型'));
+    assert.match(screen(app), /fixture\/alpha/);
+    terminal.paste('not-found');
+    assert.doesNotMatch(screen(app), /fixture\/beta/);
+    terminal.key('\x1b');
+    assert.equal(backend.work.getSession(backend.work.companionId).model, undefined);
+    terminal.send('/model be');
+    await until(() => screen(app!).includes('fixture/beta'));
+    terminal.key('\r');
+    await until(() => app!.state.session.model?.id === 'beta');
+    assert.equal(backend.work.getSession(worker.sessionId).model, undefined);
+    assert.equal(backend.work.taskResult(worker.id).run.status, 'running');
+    assert.equal(factory.inputs.some(item => item.text.startsWith('/model')), false);
+    terminal.send('/model');
+    await until(() => screen(app!).includes('已选：fixture/beta'));
+    terminal.key('\x1b');
+    Object.assign(factory, { getModels: async () => ({ models: [] }) });
+    terminal.send('/model');
+    await until(() => screen(app!).includes('暂无可用模型'));
+    assert.equal(backend.work.getSession(backend.work.companionId).model?.id, 'beta');
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
 test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop target the selected worker', { timeout: 20000 }, async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const config = { ...loadConfig(tmp.dir('state')), workspace: tmp.dir('project') };

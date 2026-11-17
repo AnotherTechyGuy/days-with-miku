@@ -8,7 +8,7 @@ import {
 import type { TSchema } from 'typebox';
 import type { AppConfig } from '../config.js';
 import { readApiKey, redactError } from '../config.js';
-import type { ExecutionFactory, ExecutionSession } from './index.js';
+import type { ExecutionFactory, ExecutionSession, ModelCatalog, ModelSelection } from './index.js';
 import { configurePiDirectory } from './resources.js';
 
 export class PiFactory implements ExecutionFactory {
@@ -17,9 +17,6 @@ export class PiFactory implements ExecutionFactory {
   constructor(private readonly config: AppConfig) { configurePiDirectory(config.dataDir); }
 
   private getRuntime(): Promise<ModelRuntime> {
-    if (!this.config.model.provider || !this.config.model.model) {
-      throw new Error(`尚未配置模型。请填写 ${resolve(this.config.dataDir, 'config.json')} 中的 model.provider 和 model.model，并配置本机密钥。`);
-    }
     this.runtime ??= this.createRuntime().catch(error => { this.runtime = undefined; throw error; });
     return this.runtime;
   }
@@ -48,17 +45,31 @@ export class PiFactory implements ExecutionFactory {
       });
     }
     if (key) await runtime.setRuntimeApiKey(config.model.provider, key);
-    if (!runtime.getModel(config.model.provider, config.model.model)) {
-      throw new Error('找不到所配置模型。请核对 provider/model；自定义服务还需填写 baseUrl、api 与模型限制。');
-    }
-    if (!(await runtime.checkAuth(config.model.provider))) {
-      throw new Error('模型凭据尚未配置。请设置配置中选定的环境变量或数据目录下的密钥文件，配置后重试。');
-    }
     return runtime;
+  }
+
+  private defaultModel(): ModelSelection | undefined {
+    if (this.config.model.provider && this.config.model.model) return { provider: this.config.model.provider, id: this.config.model.model };
+    const settings = SettingsManager.create(resolve(this.config.dataDir, 'companion-workspace'), resolve(this.config.dataDir, 'pi'), { projectTrusted: false });
+    const provider = settings.getDefaultProvider();
+    const id = settings.getDefaultModel();
+    return provider && id ? { provider, id } : undefined;
+  }
+
+  async getModels(): Promise<ModelCatalog> {
+    const runtime = await this.getRuntime();
+    const models = await runtime.getAvailable();
+    // Only presentation data crosses the execution boundary, never SDK objects or credentials.
+    return { models: models.map(({ provider, id, name }) => ({ provider, id, name })), defaultModel: this.defaultModel() };
   }
 
   async open(options: Parameters<ExecutionFactory['open']>[0]): Promise<ExecutionSession> {
     const runtime = await this.getRuntime();
+    const selected = options.model ?? this.defaultModel();
+    if (!selected) throw new Error('尚未选择模型。请在 TUI 使用 /model；模型列表使用已有的 Pi 登录或本机密钥配置。');
+    const model = runtime.getModel(selected.provider, selected.id);
+    if (!model) throw new Error('找不到所选模型，请使用 /model 重新选择；自定义服务需先配置 Pi models.json 或已有 model 配置。');
+    if (!(await runtime.checkAuth(selected.provider))) throw new Error('所选模型缺少凭据，请先配置对应服务商的 Pi 登录或本机密钥。');
     const agentDir = resolve(this.config.dataDir, 'pi');
     const sessionDir = resolve(this.config.dataDir, 'sessions', options.id);
     mkdirSync(sessionDir, { recursive: true });
@@ -96,7 +107,7 @@ export class PiFactory implements ExecutionFactory {
     }));
     const { session } = await createAgentSession({
       cwd: options.cwd, agentDir, modelRuntime: runtime,
-      model: runtime.getModel(this.config.model.provider, this.config.model.model)!,
+      model,
       sessionManager: manager, resourceLoader: resources,
       settingsManager: settings,
       // Modifiers keep extension and dynamic MCP tools available.

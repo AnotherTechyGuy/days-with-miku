@@ -6,11 +6,60 @@ import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { PiFactory } from '../src/harness/index.js';
 import { companionTools } from '../src/companion/index.js';
+import { startServer } from '../src/server.js';
+import { request } from '../src/client.js';
+import type { SessionModels } from '../src/protocol.js';
 import { WorkService } from '../src/work/index.js';
 import { temporary, until } from './helpers.js';
 
 interface WireMessage { role: string; content?: unknown; }
 interface WireRequest { messages: WireMessage[]; tools?: { function: { name: string } }[]; }
+
+test('Pi catalog and session model selection change the real wire request while preserving history', { timeout: 30000 }, async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state'));
+  const requests: { model: string; messages: WireMessage[] }[] = [];
+  const modelServer = createServer((incoming, response) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of incoming) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      requests.push(input);
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const frame = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: input.model,
+        choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      response.end(frame({ role: 'assistant', content: `reply from ${input.model}` }, null) + frame({}, 'stop') + 'data: [DONE]\n\n');
+    })().catch(() => { response.writeHead(500); response.end(); });
+  });
+  await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve));
+  const address = modelServer.address(); assert.ok(address && typeof address !== 'string');
+  const piDir = tmp.dir('state/pi'), provider = 'miku-model-fixture';
+  writeFileSync(join(piDir, 'models.json'), JSON.stringify({ providers: { [provider]: {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions', apiKey: 'test-key-not-a-secret',
+    models: ['alpha', 'beta'].map(id => ({ id, name: id, contextWindow: 32768, maxTokens: 4096 })),
+  } } }));
+  // No Miku model or API-key configuration: native Pi resources are enough.
+  let backend = await startServer(config);
+  try {
+    const id = backend.work.companionId;
+    const catalog = await request<SessionModels>(config.dataDir, `/sessions/${id}/models`);
+    assert.ok(catalog.models.some(model => model.provider === provider && model.id === 'alpha'));
+    assert.ok(catalog.models.some(model => model.provider === provider && model.id === 'beta'));
+    assert.doesNotMatch(JSON.stringify(catalog), /test-key-not-a-secret|baseUrl|apiKey/);
+    await request(config.dataDir, `/sessions/${id}/model`, { provider, id: 'alpha' });
+    await backend.work.send(id, 'FIRST_MODEL_MESSAGE'); await backend.work.wait(id);
+    const ref = backend.work.getSession(id).ref;
+    assert.equal(requests.at(-1)?.model, 'alpha');
+    await request(config.dataDir, `/sessions/${id}/model`, { provider, id: 'beta' });
+    await backend.close(); backend = await startServer(config);
+    await backend.work.send(id, 'SECOND_MODEL_MESSAGE'); await backend.work.wait(id);
+    assert.equal(requests.at(-1)?.model, 'beta');
+    assert.match(JSON.stringify(requests.at(-1)?.messages), /FIRST_MODEL_MESSAGE/);
+    assert.equal(backend.work.getSession(id).ref, ref);
+  } finally {
+    await backend.close(); modelServer.closeAllConnections();
+    await new Promise<void>(resolve => modelServer.close(() => resolve())); tmp.cleanup();
+  }
+});
 
 // Deterministic local protocol fixture, not an LLM or a task-quality benchmark.
 test('real Pi delegates, runs its write tool, isolates resources and restores its own transcript', { timeout: 30000 }, async () => {

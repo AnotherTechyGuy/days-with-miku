@@ -81,6 +81,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
       if (url.pathname === '/resources') return json(response, 200, resources.list());
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'models') return json(response, 200, await work.models(parts[1]));
       if (url.pathname === '/deliveries') return json(response, 200, work.listWorkspaces());
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'diff') return json(response, 200, await work.revisionDiff(parts[1]));
       if (parts[0] === 'runs' && parts[1]) return json(response, 200, work.getRun(parts[1]));
@@ -109,6 +110,9 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'model') {
+        return json(response, 200, await work.selectModel(parts[1], { provider: text(input, 'provider'), id: text(input, 'id') }));
+      }
       if (url.pathname === '/resources') {
         if (input.action !== 'install' && input.action !== 'remove') throw new Error('action 必须为 install 或 remove');
         return json(response, 200, await resources.change(input.action, text(input, 'source')));

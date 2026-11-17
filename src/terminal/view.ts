@@ -1,9 +1,10 @@
 import {
-  Container, Editor, Markdown, ScrollView, SelectList, Text, TuiAltScreen, VStack,
-  matchesKey, stripTerminalSequences, truncateToWidth,
+  Container, Editor, Input, Markdown, ScrollView, SelectList, Text, TuiAltScreen, VStack,
+  fuzzyFilter, matchesKey, stripTerminalSequences, truncateToWidth,
   type Component, type MarkdownTheme, type SelectItem, type SelectListTheme, type Terminal,
 } from '@earendil-works/pi-tui';
 import { runLabel, TerminalState } from './state.js';
+import type { ModelSelection, SessionModels } from '../protocol.js';
 
 const tint = (code: number) => (text: string) => `\x1b[${code}m${text}\x1b[0m`;
 const accent = tint(36), dim = tint(90), bold = tint(1);
@@ -124,6 +125,36 @@ export class TerminalView {
     refresh();
     const overlay = this.tui.showOverlay(container, { width: '90%', maxHeight: '90%' });
     this.modal = () => overlay.hide(); this.refreshModal = refresh;
+  }
+
+  models(title: string, catalog: SessionModels, choose: (model: ModelSelection) => void, query = ''): void {
+    this.closeModal();
+    const input = new Input({ placeholder: '搜索服务商、模型名称或 ID' });
+    input.setValue(query);
+    const models = [...catalog.models].sort((a, b) => `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`));
+    const items = models.map((model, index) => ({ value: String(index), label: safeText(`${model.provider}/${model.id}`),
+      description: safeText(`${model.name}${model.provider === catalog.selected?.provider && model.id === catalog.selected.id ? ' · 已选' : ''}`) }));
+    const container: Container & Component = new Container();
+    let list: SelectList;
+    const refresh = () => {
+      const matches = fuzzyFilter(items, input.getValue(), item => `${item.label} ${item.description}`);
+      list = new SelectList(matches, Math.max(2, Math.min(10, this.tui.terminal.rows - 12)), selectTheme);
+      if (!input.getValue()) list.setSelectedIndex(Math.max(0, matches.findIndex(item => models[Number(item.value)]?.provider === catalog.selected?.provider && models[Number(item.value)]?.id === catalog.selected?.id)));
+      list.onSelect = item => { this.closeModal(); choose(models[Number(item.value)]!); };
+      container.clear();
+      container.addChild(new Text(`${bold(safeText(title))}\n${dim(`已选：${safeText(catalog.selected ? `${catalog.selected.provider}/${catalog.selected.id}` : '未选择')} · 切换从下一轮执行生效`)}\n${dim('输入搜索 · ↑↓ 选择 · Enter 切换当前会话 · Esc 取消')}`, 1, 1));
+      container.addChild(input); container.addChild(list);
+      this.tui.requestRender();
+    };
+    Object.defineProperty(container, 'focused', { get: () => input.focused, set: (value: boolean) => { input.focused = value; } });
+    container.handleInput = data => {
+      if (matchesKey(data, 'escape')) this.closeModal();
+      else if ((['up', 'down', 'pageUp', 'pageDown', 'enter'] as const).some(key => matchesKey(data, key))) list.handleInput(data);
+      else { const previous = input.getValue(); input.handleInput(data); if (input.getValue() !== previous) refresh(); }
+    };
+    refresh();
+    const overlay = this.tui.showOverlay(container, { width: '94%', maxHeight: '95%' });
+    this.modal = () => overlay.hide();
   }
 
   prompt(title: string, initial = '', onChange?: (text: string) => void): Promise<string | undefined> {

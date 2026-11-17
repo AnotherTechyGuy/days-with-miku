@@ -1,5 +1,9 @@
 export type SessionRole = 'companion' | 'worker' | 'user';
 
+export interface ModelSelection { provider: string; id: string; }
+export interface ModelOption extends ModelSelection { name: string; }
+export interface ModelCatalog { models: ModelOption[]; defaultModel?: ModelSelection; }
+
 export interface AppTool {
   name: string;
   description: string;
@@ -25,10 +29,12 @@ export interface ExecutionSession {
 }
 
 export interface ExecutionFactory {
+  getModels?(): Promise<ModelCatalog>;
   open(options: {
     id: string;
     cwd: string;
     ref?: string;
+    model?: ModelSelection;
     appendPrompt?: string;
     tools?: AppTool[];
     onEvent(event: HarnessEvent): void;

@@ -1,4 +1,4 @@
-import type { SessionRole } from '../harness/index.js';
+import type { ModelSelection, SessionRole } from '../harness/index.js';
 
 export interface SessionRecord {
   id: string;
@@ -6,6 +6,8 @@ export interface SessionRecord {
   title: string;
   cwd: string;
   ref?: string;
+  /** Selected model for the next execution; active execution handles are unchanged. */
+  model?: ModelSelection;
   workspaceId?: string;
   createdAt: string;
 }
