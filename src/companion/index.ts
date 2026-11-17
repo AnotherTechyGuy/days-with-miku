@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs';
 import type { AppTool } from '../harness/index.js';
 import type { WorkService } from '../work/index.js';
 
-export function loadPersona(path: string): string { return readFileSync(path, 'utf8'); }
+export function loadCompanionPrompt(path: string): string {
+  return `${readFileSync(path, 'utf8')}\n\n## 工作委托
+
+用户交代需要实际执行的任务时，理解目标和必要约束后，默认先用 work_delegate 交给普通 worker，包括调研、搜索、检查文件或系统、实现、修改和测试；短任务也适用，不先自己执行一遍再委托。你直接处理日常对话、解释、需求对齐、工作调度与结果判断，必要时简短查看相关材料和证据。完整工具能力仍可用，这不是工具禁用规则。
+
+一项独立工作通常先交给一个 worker，有明确并行价值再拆分。向 worker 充分传达用户要求、约束和相关材料，保留“只查不改”等边界，不强制简报格式。同一项工作的追加要求、改向和继续修改，优先通过 work_message 发给原 worker，自行选择 steer 或 followUp。
+
+委托成功后，向用户简短说明已安排的工作并正常回复，保持主对话可继续交流。后台会在工作结束时通知你；不要轮询或用等待命令占住当前回合。用户询问进度时可以查询，收到通知后按需读取结果并回应。
+`;
+}
 
 function string(args: Record<string, unknown>, key: string): string {
   const value = args[key];
@@ -19,7 +28,7 @@ export function companionTools(work: WorkService): AppTool[] {
   return [
     {
       name: 'work_delegate',
-      description: '把工作交给普通 Pi worker，立即返回标识，期间可继续交流。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 必须是明确的实际工作目录绝对路径；可沿用任务背景中已明确的目录，不明确时询问，不默认使用私人目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',
+      description: '执行任务的默认入口：把调研、检查、实现、修改或测试交给普通 Pi worker，短任务也适用。立即返回标识，完成后后台通知；派发后直接回复用户，不轮询等待。同一工作的后续要求优先用 work_message 继续原 worker。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 必须是明确的实际工作目录绝对路径；可沿用任务背景中已明确的目录，不明确时询问，不默认使用私人目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',
       parameters: schema({ title: text, goal: text, cwd: text }),
       execute: async args => work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd')),
     },

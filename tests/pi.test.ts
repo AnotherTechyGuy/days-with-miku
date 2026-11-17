@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { PiFactory } from '../src/harness/index.js';
-import { companionTools } from '../src/companion/index.js';
+import { companionTools, loadCompanionPrompt } from '../src/companion/index.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import type { SessionModels } from '../src/protocol.js';
@@ -33,6 +33,8 @@ test('Pi catalog and session model selection change the real wire request while 
   await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve));
   const address = modelServer.address(); assert.ok(address && typeof address !== 'string');
   const piDir = tmp.dir('state/pi'), provider = 'miku-model-fixture';
+  config.personaPath = join(tmp.root, 'custom-persona.md');
+  writeFileSync(config.personaPath, 'CUSTOM_PERSONA_MARKER');
   writeFileSync(join(piDir, 'models.json'), JSON.stringify({ providers: { [provider]: {
     baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions', apiKey: 'test-key-not-a-secret',
     models: ['alpha', 'beta'].map(id => ({ id, name: id, contextWindow: 32768, maxTokens: 4096 })),
@@ -49,6 +51,9 @@ test('Pi catalog and session model selection change the real wire request while 
     await backend.work.send(id, 'FIRST_MODEL_MESSAGE'); await backend.work.wait(id);
     const ref = backend.work.getSession(id).ref;
     assert.equal(requests.at(-1)?.model, 'alpha');
+    // Host delegation instructions reach Pi even with a user-written persona.
+    assert.match(JSON.stringify(requests.at(-1)?.messages), /CUSTOM_PERSONA_MARKER/);
+    assert.match(JSON.stringify(requests.at(-1)?.messages), /## 工作委托/);
     await request(config.dataDir, `/sessions/${id}/model`, { provider, id: 'beta' });
     await backend.close(); backend = await startServer(config);
     await backend.work.send(id, 'SECOND_MODEL_MESSAGE'); await backend.work.wait(id);
@@ -112,8 +117,11 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
   const config = { ...loadConfig(tmp.dir('state')), workspace,
     model: { provider: 'miku-protocol-fixture', model: 'protocol-fixture', apiKeyFile: 'api-key', baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions' as const } };
   writeFileSync(join(config.dataDir, 'api-key'), 'local-test-key-not-a-secret');
+  config.personaPath = join(tmp.root, 'custom-persona.md');
+  writeFileSync(config.personaPath, 'MAIN_ONLY_PERSONA_MARKER');
+  const companionPrompt = loadCompanionPrompt(config.personaPath);
   const factory = new PiFactory(config);
-  let work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory });
+  let work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory });
   work.setCompanionTools(companionTools(work));
   try {
     const main = work.submit(work.companionId, 'DELEGATE_FIXTURE');
@@ -128,8 +136,15 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const workerRequest = requests.find(input => JSON.stringify(input.messages).includes('WRITE_FIXTURE') && !input.tools?.some(tool => tool.function.name === 'work_delegate'))!;
     assert.ok(mainRequest && workerRequest);
     assert.ok(JSON.stringify(mainRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
+    assert.match(JSON.stringify(mainRequest.messages), /## 工作委托/);
     assert.ok(!JSON.stringify(workerRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
+    assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作委托/);
     assert.ok(!workerRequest.tools?.some(tool => /work_delegate|memory/.test(tool.function.name)));
+    // The main session can finish a new conversation turn while its worker waits.
+    const conversation = await work.send(work.companionId, 'CHAT_WHILE_WORKER_RUNS');
+    await work.wait(work.companionId);
+    assert.equal(work.getRun(conversation.runId).status, 'returned');
+    assert.equal(work.taskResult(task.id).run.status, 'running');
     await work.send(task.sessionId, 'STEERING_REQUIREMENT: keep the written file intact', 'steer');
     const followUp = await work.send(task.sessionId, 'FOLLOW_UP_FIXTURE: inspect the result after finishing', 'followUp');
     assert.equal(work.getRun(followUp.runId).status, 'queued');
@@ -153,10 +168,12 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const user = work.createSession('user', 'cancellation', tmp.dir('independent'));
     const cancelled = work.submit(user.id, 'BLOCK_FIXTURE');
     await until(() => blocking, 10000);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)?.messages), /MAIN_ONLY_PERSONA_MARKER|## 工作委托/);
+    assert.ok(!requests.at(-1)?.tools?.some(tool => tool.function.name === 'work_delegate'));
     await work.stop(user.id);
     assert.equal(work.getRun(cancelled.id).status, 'stopped');
     await work.close();
-    work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'MAIN_ONLY_PERSONA_MARKER', factory, notifyCompanion: false });
+    work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory, notifyCompanion: false });
     assert.equal(work.getRun(cancelled.id).status, 'stopped');
     const resumed = work.submit(task.sessionId, 'CHECK_HISTORY');
     await work.wait(task.sessionId);

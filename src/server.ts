@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, redactError, type AppConfig } from './config.js';
-import { companionTools, loadPersona } from './companion/index.js';
+import { companionTools, loadCompanionPrompt } from './companion/index.js';
 import { PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
@@ -56,7 +56,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   try {
     work = new WorkService({
       dataDir: config.dataDir,
-      companionPrompt: loadPersona(config.personaPath), factory, maxWorkers: config.maxWorkers,
+      companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
       formatError: error => redactError(error, config),
     });
     work.setCompanionTools(companionTools(work));
