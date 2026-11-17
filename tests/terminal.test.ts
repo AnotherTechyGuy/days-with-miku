@@ -5,6 +5,8 @@ import test from 'node:test';
 import { stripTerminalSequences, visibleWidth, type Terminal } from '@earendil-works/pi-tui';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
+import { request } from '../src/client.js';
+import type { Snapshot } from '../src/protocol.js';
 import { openTerminal } from '../src/terminal/index.js';
 import { ControlledFactory, legacyWorkspace, temporary, until } from './helpers.js';
 import { WorkspaceManager } from '../src/workspace/index.js';
@@ -45,6 +47,63 @@ function screen(app: App): string {
   return lines.map(stripTerminalSequences).join('\n');
 }
 
+test('TUI manages schedules over HTTP, displays global waiting and offers attention controls without sending model prompts', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 }, terminal = new TestTerminal();
+  const backend = await startServer(config, factory);
+  let app: App | undefined;
+  try {
+    const cwd = tmp.dir('project');
+    const user = backend.work.createSession('user', 'viewed session', cwd);
+    app = await openTerminal({ dataDir: config.dataDir, terminal, sessionId: user.id });
+    await until(() => app!.state.connected && Boolean(backend.work.getSession(user.id).updatedAt));
+    terminal.send('/schedules');
+    await until(() => screen(app!).includes('+ 新建定时工作'));
+    terminal.key('\r'); await until(() => screen(app!).includes('定时工作名称'));
+    terminal.send('检查文档'); await until(() => screen(app!).includes('每次执行的目标'));
+    terminal.send('只读检查文档'); await until(() => screen(app!).includes('实际工作目录'));
+    terminal.send(cwd); await until(() => screen(app!).includes('in 30m'));
+    terminal.send('every 1h'); await until(() => screen(app!).includes('时区（例如'));
+    terminal.key('\r'); await until(() => backend.work.listSchedules().length === 1 && screen(app!).includes('+ 新建定时工作'));
+    assert.equal(backend.work.listSchedules()[0]!.cwd, cwd);
+    assert.equal(factory.inputs.length, 0);
+    terminal.key('\x1b');
+    terminal.send('/attention'); await until(() => screen(app!).includes('关闭全局低频检查'));
+    terminal.key('\r'); await until(() => !backend.work.getAttention().enabled);
+    const busy = backend.work.delegate('busy', 'busy', cwd);
+    const queued = backend.work.delegate('waiting', 'queued', cwd);
+    await until(() => app!.state.snapshot.tasks.length === 2);
+    terminal.send('/tasks'); await until(() => screen(app!).includes('waiting'));
+    assert.match(screen(app), /等待执行/);
+    assert.equal(app.state.latest(queued.sessionId)?.status, 'queued');
+    assert.equal(backend.work.taskResult(busy.id).run.status, 'running');
+    assert.equal(factory.inputs.some(item => /^\/(schedules|attention|tasks)/.test(item.text)), false);
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
+test('TUI hides quiet attention and its internal prompt, but displays a useful final message', async () => {
+  const tmp = temporary(), factory = new ControlledFactory(), config = loadConfig(tmp.dir('state'));
+  const backend = await startServer(config, factory), terminal = new TestTerminal();
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
+    await until(() => app!.state.connected);
+    const quiet = backend.work.submit(backend.work.companionId, 'INTERNAL_CANDIDATES', 'review');
+    await until(() => factory.pending.has(backend.work.companionId));
+    factory.opened.at(-1)!.onEvent({ type: 'text', text: 'NO_REPLY' });
+    await until(() => Boolean(app!.state.preview(quiet.id)));
+    assert.doesNotMatch(screen(app), /NO_REPLY|INTERNAL_CANDIDATES/);
+    factory.finish(backend.work.companionId, 'NO_REPLY'); await backend.work.wait(backend.work.companionId);
+    await until(() => app!.state.latest()?.status === 'returned');
+    assert.doesNotMatch(screen(app), /NO_REPLY|INTERNAL_CANDIDATES/);
+    backend.work.submit(backend.work.companionId, 'INTERNAL_NEXT', 'review');
+    await until(() => factory.pending.has(backend.work.companionId));
+    factory.finish(backend.work.companionId, 'A useful related suggestion.'); await backend.work.wait(backend.work.companionId);
+    await until(() => screen(app!).includes('A useful related suggestion.'));
+    assert.doesNotMatch(screen(app), /INTERNAL_NEXT/);
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
 test('/model searches Pi-style choices, saves only the selected session and does not submit a prompt', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const choices = [{ provider: 'fixture', id: 'alpha', name: 'Alpha' }, { provider: 'fixture', id: 'beta', name: 'Beta' }];
@@ -78,6 +137,64 @@ test('/model searches Pi-style choices, saves only the selected session and does
     terminal.send('/model');
     await until(() => screen(app!).includes('暂无可用模型'));
     assert.equal(backend.work.getSession(backend.work.companionId).model?.id, 'beta');
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
+test('stream previews agree with HTTP snapshots across truncation and reconnect; notices and drafts survive', { timeout: 20000 }, async () => {
+  const tmp = temporary(), factory = new ControlledFactory(), config = loadConfig(tmp.dir('state'));
+  const backend = await startServer(config, factory), terminal = new TestTerminal();
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
+    await until(() => app!.state.connected);
+    terminal.send('run a check');
+    await until(() => factory.pending.has(backend.work.companionId) && app!.state.latest()?.status === 'running');
+    terminal.paste('保留这个草稿');
+    const source = factory.opened[0]!;
+    const fullReply = 'EARLY_OUTPUT\n' + '工作记录\n'.repeat(13000) + 'LATEST_OUTPUT';
+    for (let offset = 0; offset < fullReply.length; offset += 4000) {
+      source.onEvent({ type: 'text', text: fullReply.slice(offset, offset + 4000) });
+      await until(() => app!.state.preview(app!.state.latest()!.id)?.text === fullReply.slice(0, offset + 4000).slice(-64000));
+    }
+    source.onEvent({ type: 'tool-start', name: 'powershell' });
+    source.onEvent({ type: 'tool-update', name: 'powershell', text: 'BUILD_PROGRESS_50_PERCENT' });
+    source.onEvent({ type: 'status', text: '正在整理上下文' });
+    source.onEvent({ type: 'notice', text: 'MCP_CONNECTION_FAILED', level: 'error' });
+    await until(() => app!.state.latest()?.notices?.length === 1);
+    const runId = app.state.latest()!.id;
+    assert.equal(app.state.preview(runId)?.text, fullReply.slice(-64000));
+    assert.equal(app.state.preview(runId)?.truncated, true);
+    const livePreviews = JSON.parse(JSON.stringify(app.state.snapshot.previews));
+    assert.deepEqual(livePreviews, (await request<Snapshot>(config.dataDir, '/snapshot')).previews);
+    assert.match(screen(app), /BUILD_PROGRESS_50_PERCENT/);
+    assert.match(screen(app), /正在整理上下文/);
+    assert.match(screen(app), /MCP_CONNECTION_FAILED/);
+    assert.equal(app.view.editor.getText(), '保留这个草稿');
+    await app.close();
+    app = await openTerminal({ dataDir: config.dataDir, terminal: new TestTerminal() });
+    await until(() => app!.state.connected);
+    assert.deepEqual(app.state.snapshot.previews, livePreviews);
+    assert.match(screen(app), /BUILD_PROGRESS_50_PERCENT/);
+    assert.match(screen(app), /MCP_CONNECTION_FAILED/);
+    source.onEvent({ type: 'tool-end', name: 'powershell', text: 'BUILD_FAILED', isError: true });
+    await until(() => app!.state.preview(app!.state.latest()!.id)?.toolError === true);
+    assert.equal(app.state.preview(runId)?.tool, undefined);
+    assert.match(screen(app), /工具报错/);
+    source.onEvent({ type: 'tool-start', name: 'read' });
+    source.onEvent({ type: 'status', text: '' });
+    source.onEvent({ type: 'text', text: '\nAFTER_RECONNECT' });
+    await until(() => app!.state.preview(runId)?.text.endsWith('AFTER_RECONNECT') === true);
+    assert.equal(app.state.preview(runId)?.text, (fullReply + '\nAFTER_RECONNECT').slice(-64000));
+    assert.equal(app.state.preview(runId)?.toolError, false);
+    assert.equal(app.state.preview(runId)?.toolOutput, '');
+    assert.equal(app.state.preview(runId)?.activity, '');
+    assert.deepEqual(JSON.parse(JSON.stringify(app.state.snapshot.previews)), (await request<Snapshot>(config.dataDir, '/snapshot')).previews);
+    factory.finish(backend.work.companionId, fullReply);
+    await until(() => app!.state.latest()?.status === 'returned');
+    assert.equal(app.state.latest()?.result, fullReply);
+    assert.equal(app.state.preview(runId), undefined);
+    assert.deepEqual((await request<Snapshot>(config.dataDir, '/snapshot')).previews, []);
+    assert.match(screen(app), /MCP_CONNECTION_FAILED/);
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
 });
 
@@ -248,7 +365,7 @@ test('TUI queues next-turn input, continues a returned worker and shows direct r
     terminal.send('/queue 完成后再检查');
     await until(() => app!.state.snapshot.runs.some(run => run.status === 'queued'));
     assert.equal(app.state.latest()?.id, task.runId);
-    assert.match(screen(app), /等待下一轮/);
+    assert.match(screen(app), /等待执行/);
     assert.equal(factory.inputs.filter(item => item.text === '完成后再检查').length, 0);
     terminal.send('取消这一条');
     await until(() => app!.state.queued().length === 2);

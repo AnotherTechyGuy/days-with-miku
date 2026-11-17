@@ -38,7 +38,7 @@ for (const file of files) {
         const backend = ['work', 'harness', 'companion', 'workspace', 'server.ts'];
         if (frontend.includes(from) && backend.includes(to)) errors.push(`${from} imports backend ${to}; use protocol types and client transport`);
         if (backend.includes(from) && frontend.includes(to)) errors.push(`${from} imports frontend ${to}`);
-        if (from === 'protocol.ts' && !typeOnly) errors.push(`protocol.ts must not import runtime implementation`);
+        if (['protocol.ts', 'preview.ts'].includes(from) && !typeOnly) errors.push(`${from} must not import runtime implementation`);
         if (!typeOnly && graph.has(target)) graph.get(file).push(target);
       }
     }

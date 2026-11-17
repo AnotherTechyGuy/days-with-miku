@@ -19,6 +19,8 @@ test('module checks allow Pi presentation while rejecting execution SDK and back
       ['terminal/index.ts', "import { DatabaseSync } from 'node:sqlite';", false],
       ['work/index.ts', "import { openTerminal } from '../terminal/index.js';", false],
       ['protocol.ts', "export { WorkService } from './work/index.js';", false],
+      ['preview.ts', "import { WorkService } from './work/index.js';", false],
+      ['terminal/index.ts', "import { updateRunPreview } from '../preview.js';", true],
     ] as const;
     for (const [index, [path, content, allowed]] of cases.entries()) {
       const root = tmp.dir(`case-${index}`), target = join(root, path);

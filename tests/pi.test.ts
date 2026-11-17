@@ -55,6 +55,9 @@ test('Pi catalog and session model selection change the real wire request while 
     assert.match(JSON.stringify(requests.at(-1)?.messages), /CUSTOM_PERSONA_MARKER/);
     assert.match(JSON.stringify(requests.at(-1)?.messages), /## 工作委托/);
     await request(config.dataDir, `/sessions/${id}/model`, { provider, id: 'beta' });
+    await backend.work.send(id, 'LIVE_MODEL_SWITCH'); await backend.work.wait(id);
+    assert.equal(requests.at(-1)?.model, 'beta');
+    assert.equal(backend.work.getSession(id).ref, ref);
     await backend.close(); backend = await startServer(config);
     await backend.work.send(id, 'SECOND_MODEL_MESSAGE'); await backend.work.wait(id);
     assert.equal(requests.at(-1)?.model, 'beta');
@@ -101,7 +104,9 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
       const userIndex = input.messages.findLastIndex(message => message.role === 'user');
       const message = JSON.stringify(input.messages[userIndex]?.content);
       const toolAnswered = input.messages.slice(userIndex + 1).some(value => value.role === 'tool');
-      if (message.includes('DELEGATE_FIXTURE')) {
+      if (message.includes('SCHEDULE_FIXTURE')) {
+        reply(response, toolAnswered ? 'Scheduled.' : { name: 'work_schedule', args: { action: 'create', title: 'scheduled fixture', goal: 'WRITE_FIXTURE', cwd: workspace, when: 'in 1s' } });
+      } else if (message.includes('DELEGATE_FIXTURE')) {
         reply(response, toolAnswered ? 'Delegated; conversation is available.' : { name: 'work_delegate', args: { title: 'fixture task', goal: 'WRITE_FIXTURE', cwd: workspace } });
       } else if (message.includes('WRITE_FIXTURE')) {
         if (!toolAnswered) { workerWaiting = true; await gate; }
@@ -115,13 +120,17 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
   const address = modelServer.address();
   assert.ok(address && typeof address !== 'string');
   const config = { ...loadConfig(tmp.dir('state')), workspace,
-    model: { provider: 'miku-protocol-fixture', model: 'protocol-fixture', apiKeyFile: 'api-key', baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions' as const } };
+    model: { provider: 'miku-protocol-fixture', model: 'protocol-fixture', apiKeyFile: 'api-key', baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions' as const,
+      input: ['text' as const], reasoning: false, contextWindow: 32768, maxTokens: 4096 } };
   writeFileSync(join(config.dataDir, 'api-key'), 'local-test-key-not-a-secret');
   config.personaPath = join(tmp.root, 'custom-persona.md');
   writeFileSync(config.personaPath, 'MAIN_ONLY_PERSONA_MARKER');
   const companionPrompt = loadCompanionPrompt(config.personaPath);
+  assert.match(companionPrompt, /当前目录是系统提供的私人目录/);
+  assert.match(companionPrompt, /不是新的用户授权/);
   const factory = new PiFactory(config);
-  let work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory });
+  let now = Date.now();
+  let work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory, now: () => now });
   work.setCompanionTools(companionTools(work));
   try {
     const main = work.submit(work.companionId, 'DELEGATE_FIXTURE');
@@ -138,7 +147,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     assert.ok(JSON.stringify(mainRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
     assert.match(JSON.stringify(mainRequest.messages), /## 工作委托/);
     assert.ok(!JSON.stringify(workerRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
-    assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作委托/);
+    assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作委托|系统提供的私人目录|不是新的用户授权/);
     assert.ok(!workerRequest.tools?.some(tool => /work_delegate|memory/.test(tool.function.name)));
     // The main session can finish a new conversation turn while its worker waits.
     const conversation = await work.send(work.companionId, 'CHAT_WHILE_WORKER_RUNS');
@@ -165,13 +174,30 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const followUpRequest = requests.find(input => JSON.stringify(input.messages.at(-1)).includes('FOLLOW_UP_FIXTURE'))!;
     assert.ok(followUpRequest);
     assert.match(JSON.stringify(followUpRequest.messages), /real Pi tool execution/);
+    const scheduleRequest = await work.send(work.companionId, 'SCHEDULE_FIXTURE');
+    await work.wait(work.companionId);
+    assert.equal(work.getRun(scheduleRequest.runId).status, 'returned');
+    assert.equal(work.listSchedules().length, 1);
+    now += 2000; work.backgroundTick();
+    const scheduled = work.taskResult(work.listSchedules()[0]!.lastTaskId!);
+    assert.notEqual(scheduled.session.id, task.sessionId);
+    await work.wait(scheduled.session.id);
+    assert.equal(work.taskResult(scheduled.task.id).run.status, 'returned');
+    assert.match(await work.history(scheduled.session.id), /WRITE_FIXTURE|result.txt/);
+    const timedRequest = requests.filter(input => JSON.stringify(input.messages).includes('WRITE_FIXTURE') && !input.tools?.some(tool => tool.function.name === 'work_delegate')).at(-1)!;
+    assert.ok(!timedRequest.tools?.some(tool => tool.function.name === 'work_schedule'));
+    assert.doesNotMatch(JSON.stringify(timedRequest.messages), /MAIN_ONLY_PERSONA_MARKER/);
+    await until(() => work.snapshot().tasks.every(item => !item.noticePending), 15000);
     const user = work.createSession('user', 'cancellation', tmp.dir('independent'));
     const cancelled = work.submit(user.id, 'BLOCK_FIXTURE');
     await until(() => blocking, 10000);
-    assert.doesNotMatch(JSON.stringify(requests.at(-1)?.messages), /MAIN_ONLY_PERSONA_MARKER|## 工作委托/);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)?.messages), /MAIN_ONLY_PERSONA_MARKER|## 工作委托|系统提供的私人目录|不是新的用户授权/);
     assert.ok(!requests.at(-1)?.tools?.some(tool => tool.function.name === 'work_delegate'));
     await work.stop(user.id);
     assert.equal(work.getRun(cancelled.id).status, 'stopped');
+    releaseBlocked();
+    const afterStop = await work.send(user.id, 'AFTER_STOP'); await work.wait(user.id);
+    assert.equal(work.getRun(afterStop.runId).status, 'returned', work.getRun(afterStop.runId).error);
     await work.close();
     work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory, notifyCompanion: false });
     assert.equal(work.getRun(cancelled.id).status, 'stopped');

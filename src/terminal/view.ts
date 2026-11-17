@@ -33,7 +33,7 @@ export class TerminalView {
   private readonly status = new Lines();
   private readonly transcript = new Container();
   private readonly scroll = new ScrollView(this.transcript, { follow: 'end', primary: true });
-  private readonly blocks = new Map<string, { container: Container; input: Text; directives: Text; result: Markdown; status: Text }>();
+  private readonly blocks = new Map<string, { container: Container; input: Text; directives: Text; result: Markdown; progress: Text; status: Text }>();
   private modal?: () => void;
   private refreshModal?: () => void;
   private lastSession?: string;
@@ -62,22 +62,28 @@ export class TerminalView {
       this.blocks.clear(); this.tui.resetTextSelection(); this.scroll.scrollToEnd(); this.lastSession = state.selected;
     }
     this.transcript.clear();
-    const runs = state.snapshot.runs.filter(run => run.sessionId === state.selected && run.status !== 'steered');
+    const runs = state.snapshot.runs.filter(run => run.sessionId === state.selected && run.status !== 'steered'
+      && (run.source !== 'review' || (run.status !== 'running' && (run.result || run.error))));
     if (!runs.length) this.transcript.addChild(new Text('开始交流吧。可以直接交代工作，也可以按 F2 查看后台 Worker。', 1, 1));
     for (const run of runs) {
       let block = this.blocks.get(run.id);
       if (!block) {
         const container = new Container(), input = new Text('', 1, 1), directives = new Text('', 1, 0);
-        const result = new Markdown('', 1, 1, markdownTheme), status = new Text('', 1, 0);
-        for (const item of [input, directives, result, status]) container.addChild(item);
-        block = { container, input, directives, result, status }; this.blocks.set(run.id, block);
+        const result = new Markdown('', 1, 1, markdownTheme), progress = new Text('', 1, 0), status = new Text('', 1, 0);
+        for (const item of [input, directives, result, progress, status]) container.addChild(item);
+        block = { container, input, directives, result, progress, status }; this.blocks.set(run.id, block);
       }
       const author = run.source === 'notification' ? '后台更新' : run.source === 'delegation' ? '委托要求' : '你';
-      block.input.setText(`${accent(author)}\n${safeText(run.input)}`);
+      block.input.setText(run.source === 'review' ? accent('Miku') : `${accent(author)}\n${safeText(run.input)}`);
       block.directives.setText(run.directives.map(value => `${accent('追加要求')}\n${safeText(value)}`).join('\n'));
       const preview = state.preview(run.id);
       const reply = run.status === 'running' ? preview?.text ?? '' : run.result ?? '';
       block.result.setText(safeText(reply));
+      block.progress.setText([
+        preview?.activity ? dim(safeText(preview.activity)) : '',
+        preview?.toolOutput ? `${dim(`${safeText(preview.outputName ?? '')}${preview.toolError ? ' · 工具报错' : ''}`)}\n${safeText(preview.toolOutput.split('\n').slice(-12).join('\n'))}` : '',
+        ...(run.notices ?? []).map(item => `${item.level === 'error' ? '错误' : item.level === 'warning' ? '提醒' : '提示'}：${safeText(item.text)}`),
+      ].filter(Boolean).join('\n'));
       block.status.setText(dim(`${runLabel(run)}${preview?.tool ? ` · 工具：${safeText(preview.tool)}` : ''}${preview?.truncated ? ' · 仅显示最近的执行输出，完整过程见 Pi 记录' : ''}${run.revisionId ? ' · /deliveries 历史版本' : ''}`) + (run.error ? `\n${safeText(run.error)}` : '') + (run.deliveryError ? `\n文件版本未保存：${safeText(run.deliveryError)}` : ''));
       this.transcript.addChild(block.container);
     }

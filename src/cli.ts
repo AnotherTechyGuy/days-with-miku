@@ -5,7 +5,7 @@ import { createInterface, clearLine, cursorTo } from 'node:readline';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readApiKey, redactError } from './config.js';
-import { events, installSource, request } from './client.js';
+import { events, installSource, request, sessionPresence } from './client.js';
 import type { MessageReceipt, RunRecord, Snapshot } from './protocol.js';
 
 const config = loadConfig();
@@ -38,21 +38,31 @@ async function chat(id?: string): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
   const abort = new AbortController();
   const seen = new Set<string>();
+  const reviews = new Set<string>();
+  const presence = sessionPresence(config.dataDir);
+  presence.update(selected);
   const print = (value: string) => {
     if (process.stdout.isTTY) { clearLine(process.stdout, 0); cursorTo(process.stdout, 0); }
     console.log(value);
     rl.prompt(true);
   };
   const stream = events(config.dataDir, event => {
+    if (event.type === 'snapshot') for (const run of event.runs) { if (run.source === 'review') reviews.add(run.id); }
+    if (event.type === 'run' && event.run?.source === 'review') reviews.add(event.run.id);
+    if ('runId' in event && event.runId && reviews.has(event.runId) && event.type !== 'run') return;
+    if (event.type === 'notice' && event.sessionId === selected) print(`[${event.level}] ${event.text}`);
+    if (event.type === 'status' && event.sessionId === selected && event.text) print(`[状态] ${event.text}`);
+    if (event.type === 'tool-end' && event.sessionId === selected && event.text) print(`[${event.name}${event.isError ? ' · 工具报错' : ''}]\n${event.text}`);
     if (event.type !== 'run' || typeof event.runId !== 'string') return;
     const runId = event.runId;
     void request<RunRecord>(config.dataDir, `/runs/${runId}`).then(run => {
       if (run.status === 'running' || run.status === 'queued' || run.status === 'steered' || seen.has(run.id)) return;
       seen.add(run.id);
+      if (run.source === 'review' && !run.result && !run.error) return;
       if (run.sessionId === selected) print(`\n${run.result ?? ''}${run.error ? `\n${run.error}` : ''}\n[${run.status}]`);
       else print(`\n[其他会话 ${run.sessionId}：${run.status}]`);
     }).catch(() => {});
-  }, abort.signal);
+  }, abort.signal, connected => { if (connected) presence.update(selected); });
   console.log('已连接。/help 查看命令，/quit 仅离开前台。回复在回合结束时显示。');
   rl.prompt();
   try {
@@ -80,6 +90,7 @@ async function chat(id?: string): Promise<void> {
         else if (value.startsWith('/guide ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, queuedRunId: value.slice(7).trim(), mode: 'steer' }));
         else if (value.startsWith('/cancel ')) console.log(await request(config.dataDir, `/sessions/${selected}/queue/${encodeURIComponent(value.slice(8).trim())}/cancel`, {}));
         else if (value === '/resources') console.log(await request(config.dataDir, '/resources'));
+        else if (value === '/schedules') console.log(await request(config.dataDir, '/schedules'));
         else if (value.startsWith('/steer ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, text: value.slice(7), mode: 'steer' }));
         else if (value === '/resume' || value.startsWith('/resume ')) console.log(await request(config.dataDir, `/sessions/${value.slice(7).trim() || selected}/resume`, {}));
         else if (value.startsWith('/result ')) console.log(JSON.stringify(await request(config.dataDir, `/tasks/${value.slice(8).trim()}`), null, 2));
@@ -90,9 +101,10 @@ async function chat(id?: string): Promise<void> {
           console.log(`[已接收 ${receipt.runId} · ${receipt.delivery}]`);
         }
       } catch (error) { console.error(redactError(error, config)); }
+      presence.update(selected);
       rl.prompt();
     }
-  } finally { rl.close(); abort.abort(); await stream; }
+  } finally { rl.close(); abort.abort(); await stream; await presence.close(); }
 }
 
 try {
@@ -134,11 +146,21 @@ try {
     case 'undo': console.log(await request(config.dataDir, `/operations/${args[0]}/undo`, {})); break;
     case 'recover': console.log(await request(config.dataDir, `/operations/${args[0]}/recover`, { action: args[1] })); break;
     case 'resources': console.log(JSON.stringify(await request(config.dataDir, '/resources'), null, 2)); break;
+    case 'schedules': console.log(JSON.stringify(await request(config.dataDir, '/schedules'), null, 2)); break;
+    case 'schedule':
+      if (!args[1] || !args[2] || !args[3]) throw new Error('用法：schedule <名称> <工作目录> <when> <目标> [时区]');
+      console.log(await request(config.dataDir, '/schedules', { title: args[0], cwd: resolve(args[1]), when: args[2], goal: args[3], timezone: args[4] })); break;
+    case 'schedule-control':
+      if (!args[0] || !['pause', 'resume', 'remove'].includes(args[1] ?? '')) throw new Error('用法：schedule-control <ID> pause|resume|remove');
+      console.log(await request(config.dataDir, `/schedules/${encodeURIComponent(args[0])}/${args[1]}`, {})); break;
+    case 'attention':
+      if (args[0] && args[0] !== 'on' && args[0] !== 'off') throw new Error('用法：attention [on|off] [普通 session ID]');
+      console.log(await request(config.dataDir, args[1] ? `/sessions/${encodeURIComponent(args[1])}/attention` : '/attention', args[0] ? { enabled: args[0] === 'on' } : undefined)); break;
     case 'install':
     case 'uninstall': console.log(await request(config.dataDir, '/resources', { action: command === 'install' ? 'install' : 'remove', source: command === 'install' ? installSource(args.join(' ')) : args.join(' ') }, 300000)); break;
     case 'queue':
       console.log(args.length > 1 ? await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' '), mode: 'followUp' })
-        : (await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => run.sessionId === args[0] && run.status === 'queued')); break;
+        : (await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => (!args[0] || run.sessionId === args[0]) && run.status === 'queued')); break;
     case 'guide': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], queuedRunId: args[1], mode: 'steer' })); break;
     case 'cancel': console.log(await request(config.dataDir, `/sessions/${args[0]}/queue/${args[1]}/cancel`, {})); break;
     case 'message': console.log(await request(config.dataDir, '/messages', { sessionId: args[0], text: args.slice(1).join(' ') })); break;
@@ -149,6 +171,7 @@ try {
     case 'task': console.log(JSON.stringify(await request(config.dataDir, `/tasks/${args[0]}`), null, 2)); break;
     case 'history': console.log(JSON.stringify(await request(config.dataDir, `/sessions/${args[0]}/history?offset=${Number(args[1] ?? 0)}`), null, 2)); break;
     default:
+      console.log('定时：schedules | schedule <名称> <工作目录> <when> <目标> [时区] | schedule-control <ID> pause|resume|remove\n关注：attention [on|off] [普通 session ID]；TUI 使用 /schedules 和 /attention。');
       console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。用户运行中普通输入默认排队。');
       console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session <名称> <工作目录> | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
   }

@@ -12,6 +12,8 @@ export interface ModelConfig {
   api?: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai';
   contextWindow?: number;
   maxTokens?: number;
+  input?: ('text' | 'image')[];
+  reasoning?: boolean;
 }
 
 export interface AppConfig {
@@ -69,6 +71,8 @@ export function loadConfig(dataDir?: string): AppConfig {
   for (const key of ['contextWindow', 'maxTokens']) {
     if (model[key] !== undefined && (!Number.isInteger(model[key]) || model[key] < 1)) throw new Error(`model.${key} 必须是正整数`);
   }
+  if (model.reasoning !== undefined && typeof model.reasoning !== 'boolean') throw new Error('model.reasoning 必须为布尔值');
+  if (model.input !== undefined && (!Array.isArray(model.input) || !model.input.length || model.input.some((value: unknown) => value !== 'text' && value !== 'image'))) throw new Error('model.input 必须为 text／image 数组');
   return {
     dataDir,
     // Old workspace remains in the user's file but no longer chooses task cwd.

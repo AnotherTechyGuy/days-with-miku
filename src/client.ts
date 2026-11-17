@@ -27,6 +27,23 @@ export async function request<T = unknown>(dataDir: string, path: string, body?:
   return result;
 }
 
+// Ephemeral viewing hint, shared by the TUI and plain chat. A closed client does
+// not stop work. The backend lease also expires if this process disappears.
+export function sessionPresence(dataDir: string) {
+  const clientId = crypto.randomUUID();
+  let selected: string | undefined, closed = false;
+  let pending = Promise.resolve();
+  const send = (sessionId?: string) => {
+    pending = pending.then(() => request(dataDir, '/presence', { clientId, sessionId }, 3000)).then(() => {}, () => {});
+  };
+  const timer = setInterval(() => { if (selected) send(selected); }, 30000);
+  timer.unref();
+  return {
+    update(sessionId: string) { if (!closed) { selected = sessionId; send(sessionId); } },
+    async close() { if (closed) return; closed = true; clearInterval(timer); send(); await pending; },
+  };
+}
+
 export async function events(dataDir: string, receive: (event: ServerEvent) => void, signal: AbortSignal,
   onConnection?: (connected: boolean) => void): Promise<void> {
   while (!signal.aborted) {

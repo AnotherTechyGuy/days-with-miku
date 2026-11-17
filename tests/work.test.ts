@@ -61,7 +61,7 @@ test('workers and user sessions share actual files, including overlapping direct
     for (const id of [a.sessionId, b.sessionId, user.id, nested.id]) { factory.finish(id); await work.wait(id); }
     assert.ok(!('files' in work.snapshot()));
     const db = new DatabaseSync(join(state, 'work.sqlite'), { readOnly: true });
-    try { assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(row => row.name), ['runs', 'sessions', 'tasks']); }
+    try { assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(row => row.name), ['attention', 'runs', 'schedules', 'sessions', 'tasks']); }
     finally { db.close(); }
     assert.equal(existsSync(join(state, 'workspaces')), false);
     assert.equal(existsSync(join(state, 'file-versions')), false);
@@ -122,7 +122,7 @@ test('execution errors remain failures and do not create duplicate terminal even
   const tmp = temporary(), factory = new ControlledFactory();
   const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   let terminal = 0;
-  work.subscribe(event => { if (event.type === 'run' && event.runId && work.getRun(event.runId).status !== 'running') terminal++; });
+  work.subscribe(event => { if (event.type === 'run' && event.runId && ['returned', 'failed', 'stopped', 'interrupted'].includes(work.getRun(event.runId).status)) terminal++; });
   try {
     const task = work.delegate('failure', 'work', tmp.dir('project'));
     await until(() => factory.pending.has(task.sessionId));

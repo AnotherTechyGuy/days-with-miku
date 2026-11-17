@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, redactError, type AppConfig } from './config.js';
-import { companionTools, loadCompanionPrompt } from './companion/index.js';
+import { companionTools, loadCompanionPrompt, sessionAttentionPrompt } from './companion/index.js';
 import { PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
@@ -57,6 +57,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     work = new WorkService({
       dataDir: config.dataDir,
       companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
+      attentionPrompt: sessionAttentionPrompt,
       formatError: error => redactError(error, config),
     });
     work.setCompanionTools(companionTools(work));
@@ -81,6 +82,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
       if (url.pathname === '/resources') return json(response, 200, resources.list());
+      if (url.pathname === '/schedules') return json(response, 200, work.listSchedules());
+      if (url.pathname === '/attention') return json(response, 200, work.getAttention());
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'models') return json(response, 200, await work.models(parts[1]));
       if (url.pathname === '/deliveries') return json(response, 200, work.listWorkspaces());
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'diff') return json(response, 200, await work.revisionDiff(parts[1]));
@@ -97,7 +100,11 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
         streams.add(response);
         const write = (value: unknown) => {
-          if (!response.write(`data: ${JSON.stringify(value)}\n\n`)) response.destroy();
+          if (response.destroyed || response.writableEnded) return;
+          // A large snapshot may fill the buffer; Node still sends that write.
+          // Disconnect only if more events arrive before it drains, then resync.
+          if (response.writableNeedDrain) { response.destroy(); return; }
+          response.write(`data: ${JSON.stringify(value)}\n\n`);
         };
         // Snapshot and subscription are synchronous; no awaited gap can lose a transition.
         write({ type: 'snapshot', ...work.snapshot() });
@@ -110,6 +117,26 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (url.pathname === '/presence') {
+        work.setViewing(text(input, 'clientId'), input.sessionId === undefined ? undefined : text(input, 'sessionId'));
+        return json(response, 200, { ok: true });
+      }
+      if (url.pathname === '/attention' || (parts[0] === 'sessions' && parts[1] && parts[2] === 'attention')) {
+        if (typeof input.enabled !== 'boolean') throw new Error('enabled 必须是布尔值');
+        if (parts[0] === 'sessions') { work.setSessionVisibility(parts[1]!, input.enabled); return json(response, 200, { ok: true }); }
+        return json(response, 200, work.setAttention(input.enabled));
+      }
+      if (parts[0] === 'schedules') {
+        if (parts[1] && parts[2]) {
+          if (!['pause', 'resume', 'remove'].includes(parts[2])) throw new Error('未知定时操作');
+          work.controlSchedule(parts[1], parts[2] as 'pause' | 'resume' | 'remove');
+          return json(response, 200, { ok: true });
+        }
+        return json(response, parts[1] ? 200 : 201, work.saveSchedule({
+          title: text(input, 'title'), goal: text(input, 'goal'), cwd: text(input, 'cwd'), when: text(input, 'when'),
+          timezone: input.timezone === undefined ? undefined : text(input, 'timezone'),
+        }, parts[1]));
+      }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'model') {
         return json(response, 200, await work.selectModel(parts[1], { provider: text(input, 'provider'), id: text(input, 'id') }));
       }
@@ -170,6 +197,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     if (!address || typeof address === 'string') throw new Error('无法取得本机监听端口');
     const connection: ConnectionInfo = { port: address.port, token, pid: process.pid };
     writeFileSync(connectionPath, JSON.stringify(connection), { mode: 0o600 });
+    work.startBackground();
     return { connection, work, close };
   } catch (error) { await work.close(); server.close(); if (existsSync(lockPath)) unlinkSync(lockPath); throw error; }
 }

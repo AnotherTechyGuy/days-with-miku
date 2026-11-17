@@ -13,7 +13,10 @@ export interface AppTool {
 
 export type HarnessEvent =
   | { type: 'text'; text: string }
-  | { type: 'tool-start' | 'tool-end'; name: string };
+  | { type: 'tool-start'; name: string }
+  | { type: 'tool-update' | 'tool-end'; name: string; text?: string; isError?: boolean }
+  | { type: 'status'; text: string }
+  | { type: 'notice'; text: string; level: 'info' | 'warning' | 'error' };
 
 export interface RunResult {
   text: string;
@@ -29,12 +32,15 @@ export interface ExecutionSession {
 }
 
 export interface ExecutionFactory {
+  /** Close all live sessions, including idle tool connections, on backend shutdown. */
+  close(): void | Promise<void>;
   getModels?(): Promise<ModelCatalog>;
   open(options: {
     id: string;
     cwd: string;
     ref?: string;
     model?: ModelSelection;
+    projectContext?: boolean;
     appendPrompt?: string;
     tools?: AppTool[];
     onEvent(event: HarnessEvent): void;

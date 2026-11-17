@@ -1,0 +1,33 @@
+// Disposable display data only; durable history and model inputs live elsewhere.
+export interface RunPreview {
+  runId: string;
+  text: string;
+  tool?: string;
+  toolOutput?: string;
+  outputName?: string;
+  toolError?: boolean;
+  activity?: string;
+  truncated?: boolean;
+}
+
+// Both the backend snapshot and client cache use this pure projection.
+export function updateRunPreview(current: RunPreview | undefined, event: {
+  type: string; runId?: string; text?: string; name?: string; isError?: boolean;
+}): RunPreview | undefined {
+  if (!event.runId || !['text', 'tool-start', 'tool-update', 'tool-end', 'status'].includes(event.type)) return current;
+  const preview: RunPreview = current ? { ...current } : { runId: event.runId, text: '' };
+  if (event.type === 'text') {
+    preview.text += event.text ?? '';
+    if (preview.text.length > 64000) { preview.text = preview.text.slice(-64000); preview.truncated = true; }
+  } else if (event.type === 'status') preview.activity = event.text;
+  else {
+    preview.outputName = event.name;
+    if (event.type === 'tool-start') {
+      preview.tool = event.name; preview.toolOutput = ''; preview.toolError = false;
+    } else {
+      preview.toolOutput = event.text; preview.toolError = event.isError;
+      if (event.type === 'tool-end' && preview.tool === event.name) preview.tool = undefined;
+    }
+  }
+  return preview;
+}

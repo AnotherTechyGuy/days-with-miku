@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { RunRecord, SessionRecord, TaskRecord, WorkSnapshot } from './types.js';
+import type { AttentionState, RunRecord, ScheduleRecord, SessionRecord, TaskRecord, WorkSnapshot } from './types.js';
 
 // One local writer. Pi owns transcripts; these tables only hold product metadata.
 export class WorkStore {
@@ -8,7 +8,7 @@ export class WorkStore {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;');
-    for (const table of ['sessions', 'runs', 'tasks']) {
+    for (const table of ['sessions', 'runs', 'tasks', 'schedules', 'attention']) {
       this.db.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, body TEXT NOT NULL)`);
     }
   }
@@ -25,12 +25,12 @@ export class WorkStore {
     }
   }
 
-  private save(table: 'sessions' | 'runs' | 'tasks', value: { id: string }): void {
+  private save(table: 'sessions' | 'runs' | 'tasks' | 'schedules' | 'attention', value: { id: string }): void {
     this.db.prepare(`INSERT INTO ${table} (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`)
       .run(value.id, JSON.stringify(value));
   }
 
-  private list<T>(table: 'sessions' | 'runs' | 'tasks'): T[] {
+  private list<T>(table: 'sessions' | 'runs' | 'tasks' | 'schedules' | 'attention'): T[] {
     return this.db.prepare(`SELECT body FROM ${table} ORDER BY rowid`).all().map(row => JSON.parse(String(row.body)) as T);
   }
 
@@ -40,6 +40,11 @@ export class WorkStore {
   sessions(): SessionRecord[] { return this.list('sessions'); }
   runs(): RunRecord[] { return this.list('runs'); }
   tasks(): TaskRecord[] { return this.list('tasks'); }
+  schedules(): ScheduleRecord[] { return this.list('schedules'); }
+  saveSchedule(value: ScheduleRecord): void { this.save('schedules', value); }
+  deleteSchedule(id: string): void { this.db.prepare('DELETE FROM schedules WHERE id=?').run(id); }
+  attention(): AttentionState | undefined { return this.list<AttentionState>('attention')[0]; }
+  saveAttention(value: AttentionState): void { this.save('attention', value); }
   snapshot(): WorkSnapshot { return { sessions: this.sessions(), runs: this.runs(), tasks: this.tasks() }; }
   close(): void { this.db.close(); }
 }

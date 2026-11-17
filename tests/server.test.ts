@@ -3,8 +3,47 @@ import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { events, request } from '../src/client.js';
-import type { MessageReceipt, RunRecord, SessionRecord } from '../src/work/index.js';
+import type { AttentionState, MessageReceipt, RunRecord, ScheduleRecord, SessionRecord } from '../src/work/index.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
+
+test('HTTP schedule management reaches the live backend timer and regular worker queue; attention controls stay in work', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 };
+  const app = await startServer(config, factory);
+  try {
+    const cwd = tmp.dir('project');
+    const user = app.work.createSession('user', 'user', cwd);
+    await request(config.dataDir, '/messages', { sessionId: user.id, text: 'busy' });
+    await request(config.dataDir, '/presence', { clientId: 'test', sessionId: user.id });
+    assert.ok(app.work.getSession(user.id).updatedAt);
+    await request(config.dataDir, '/presence', { clientId: 'test' });
+    await assert.rejects(request(config.dataDir, '/attention', { enabled: 'false' }), /布尔/);
+    const settings = await request<AttentionState>(config.dataDir, '/attention', { enabled: false });
+    assert.equal(settings.enabled, false);
+    await request(config.dataDir, `/sessions/${user.id}/attention`, { enabled: false });
+    assert.equal(app.work.listUserSessions().length, 0);
+    await assert.rejects(request(config.dataDir, `/sessions/${app.work.companionId}/attention`, { enabled: false }), /普通/);
+    await assert.rejects(request(config.dataDir, '/schedules', { title: 'missing', goal: 'work', when: 'in 1s' }), /cwd/);
+    const job = await request<ScheduleRecord>(config.dataDir, '/schedules', { title: 'timer', goal: 'timed goal', cwd, when: 'in 1s' });
+    await until(() => app.work.snapshot().tasks.length === 1, 5000);
+    const current = (await request<ScheduleRecord[]>(config.dataDir, '/schedules'))[0]!;
+    const task = app.work.taskResult(current.lastTaskId!);
+    assert.equal(task.run.status, 'queued');
+    assert.equal(current.enabled, false);
+    assert.equal(factory.opened.some(item => item.id === task.session.id), false);
+    factory.finish(user.id); await app.work.wait(user.id);
+    await until(() => factory.pending.has(task.session.id));
+    factory.finish(task.session.id); await app.work.wait(task.session.id);
+    await until(() => factory.inputs.some(item => item.text.startsWith('后台工作有更新')));
+    await request(config.dataDir, `/schedules/${job.id}`, { title: 'edited', goal: 'new goal', cwd, when: 'every 1h' });
+    assert.equal(app.work.listSchedules()[0]!.enabled, false);
+    await request(config.dataDir, `/schedules/${job.id}/resume`, {});
+    assert.equal(app.work.listSchedules()[0]!.enabled, true);
+    await request(config.dataDir, `/schedules/${job.id}/pause`, {});
+    await request(config.dataDir, `/schedules/${job.id}/remove`, {});
+    assert.equal(app.work.listSchedules().length, 0);
+  } finally { await app.close(); tmp.cleanup(); }
+});
 
 test('local API requires authentication; disconnecting a frontend does not cancel its work', async () => {
   const tmp = temporary(), factory = new ControlledFactory();

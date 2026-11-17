@@ -1,4 +1,5 @@
-import type { ModelSelection, SessionRole } from '../harness/index.js';
+import type { HarnessEvent, ModelSelection, SessionRole } from '../harness/index.js';
+export type { RunPreview } from '../preview.js';
 
 export interface SessionRecord {
   id: string;
@@ -10,6 +11,9 @@ export interface SessionRecord {
   model?: ModelSelection;
   workspaceId?: string;
   createdAt: string;
+  updatedAt?: string;
+  attentionSeenAt?: string;
+  companionVisible?: boolean;
 }
 
 export type RunStatus = 'queued' | 'steered' | 'running' | 'returned' | 'failed' | 'stopped' | 'interrupted';
@@ -21,7 +25,7 @@ export interface RunRecord {
   id: string;
   sessionId: string;
   input: string;
-  source: 'user' | 'delegation' | 'notification' | 'resume';
+  source: 'user' | 'delegation' | 'notification' | 'resume' | 'review';
   status: RunStatus;
   startedAt: string;
   endedAt?: string;
@@ -31,6 +35,7 @@ export interface RunRecord {
   stopRequested?: boolean;
   revisionId?: string;
   deliveryError?: string;
+  notices?: { text: string; level: 'info' | 'warning' | 'error' }[];
 }
 
 export interface TaskRecord {
@@ -49,21 +54,35 @@ export interface WorkSnapshot {
   tasks: TaskRecord[];
 }
 
-// Transient display data. Pi owns the durable execution history.
-export interface RunPreview {
-  runId: string;
-  text: string;
-  tool?: string;
-  truncated?: boolean;
+export interface ScheduleInput {
+  title: string;
+  goal: string;
+  cwd: string;
+  /** ISO timestamp with offset, "in 30m", "every 2h", or a cron expression. */
+  when: string;
+  timezone?: string;
 }
+
+export interface ScheduleRecord extends ScheduleInput {
+  id: string;
+  timezone: string;
+  enabled: boolean;
+  nextRunAt?: number;
+  lastTaskId?: string;
+  lastError?: string;
+}
+
+export interface AttentionState { id: 'ordinary-sessions'; enabled: boolean; nextCheckAt: number; }
 
 export interface WorkEvent {
   seq: number;
-  type: 'session' | 'run' | 'task' | 'text' | 'tool-start' | 'tool-end';
+  type: 'session' | 'run' | 'task' | HarnessEvent['type'];
   sessionId: string;
   runId?: string;
   text?: string;
   name?: string;
+  isError?: boolean;
+  level?: 'info' | 'warning' | 'error';
   session?: SessionRecord;
   run?: RunRecord;
   task?: TaskRecord;

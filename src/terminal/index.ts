@@ -1,9 +1,10 @@
 import { CombinedAutocompleteProvider, ProcessTerminal, matchesKey, type Terminal } from '@earendil-works/pi-tui';
 import { resolve } from 'node:path';
-import { events, installSource, request } from '../client.js';
-import type { MessageReceipt, ResourceInfo, RevisionDiff, SessionModels, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
+import { events, installSource, request, sessionPresence } from '../client.js';
+import type { AttentionState, MessageReceipt, ResourceInfo, RevisionDiff, SessionModels, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
+import { showSchedules } from './schedules.js';
 
 const commands = [
   { name: 'tasks', description: 'Worker 列表与新建' }, { name: 'sessions', description: '切换工作会话' },
@@ -15,13 +16,16 @@ const commands = [
   { name: 'deliveries', description: '查看历史副本资料' }, { name: 'checkpoint', description: '手动保存历史副本' },
   { name: 'resources', description: '共享扩展列表与配置路径' },
   { name: 'model', description: '搜索并切换当前会话的模型' },
+  { name: 'schedules', description: '定时创建 Worker 的安排列表' },
+  { name: 'attention', description: '普通 session 的低频关注设置' },
+  { name: 'reload', description: '重新加载当前会话的 Pi 资源和工具连接' },
   { name: 'install', description: '安装 Pi package 或本地资源路径' }, { name: 'uninstall', description: '移除共享 Pi package' },
 ];
 function receiptText(receipt: MessageReceipt): string {
-  return { started: '输入已接收，沿用当前会话开始执行。', steering: '追加要求已接收，将在回合边界生效。', queued: '消息已保存，将在当前执行结束后处理。' }[receipt.delivery];
+  return { started: '输入已接收，沿用当前会话开始执行。', steering: '追加要求已接收，将在回合边界生效。', queued: '消息已保存，轮到此会话且有执行空位时处理。' }[receipt.delivery];
 }
 
-const help = `直接输入与当前会话交流。空闲时立即处理；运行中默认排队，当前执行结束后处理。
+const help = `直接输入与当前会话交流。空闲且有容量时立即处理；否则默认排队，主对话不占 Worker 名额。
 
 - Enter 发送；Ctrl+J 换行（支持的终端也可用 Shift+Enter）；支持多行粘贴。
 - F2 或 /tasks：Worker 列表、新建、进入、追加要求、停止和继续。
@@ -36,6 +40,9 @@ const help = `直接输入与当前会话交流。空闲时立即处理；运行
 - /result taskId：查看返回结果。停止会取消尚未执行的排队消息。
 - /resources 查看共享扩展目录与包；/install 来源、/uninstall 来源复用 Pi 安装管理。
 - /model [搜索词]：选择当前会话的模型；沿用 Pi 模型目录与已有凭据，从下一轮执行生效。
+- /schedules：创建、修改、暂停或删除定时安排，进入最近一次 Worker；也可直接让主 Agent 安排。
+- /attention：开关普通 session 的低频关注，或排除当前普通 session。自己的 Worker 仍正常回报。
+- /reload：重新加载当前会话的 Pi 资源和工具连接，保留工作记录；执行中输入时默认排队。
 - /skill:名称、提示模板和扩展命令交给 Pi。Pi 原生弹窗、快捷键与自定义 UI 暂不兼容。
 - PgUp / PgDn 滚动对话；Ctrl+End 回到末尾；选择列表用 ↑↓、Enter、Esc。
 - /quit：只关闭前台。Ctrl+C 有草稿时先清空，空输入时离开；弹窗内先关闭弹窗。
@@ -57,6 +64,7 @@ export async function openTerminal(options: TerminalOptions) {
   const state = new TerminalState(initial, options.sessionId);
   const view = new TerminalView(options.terminal ?? new ProcessTerminal());
   const abort = new AbortController();
+  const presence = sessionPresence(options.dataDir);
   let disposed = false, sending = false, creating = false;
   const creationDrafts = { worker: { title: '', goal: '', cwd: '' }, user: { title: '', goal: '', cwd: '' } };
   let finish!: () => void;
@@ -70,6 +78,20 @@ export async function openTerminal(options: TerminalOptions) {
   };
   const connected = () => { if (!state.connected) throw new Error('后台尚未连接，输入已保留；连接恢复后再发送。'); };
   const invoke = (action: () => void | Promise<void>) => { void Promise.resolve().then(action).catch(report); };
+
+  async function attention() {
+    connected();
+    const settings = await request<AttentionState>(options.dataDir, '/attention');
+    const session = state.session;
+    view.pick('普通 session · 低频选择性关注', () => [
+      { value: 'global', label: settings.enabled ? '关闭全局低频检查' : '开启全局低频检查', description: '默认每天检查，未活动至少一天才提供线索；可保持沉默' },
+      ...(session.role === 'user' ? [{ value: 'session', label: session.companionVisible === false ? '允许关注当前 session' : '不关注当前 session', description: '从主题线索与主 Agent 的会话读取工具中排除；不是文件隔离' }] : []),
+    ], action => invoke(async () => {
+      await request(options.dataDir, action === 'global' ? '/attention' : `/sessions/${session.id}/attention`,
+        { enabled: action === 'global' ? !settings.enabled : session.companionVisible === false });
+      message('关注设置已更新，自己的 Worker 仍正常回报。');
+    }));
+  }
 
   async function models(query: string) {
     connected();
@@ -100,6 +122,7 @@ export async function openTerminal(options: TerminalOptions) {
     if (!state.snapshot.sessions.some(session => session.id === id)) throw new Error('session 不存在');
     state.drafts.set(state.selected, view.editor.getExpandedText());
     state.selected = id;
+    presence.update(id);
     view.editor.setText(state.drafts.get(id) ?? '');
     view.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, state.session.cwd));
     state.notice = ''; render();
@@ -134,8 +157,8 @@ export async function openTerminal(options: TerminalOptions) {
         { value: 'open', label: '进入工作会话', description: '查看记录并继续交流' },
         { value: 'message', label: '发送消息／继续修改', description: '忙时排队，空闲时直接执行' },
         { value: 'result', label: '查看当前返回', description: runLabel(run) },
-        ...(run?.status === 'running' ? [
-          { value: 'steer', label: '立即引导', description: '按回合边界插入当前执行' },
+        ...(run?.status === 'running' || run?.status === 'queued' ? [
+          ...(run.status === 'running' ? [{ value: 'steer', label: '立即引导', description: '按回合边界插入当前执行' }] : []),
           { value: 'queue', label: '查看待发送消息', description: '选择一条引导或取消' },
           { value: 'stop', label: '停止这项工作', description: '不撤回已有文件修改' },
         ] : [{ value: 'resume', label: '核对现状后继续', description: '显式开始新一轮' }]),
@@ -152,11 +175,11 @@ export async function openTerminal(options: TerminalOptions) {
   function queuedMessages(sessionId = state.selected) {
     if (!state.queued(sessionId).length) { message('此会话没有待发送消息。'); return; }
     view.pick('待发送消息', () => state.queued(sessionId).map((run, index) => ({ value: run.id,
-      label: `${index + 1}. ${run.input.replace(/\s+/g, ' ')}`, description: '等待当前执行结束，可立即引导或取消' })), runId => {
+      label: `${index + 1}. ${run.input.replace(/\s+/g, ' ')}`, description: '等待会话与执行空位，可引导当前执行或取消' })), runId => {
       const run = state.snapshot.runs.find(item => item.id === runId);
       if (!run) return;
       view.pick(run.input, () => [
-        { value: 'steer', label: '立即引导', description: '提前交给当前执行，不再重复排队' },
+        { value: 'steer', label: '立即引导', description: '交给当前执行；若尚未开始，仍需等待执行空位' },
         { value: 'cancel', label: '取消这条消息', description: '保留记录，不停止正在执行的工作' },
       ], action => invoke(async () => {
         connected();
@@ -294,6 +317,8 @@ export async function openTerminal(options: TerminalOptions) {
       else if (command === '/queue' && !arg) queuedMessages();
       else if (command === '/resources') await resources();
       else if (command === '/model') await models(arg);
+      else if (command === '/schedules') { connected(); await showSchedules(options.dataDir, view, select, report, message); }
+      else if (command === '/attention') await attention();
       else if (command === '/install' || command === '/uninstall') invoke(() => resources(command === '/install' ? 'install' : 'remove', arg));
       else {
         connected();
@@ -334,22 +359,24 @@ export async function openTerminal(options: TerminalOptions) {
     const previous = state.selected;
     state.receive(event);
     if (previous !== state.selected) {
+      presence.update(state.selected);
       state.drafts.set(previous, view.editor.getExpandedText());
       view.editor.setText(state.drafts.get(state.selected) ?? '');
       view.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, state.session.cwd));
     }
     render();
-  }, abort.signal, value => { state.connected = value; render(); });
+  }, abort.signal, value => { state.connected = value; if (value) presence.update(state.selected); render(); });
 
   async function close(): Promise<void> {
     if (disposed) return closed;
     disposed = true;
     abort.abort(); view.closeModal();
+    const released = presence.close();
     // Drain late key releases before returning terminal ownership to the shell.
     await view.tui.terminal.drainInput();
     view.tui.stop();
     process.off('SIGINT', onSignal); process.off('SIGTERM', onSignal);
-    await stream; finish();
+    await stream; await released; finish();
   }
   const onSignal = () => { void close(); };
   process.on('SIGINT', onSignal); process.on('SIGTERM', onSignal);

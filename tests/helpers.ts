@@ -45,6 +45,7 @@ export async function until(predicate: () => boolean, timeout = 5000): Promise<v
 }
 
 export class ControlledFactory implements ExecutionFactory {
+  close(): void {}
   readonly opened: Parameters<ExecutionFactory['open']>[0][] = [];
   readonly inputs: { id: string; text: string }[] = [];
   readonly steering: { id: string; text: string }[] = [];

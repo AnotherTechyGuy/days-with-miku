@@ -3,6 +3,7 @@ import type { ModelCatalog, ModelSelection } from './harness/index.js';
 export type { ModelSelection, ModelOption } from './harness/index.js';
 export type SessionModels = ModelCatalog & { selected?: ModelSelection };
 export type { MessageMode, MessageReceipt, RunPreview, RunRecord, RunStatus, SessionRecord, TaskRecord } from './work/index.js';
+export type { AttentionState, ScheduleInput, ScheduleRecord } from './work/index.js';
 export type { WorkspaceState, WorkspaceRecord, RevisionInfo, RevisionDiff, OperationInfo } from './workspace/index.js';
 export type { ResourceInfo } from './harness/index.js';
 
