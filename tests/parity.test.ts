@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { fork, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, fork, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { answer, fixture, type Packet } from './model-fixture.js';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { PiFactory, type HarnessEvent } from '../src/harness/index.js';
 import { WorkService } from '../src/work/index.js';
+import { companionTools } from '../src/companion/index.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import type { MessageReceipt, SessionRecord } from '../src/protocol.js';
@@ -114,7 +116,7 @@ test('same-scene CLI parity: tools, thinking, text/image attachments and explici
     await cli.request('set_thinking_level', { level: 'high' });
     // File processing itself is the installed CLI's implementation, also used by our seam.
     const nativeFiles = await import('../node_modules/@earendil-works/pi-coding-agent/dist/cli/file-processor.js');
-    const files = await nativeFiles.processFileArguments([textFile, imageFile]);
+    const files = await nativeFiles.processFileArguments([textFile, imageFile], { autoResizeImages: false });
     const start = f.requests.length;
     const cliResult = await cli.run(files.text + 'ATTACHMENTS', files.images);
     assert.equal(sdkResult.text, cliResult.text);
@@ -136,6 +138,101 @@ test('same-scene CLI parity: tools, thinking, text/image attachments and explici
     assert.ok(events.some(event => event.type === 'notice' && event.text === 'DECLINED'));
     assert.ok(cli.events.slice(cliStart).some(event => event.type === 'extension_ui_request' && event.method === 'notify' && event.message === 'DECLINED'));
   } finally { await factory.close(); await cli.close(); await f.close(); }
+});
+
+test('companion forwards selected images on delegation and on a message to the same worker', { timeout: 30000 }, async () => {
+  let workerId: string;
+  const f = await fixture({}, (input, response) => {
+    const last = input.messages.at(-1);
+    const isCompanion = input.tools?.some((tool: Packet) => tool.function.name === 'work_delegate');
+    if (!isCompanion || last.role !== 'user') return answer(response, 'DONE');
+    if (JSON.stringify(last.content).includes('DELEGATE_SECOND')) {
+      return answer(response, { name: 'work_delegate', args: { title: 'Images', cwd: f.cwd, goal: 'FIRST_IMAGE_TASK', attachments: [second] } });
+    }
+    answer(response, { name: 'work_message', args: { sessionId: workerId, message: 'NEXT_IMAGE_TASK', attachments: [first] } });
+  });
+  const first = join(f.cwd, 'first.png'), second = join(f.cwd, 'second.png');
+  const firstPng = 'iVBORw0KGgoAAAANSUhEUgAAABcAAAAQAQAAAADVVNm1AAAAKElEQVR42mN8+Ogww+F2PoZ2PhlGPj4ZJj4ZCyYZiwImi8JHjETIAQBSNRLgGTZntgAAAABJRU5ErkJggg==';
+  const secondPng = 'iVBORw0KGgoAAAANSUhEUgAAAB8AAAAQAQAAAADGg5lBAAAAM0lEQVR42mN+GKx2muFwO58Ms1o7nwwjH5+MBROfjEUBk4xF4SMmi8JHRxgeHm7nI1YJAHl9FylpW+N7AAAAAElFTkSuQmCC';
+  writeFileSync(first, Buffer.from(firstPng, 'base64')); writeFileSync(second, Buffer.from(secondPng, 'base64'));
+  const work = new WorkService({ dataDir: f.config.dataDir, companionPrompt: 'Delegate', factory: new PiFactory(f.config), notifyCompanion: false });
+  work.setCompanionTools(companionTools(work));
+  try {
+    assert.throws(() => work.delegate('bad', 'bad', f.cwd, { attachments: ['relative.png'] }), /绝对/);
+    await work.send(work.companionId, 'DELEGATE_SECOND', undefined, 'user', [first, second]);
+    await work.wait(work.companionId);
+    const [task] = work.listTasks(); assert.ok(task);
+    workerId = task.sessionId;
+    await work.wait(task.sessionId);
+    assert.deepEqual(work.taskResult(task.id).run.attachments, [second]);
+    await work.send(work.companionId, 'NOW_USE_FIRST');
+    await work.wait(work.companionId); await work.wait(task.sessionId);
+    assert.equal(work.listTasks().length, 1);
+    assert.deepEqual(work.taskResult(task.id).run.attachments, [first]);
+    const workerInputs = f.requests.filter(input => !input.tools?.some((tool: Packet) => tool.function.name === 'work_delegate'))
+      .map(input => input.messages.at(-1).content);
+    assert.deepEqual(workerInputs.map(content => content.filter((part: Packet) => part.type === 'image_url').map((part: Packet) => part.image_url.url)),
+      [[`data:image/png;base64,${secondPng}`], [`data:image/png;base64,${firstPng}`]]);
+  } finally { await work.close(); await f.close(); }
+});
+
+test('large image attachments preserve the same pixels as native CLI @file input', { timeout: 30000 }, async () => {
+  const f = await fixture();
+  const modelsPath = join(f.pi, 'models.json');
+  const models = JSON.parse(readFileSync(modelsPath, 'utf8'));
+  models.providers.fixture.models[0].inputLimits = { images: { resize: { maxWidth: 4096, maxHeight: 4096 } } };
+  writeFileSync(modelsPath, JSON.stringify(models));
+  // 3000 x 16 monochrome diagonal stripes, wider than Pi's generic 2000px limit.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAC7gAAAAQAQAAAACuJg+tAAAAYUlEQVR42u3WoRHAIBAF0bnD4+LQJ1IBfZBGUgW1pI+4VAGV0AV/MrPq+VWbRovvOK8HtuLz7bnUG/aSggwKLJNBgZNBgpNBgpNBgg0yKOAj+Ug+EvhIPhL4SD4S+Mj/sAAyQPE5XTb+BQAAAABJRU5ErkJggg==';
+  const path = join(f.cwd, 'wide.png');
+  writeFileSync(path, Buffer.from(png, 'base64'));
+  const factory = new PiFactory(f.config);
+  try {
+    const sdk = await factory.open({ id: 'large-image', cwd: f.cwd, onEvent() {} });
+    await sdk.run('READ_IMAGE', [path]);
+    const cli = fileURLToPath(new URL('../node_modules/@earendil-works/pi-coding-agent/dist/cli.js', import.meta.url));
+    const printed = promisify(execFile)(process.execPath, [cli, '--offline', '--no-session', '--provider', 'fixture', '--model', 'fixture', '-p', '@' + path, 'READ_IMAGE'],
+      { cwd: f.cwd, env: { ...process.env, PI_CODING_AGENT_DIR: f.pi }, windowsHide: true });
+    printed.child.stdin?.end();
+    await printed;
+    const inputs = f.requests.map(input => input.messages.findLast((m: Packet) => m.role === 'user').content);
+    assert.equal(inputs.length, 2);
+    assert.deepEqual(inputs[0], inputs[1]);
+    assert.equal(inputs[0].find((part: Packet) => part.type === 'image_url')?.image_url.url, 'data:image/png;base64,' + png);
+  } finally { await factory.close(); await f.close(); }
+});
+
+test('command-only history survives restart without injecting operations into later model input', { timeout: 30000 }, async () => {
+  const f = await fixture();
+  writeFileSync(join(f.tmp.dir('state/pi/extensions'), 'note.ts'), `export default pi => {
+    pi.registerCommand('note', {description: 'Notify', handler: (_, ctx) => ctx.ui.notify('FIXTURE_NOTICE')});
+  };`);
+  const open = () => new WorkService({ dataDir: f.config.dataDir, companionPrompt: 'Main', factory: new PiFactory(f.config), notifyCompanion: false });
+  let work = open();
+  try {
+    const { id } = work.createSession('user', 'Commands', f.cwd);
+    const send = async (text: string) => {
+      const receipt = await work.send(id, text); await work.wait(id);
+      const run = work.getRun(receipt.runId); assert.equal(run.status, 'returned', run.error);
+      return run;
+    };
+    const reload = await send('/reload');
+    assert.match(reload.result!, /重新加载/);
+    assert.equal(f.requests.length, 0);
+    const ref = work.getSession(id).ref;
+    assert.ok(ref);
+    await work.close(); work = open();
+    assert.equal(work.getRun(reload.id).input, '/reload');
+    await send('FIRST_REAL_MESSAGE');
+    await send('/reload');
+    const command = await send('/note PRIVATE_COMMAND_ARGUMENT');
+    assert.equal(command.notices?.at(-1)?.text, 'FIXTURE_NOTICE');
+    await send('CONTINUE');
+    assert.equal(work.getSession(id).ref, ref);
+    const userMessages = f.requests.at(-1)!.messages.filter((m: Packet) => m.role === 'user').map((m: Packet) => m.content);
+    assert.deepEqual(userMessages, [[{ type: 'text', text: 'FIRST_REAL_MESSAGE' }], [{ type: 'text', text: 'CONTINUE' }]]);
+    assert.doesNotMatch(await work.history(id), /miku-command|PRIVATE_COMMAND_ARGUMENT|FIXTURE_NOTICE|\/reload/);
+  } finally { await work.close(); await f.close(); }
 });
 
 test('same-scene CLI parity: automatic compaction still returns the actual final assistant reply; manual compaction and branch continue', { timeout: 30000 }, async () => {
@@ -280,6 +377,7 @@ test('project trust, project settings, native extension diagnostics and invalid 
     assert.equal(work.getRun(bad.runId).status, 'failed');
     const next = await work.send(fresh.id, 'AFTER_BAD_ATTACHMENT'); await work.wait(fresh.id);
     assert.equal(work.getRun(next.runId).result, 'FINAL_FIXTURE');
+    assert.doesNotMatch(JSON.stringify(f.requests.at(-1)!.messages), /MISSING_ATTACHMENT|miku-command/);
   } finally { unsubscribe(); await work.close(); await f.close(); }
 });
 

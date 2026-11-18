@@ -34,6 +34,13 @@ interface WorkOptions {
   now?: () => number;
 }
 
+function validateAttachments(paths?: string[]): void {
+  if (paths === undefined) return;
+  if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
+    throw new Error('附件必须使用客户端解析后的绝对文件路径');
+  }
+}
+
 export class WorkService {
   private readonly store: WorkStore;
   private files?: WorkspaceManager;
@@ -258,16 +265,17 @@ export class WorkService {
     for (const [id, other] of this.active) void (this.options.factory.stop?.(id) ?? other.handle?.abort())?.catch(() => {});
   }
 
-  delegate(title: string, goal: string, cwd?: string, options: { workspaceId?: string } = {}): TaskRecord {
+  delegate(title: string, goal: string, cwd?: string, options: { workspaceId?: string; attachments?: string[] } = {}): TaskRecord {
     return this.createWorker(title, goal, cwd, options);
   }
 
-  private createWorker(title: string, goal: string, cwd?: string, options: { workspaceId?: string } = {}, schedule?: ScheduleRecord): TaskRecord {
+  private createWorker(title: string, goal: string, cwd?: string, options: { workspaceId?: string; attachments?: string[] } = {}, schedule?: ScheduleRecord): TaskRecord {
     if (!title.trim() || !goal.trim()) throw new Error('任务名称和目标不能为空');
+    validateAttachments(options.attachments);
     const directory = options.workspaceId ? this.getFiles().get(options.workspaceId).cwd : cwd;
     if (!directory?.trim() || !isAbsolute(directory)) throw new Error('请明确指定工作目录的绝对路径');
     const session = this.newSession('worker', title, cwd, options);
-    const run: RunRecord = { id: randomUUID(), sessionId: session.id, input: goal, source: 'delegation', status: 'queued', startedAt: '', directives: [] };
+    const run: RunRecord = { id: randomUUID(), sessionId: session.id, input: goal, attachments: options.attachments, source: 'delegation', status: 'queued', startedAt: '', directives: [] };
     const task: TaskRecord = {
       id: randomUUID(), sessionId: session.id, parentSessionId: this.companionId,
       title, goal, runId: run.id, noticePending: false,
@@ -315,7 +323,7 @@ export class WorkService {
     if (previous) return previous;
     const text = queued?.input ?? (input as string);
     attachments = queued?.attachments ?? attachments;
-    if (attachments?.some(path => typeof path !== 'string' || !isAbsolute(path))) throw new Error('附件必须使用客户端解析后的绝对文件路径');
+    validateAttachments(attachments);
     if (session.role === 'companion' && /^\/(compact|fork)(\s|$)/.test(text)) throw new Error('主 Agent 自动管理上下文；手动压缩与历史分支用于普通 session 和 worker');
     if (!text.trim()) throw new Error('输入不能为空');
     const active = this.active.get(sessionId);

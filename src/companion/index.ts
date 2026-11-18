@@ -30,6 +30,7 @@ function string(args: Record<string, unknown>, key: string): string {
 }
 
 const text = { type: 'string' };
+const attachments = { type: 'array', items: text, description: '随本条工作要求交给 worker 的图片或文件。用原附件的绝对路径，只选本次需要的材料。' };
 function schema(properties: Record<string, unknown>, required: string[] = Object.keys(properties)) {
   return { type: 'object', properties, required, additionalProperties: false };
 }
@@ -39,9 +40,9 @@ export function companionTools(work: WorkService): AppTool[] {
     {
       name: 'work_delegate',
       description: '执行任务的默认入口：把调研、检查、实现、修改或测试交给普通 Pi worker，短任务也适用。立即返回标识，完成后后台通知；派发后直接回复用户，不轮询等待。同一工作的后续要求优先用 work_message 继续原 worker。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 必须是明确的实际工作目录绝对路径；可沿用任务背景中已明确的目录，不明确时询问，不默认使用私人目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',
-      parameters: schema({ title: text, goal: text, cwd: text }),
+      parameters: schema({ title: text, goal: text, cwd: text, attachments }, ['title', 'goal', 'cwd']),
       execute: async args => {
-        const { id, sessionId } = work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd'));
+        const { id, sessionId } = work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd'), { attachments: args.attachments as string[] | undefined });
         return { id, sessionId };
       },
     },
@@ -55,13 +56,13 @@ export function companionTools(work: WorkService): AppTool[] {
     },
     {
       name: 'work_message', description: '继续与指定 worker 或普通工作会话交流。自行选择 mode=steer 立即引导（默认），或 mode=followUp 等当前执行结束后处理；空闲且有容量时沿用原会话执行，否则排队。不新建任务、副本或需求版本。',
-      parameters: schema({ sessionId: text, message: text, mode: { type: 'string', enum: ['steer', 'followUp'] } }, ['sessionId', 'message']),
+      parameters: schema({ sessionId: text, message: text, attachments, mode: { type: 'string', enum: ['steer', 'followUp'] } }, ['sessionId', 'message']),
       execute: async args => {
         const id = string(args, 'sessionId');
         if (id === work.companionId) throw new Error('此工具用于工作会话，主对话直接回复用户');
         const mode = args.mode;
         if (mode !== undefined && mode !== 'steer' && mode !== 'followUp') throw new Error('未知消息模式');
-        return work.send(id, string(args, 'message'), mode ?? 'steer', 'delegation');
+        return work.send(id, string(args, 'message'), mode ?? 'steer', 'delegation', args.attachments as string[] | undefined);
       },
     },
     {

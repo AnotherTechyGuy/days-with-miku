@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -187,6 +187,14 @@ export class PiSessionFactory implements ExecutionFactory {
         return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
       },
     }));
+    const ref = manager.getSessionFile();
+    if (!ref) throw new Error('Pi 未提供持久会话路径');
+    if (!options.ref) {
+      // Work can persist this reference before the first chat message. Reopen the
+      // native header so Pi appends to it even if the first turn is only a command.
+      writeFileSync(ref, JSON.stringify(manager.getHeader()) + '\n', { flag: 'wx', mode: 0o600 });
+      manager.setSessionFile(ref);
+    }
     const { session, modelFallbackMessage } = await createAgentSessionFromServices({
       services, model, sessionManager: manager, customTools,
     });
@@ -212,8 +220,6 @@ export class PiSessionFactory implements ExecutionFactory {
         onError: error => notice(`扩展错误：${error.error}`, 'error'),
       });
     } catch (error) { await dispose(); throw error; }
-    const ref = manager.getSessionFile();
-    if (!ref) { await dispose(); throw new Error('Pi 未提供持久会话路径'); }
     const toolText = (result: unknown) => {
       const content = (result as { content?: unknown } | null)?.content;
       if (!Array.isArray(content)) return '';
@@ -222,7 +228,6 @@ export class PiSessionFactory implements ExecutionFactory {
     };
     let lastAssistant: Extract<(typeof session.messages)[number], { role: 'assistant' }> | undefined;
     let customOutput: string[] = [];
-    let hasUserMessage = false;
     const unsubscribe = session.subscribe(event => {
       if (event.type === 'message_start' && event.message.role === 'assistant' && lastAssistant) {
         // A steered Pi prompt can produce two complete answers within one run.
@@ -232,7 +237,6 @@ export class PiSessionFactory implements ExecutionFactory {
       }
       if (event.type === 'message_end') {
         if (event.message.role === 'assistant') lastAssistant = event.message;
-        if (event.message.role === 'user') hasUserMessage = true;
         if (event.message.role === 'custom') customOutput.push(typeof event.message.content === 'string' ? event.message.content
           : event.message.content.filter(item => item.type === 'text').map(item => item.text).join('\n'));
       }
@@ -257,14 +261,6 @@ export class PiSessionFactory implements ExecutionFactory {
         if (event.type === 'compaction_end' && event.errorMessage) notice(event.errorMessage, 'error');
       }
     });
-    const recordCommand = (text: string, result: string) => {
-      // Pi leaves command-only sessions in memory. Record actual input and a
-      // custom (not assistant) receipt so work never points at a missing JSONL.
-      const input = { role: 'user' as const, content: text, timestamp: Date.now() };
-      const receipt = { role: 'custom' as const, customType: 'miku-command', content: result, display: false, timestamp: Date.now() };
-      for (const message of [input, receipt]) manager.appendMessage(message);
-      session.agent.state.messages = manager.buildSessionContext().messages;
-    };
     let running = false;
     const filesFor = async (attachments?: string[]) => {
       if (!attachments?.length) return undefined;
@@ -274,18 +270,18 @@ export class PiSessionFactory implements ExecutionFactory {
         await access(path);
         if (!(await stat(path)).isFile()) throw new Error(`附件不是普通文件：${path}`);
       }
-      return native.files.processFileArguments(attachments, { autoResizeImages: settings.getImageAutoResize() });
+      // As in CLI @file input, AgentSession applies the selected model's image limits.
+      return native.files.processFileArguments(attachments, { autoResizeImages: false });
     };
     const handle: ExecutionSession = {
       ref,
       run: async (text, attachments) => {
         running = true;
-        lastAssistant = undefined; customOutput = []; hasUserMessage = false;
+        lastAssistant = undefined; customOutput = [];
         try {
           if (text.trim() === '/reload') {
             await settings.reload(); await session.reload(); diagnostics();
             native.http.configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
-            recordCommand(text, 'Pi 资源已重新加载，原工作记录保留。');
             return { text: '已重新加载 Pi 资源；原工作记录保留，工具连接已重新建立。' };
           }
           const files = await filesFor(attachments);
@@ -294,14 +290,7 @@ export class PiSessionFactory implements ExecutionFactory {
           if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
           const output = last ? last.content.filter(item => item.type === 'text').map(item => item.text).join('\n') : customOutput.join('\n');
           if (last && !output) notice('模型本轮未返回可显示文字，请查看工具结果与运行记录。', 'warning');
-          // Text-only extension commands may report entirely through notifications.
-          if (!hasUserMessage && !last) {
-            recordCommand(text, '此输入已由扩展处理，文字反馈见扩展通知。');
-          }
           return { text: output };
-        } catch (error) {
-          if (!existsSync(ref)) recordCommand(text, '此输入未正常完成，具体错误见运行记录。');
-          throw error;
         } finally { running = false; }
       },
       steer: async (text, attachments) => {

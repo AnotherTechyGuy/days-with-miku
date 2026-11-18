@@ -139,7 +139,7 @@ Enter 发送，Ctrl+J 换行；支持 Shift+Enter 的终端也可用它换行。
 | /model [搜索词] | TUI 搜索并切换当前会话的模型，下一轮执行生效；不更改其他会话或全局默认值 |
 | /login、/logout | TUI 全局服务商登录／登出，复用 Pi 认证；不向模型发送密钥 |
 | /thinking | TUI 选择当前会话支持的推理级别，下一轮生效 |
-| /attach 路径、/attachments | TUI 添加或移除下一条普通消息／steer 的附件；相对路径按终端启动目录解析，文件由后台在处理时读取 |
+| /attach 路径、/attachments | 添加或移除下一条普通消息／steer 的附件。相对路径按终端启动目录解析，后台在执行时读取文件。主 Agent 可以在派活或追加要求时把选中的附件交给 worker |
 | /history | TUI 按需读取 Pi 历史节点，不为查看历史启动执行进程 |
 | /fork | TUI 从所选节点之后新开工作 session，保留原会话；文件仍共享，不回档 |
 | /compact [要求] | worker／普通 session 经原消息队列调用 Pi 手动压缩；主 Agent 只用 Pi 自动压缩 |

@@ -164,7 +164,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       }
       const workspaceId = input.workspaceId === undefined ? undefined : text(input, 'workspaceId');
       if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', input.title === undefined ? undefined : text(input, 'title'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
-      if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
+      if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), workspaceId ? undefined : text(input, 'cwd'),
+        { workspaceId, attachments: input.attachments as string[] | undefined }));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'checkpoint') return json(response, 201, await work.checkpoint(parts[1]));
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'apply') return json(response, 200, await work.applyRevision(parts[1]));
       if (parts[0] === 'operations' && parts[1] && parts[2] === 'undo') return json(response, 200, await work.undoOperation(parts[1]));

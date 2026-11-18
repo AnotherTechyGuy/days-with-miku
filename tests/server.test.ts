@@ -3,8 +3,27 @@ import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { events, request } from '../src/client.js';
-import type { AttentionState, MessageReceipt, RunRecord, ScheduleRecord, SessionRecord } from '../src/work/index.js';
+import type { AttentionState, MessageReceipt, RunRecord, ScheduleRecord, SessionRecord, TaskRecord } from '../src/work/index.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
+
+test('HTTP worker creation validates attachments before accepting and persists them in the queue', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 };
+  const app = await startServer(config, factory);
+  try {
+    const task = { title: 'Image review', goal: 'Check the screenshot', cwd: tmp.dir('project') };
+    await request(config.dataDir, '/tasks', task);
+    for (const attachments of ['wrong shape', ['relative.png']]) {
+      await assert.rejects(request(config.dataDir, '/tasks', { ...task, attachments }), /附件/);
+    }
+    const attachments = [task.cwd + '/screen.png'];
+    const queued = await request<TaskRecord>(config.dataDir, '/tasks', { ...task, attachments });
+    const run = await request<RunRecord>(config.dataDir, `/runs/${queued.runId}`);
+    assert.equal(run.status, 'queued');
+    assert.deepEqual(run.attachments, attachments);
+    assert.equal(app.work.listTasks().length, 2);
+  } finally { await app.close(); tmp.cleanup(); }
+});
 
 test('HTTP schedule management reaches the live backend timer and regular worker queue; attention controls stay in work', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
