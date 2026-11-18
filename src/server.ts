@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, redactError, type AppConfig } from './config.js';
 import { companionTools, loadCompanionPrompt, sessionAttentionPrompt } from './companion/index.js';
-import { PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
+import { PiAccounts, PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
 
@@ -49,6 +49,7 @@ function acquireLock(path: string): void {
 }
 
 export async function startServer(config: AppConfig, factory: ExecutionFactory = new PiFactory(config)) {
+  const accounts = new PiAccounts(factory, error => redactError(error, config));
   const lockPath = resolve(config.dataDir, 'server.lock');
   const connectionPath = resolve(config.dataDir, 'server.json');
   acquireLock(lockPath);
@@ -84,6 +85,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/resources') return json(response, 200, resources.list());
       if (url.pathname === '/schedules') return json(response, 200, work.listSchedules());
       if (url.pathname === '/attention') return json(response, 200, work.getAttention());
+      if (url.pathname === '/auth/providers') return json(response, 200, await accounts.providers());
+      if (url.pathname === '/auth') return json(response, 200, accounts.snapshot());
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'details') return json(response, 200, await work.details(parts[1]));
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'entries') return json(response, 200, await work.entries(parts[1]));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'models') return json(response, 200, await work.models(parts[1]));
       if (url.pathname === '/deliveries') return json(response, 200, work.listWorkspaces());
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'diff') return json(response, 200, await work.revisionDiff(parts[1]));
@@ -117,6 +122,19 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (url.pathname === '/auth/login') {
+        if (input.method !== 'oauth' && input.method !== 'api_key') throw new Error('无效的登录方式');
+        return json(response, 202, accounts.start(text(input, 'provider'), input.method));
+      }
+      if (url.pathname === '/auth/cancel') return json(response, 200, accounts.cancel());
+      if (url.pathname === '/auth/logout') { await accounts.logout(text(input, 'provider')); return json(response, 200, { ok: true }); }
+      if (url.pathname === '/auth/answer' || (parts[0] === 'sessions' && parts[2] === 'answer')) {
+        if (input.value !== undefined && typeof input.value !== 'string' && typeof input.value !== 'boolean') throw new Error('交互答复必须为文字、布尔值或取消');
+        if (parts[0] === 'auth') return json(response, 200, accounts.answer(text(input, 'id'), input.value));
+        work.answer(parts[1]!, text(input, 'id'), input.value); return json(response, 200, { ok: true });
+      }
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'thinking') return json(response, 200, await work.selectThinking(parts[1], text(input, 'thinking')));
+      if (parts[0] === 'sessions' && parts[1] && parts[2] === 'title') return json(response, 200, work.renameSession(parts[1], text(input, 'title')));
       if (url.pathname === '/presence') {
         work.setViewing(text(input, 'clientId'), input.sessionId === undefined ? undefined : text(input, 'sessionId'));
         return json(response, 200, { ok: true });
@@ -145,7 +163,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         return json(response, 200, await resources.change(input.action, text(input, 'source')));
       }
       const workspaceId = input.workspaceId === undefined ? undefined : text(input, 'workspaceId');
-      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', text(input, 'title', '工作 session'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
+      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', input.title === undefined ? undefined : text(input, 'title'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
       if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'checkpoint') return json(response, 201, await work.checkpoint(parts[1]));
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'apply') return json(response, 200, await work.applyRevision(parts[1]));
@@ -159,7 +177,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         if (input.mode !== undefined && input.mode !== 'steer' && input.mode !== 'followUp') throw new Error('mode 必须为 steer 或 followUp');
         if (input.queuedRunId !== undefined && input.text !== undefined) throw new Error('引导已有消息时不要重复提交文本');
         const message = input.queuedRunId === undefined ? text(input, 'text') : { queuedRunId: text(input, 'queuedRunId') };
-        return json(response, 202, await work.send(id, message, input.mode));
+        if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.some((item: unknown) => typeof item !== 'string'))) throw new Error('attachments 必须为文件路径列表');
+        return json(response, 202, await work.send(id, message, input.mode, 'user', input.attachments));
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'queue' && parts[3] && parts[4] === 'cancel') {
         work.cancelQueued(parts[1], parts[3]);
@@ -185,6 +204,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     closed = true;
     for (const response of streams) response.end();
     const stopped = new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
+    await accounts.close();
     await work.close();
     await stopped;
     if (existsSync(connectionPath)) unlinkSync(connectionPath);

@@ -2,6 +2,7 @@
 export interface RunPreview {
   runId: string;
   text: string;
+  after?: number;
   tool?: string;
   toolOutput?: string;
   outputName?: string;
@@ -12,11 +13,14 @@ export interface RunPreview {
 
 // Both the backend snapshot and client cache use this pure projection.
 export function updateRunPreview(current: RunPreview | undefined, event: {
-  type: string; runId?: string; text?: string; name?: string; isError?: boolean;
+  type: string; runId?: string; text?: string; name?: string; isError?: boolean; after?: number;
 }): RunPreview | undefined {
-  if (!event.runId || !['text', 'tool-start', 'tool-update', 'tool-end', 'status'].includes(event.type)) return current;
+  if (!event.runId || !['text', 'next-reply', 'tool-start', 'tool-update', 'tool-end', 'status'].includes(event.type)) return current;
   const preview: RunPreview = current ? { ...current } : { runId: event.runId, text: '' };
-  if (event.type === 'text') {
+  if (event.type === 'next-reply') {
+    preview.text = ''; delete preview.after; delete preview.truncated;
+  } else if (event.type === 'text') {
+    if (event.after !== undefined) preview.after = event.after;
     preview.text += event.text ?? '';
     if (preview.text.length > 64000) { preview.text = preview.text.slice(-64000); preview.truncated = true; }
   } else if (event.type === 'status') preview.activity = event.text;

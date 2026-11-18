@@ -13,6 +13,7 @@ export class TerminalState {
   connected = false;
   notice = '';
   readonly drafts = new Map<string, string>();
+  readonly attachments = new Map<string, string[]>();
 
   constructor(public snapshot: Snapshot, selected?: string) {
     this.selected = selected ?? snapshot.companionId;
@@ -36,8 +37,15 @@ export class TerminalState {
     upsert(this.snapshot.sessions, event.session);
     upsert(this.snapshot.runs, event.run);
     upsert(this.snapshot.tasks, event.task);
+    if (event.storageError) this.snapshot.storageError = event.storageError;
+    if (event.type === 'interaction' && event.interaction) {
+      this.snapshot.interactions ??= [];
+      this.snapshot.interactions.push({ sessionId: event.sessionId, request: event.interaction });
+    }
+    if (event.type === 'interaction-end') this.snapshot.interactions = this.snapshot.interactions?.filter(item => item.request.id !== event.id);
     if (event.run && event.run.status !== 'running') {
       this.snapshot.previews = this.snapshot.previews.filter(preview => preview.runId !== event.run!.id);
+      this.snapshot.interactions = this.snapshot.interactions?.filter(item => item.sessionId !== event.sessionId);
     }
     if (event.runId) {
       const index = this.snapshot.previews.findIndex(preview => preview.runId === event.runId);

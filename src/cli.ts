@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readApiKey, redactError } from './config.js';
 import { events, installSource, request, sessionPresence } from './client.js';
-import type { MessageReceipt, RunRecord, Snapshot } from './protocol.js';
+import type { MessageReceipt, Snapshot } from './protocol.js';
 
 const config = loadConfig();
 const [command = 'help', ...args] = process.argv.slice(2);
@@ -50,18 +50,22 @@ async function chat(id?: string): Promise<void> {
     if (event.type === 'snapshot') for (const run of event.runs) { if (run.source === 'review') reviews.add(run.id); }
     if (event.type === 'run' && event.run?.source === 'review') reviews.add(event.run.id);
     if ('runId' in event && event.runId && reviews.has(event.runId) && event.type !== 'run') return;
-    if (event.type === 'notice' && event.sessionId === selected) print(`[${event.level}] ${event.text}`);
+    const main = selected === snapshot.companionId;
+    if (event.type === 'notice' && event.sessionId === selected && !(main && /^(work_|session_)\w+：/.test(event.text ?? ''))) print(`[${event.level}] ${event.text}`);
     if (event.type === 'status' && event.sessionId === selected && event.text) print(`[状态] ${event.text}`);
-    if (event.type === 'tool-end' && event.sessionId === selected && event.text) print(`[${event.name}${event.isError ? ' · 工具报错' : ''}]\n${event.text}`);
-    if (event.type !== 'run' || typeof event.runId !== 'string') return;
-    const runId = event.runId;
-    void request<RunRecord>(config.dataDir, `/runs/${runId}`).then(run => {
+    if (!main && event.type === 'tool-end' && event.sessionId === selected && event.text) print(`[${event.name}${event.isError ? ' · 工具报错' : ''}]\n${event.text}`);
+    if (event.type === 'next-reply' && main && event.sessionId === selected && event.text) print(event.text);
+    if (event.type === 'run' && event.run) {
+      const run = event.run;
       if (run.status === 'running' || run.status === 'queued' || run.status === 'steered' || seen.has(run.id)) return;
       seen.add(run.id);
       if (run.source === 'review' && !run.result && !run.error) return;
-      if (run.sessionId === selected) print(`\n${run.result ?? ''}${run.error ? `\n${run.error}` : ''}\n[${run.status}]`);
-      else print(`\n[其他会话 ${run.sessionId}：${run.status}]`);
-    }).catch(() => {});
+      if (run.sessionId === selected && main) {
+        const reply = [run.result, run.error ?? (run.status === 'returned' ? '' : run.status)].filter(Boolean).join('\n');
+        if (reply) print(reply);
+      } else if (run.sessionId === selected) print(`\n${run.result ?? ''}${run.error ? `\n${run.error}` : ''}\n[${run.status}]`);
+      else if (!main) print(`\n[其他会话 ${run.sessionId}：${run.status}]`);
+    }
   }, abort.signal, connected => { if (connected) presence.update(selected); });
   console.log('已连接。/help 查看命令，/quit 仅离开前台。回复在回合结束时显示。');
   rl.prompt();
@@ -70,14 +74,16 @@ async function chat(id?: string): Promise<void> {
       const value = line.trim();
       try {
         if (value === '/quit') break;
-        if (value === '/help') console.log('运行中默认排队。/sessions  /tasks  /new 工作目录  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
+        if (value === '/help') console.log('主对话可直接插话，工作会话忙时默认排队。/sessions  /tasks  /new 工作目录  /rename 新名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
         else if (value === '/sessions' || value === '/tasks') {
           const state = await request<Snapshot>(config.dataDir, '/snapshot');
           console.log(JSON.stringify(value === '/sessions' ? state.sessions : state.tasks.map(task => ({ ...task, status: state.runs.find(run => run.id === task.runId)?.status })), null, 2));
         } else if (value === '/new') throw new Error('请使用 /new 工作目录；创建普通 session 需要明确目录。');
         else if (value.startsWith('/new ')) {
-          const session = await request<{ id: string }>(config.dataDir, '/sessions', { title: '工作 session', cwd: resolve(value.slice(5).trim()) });
+          const session = await request<{ id: string }>(config.dataDir, '/sessions', { cwd: resolve(value.slice(5).trim()) });
           selected = session.id; console.log(`已进入 ${selected}`);
+        } else if (value.startsWith('/rename ')) {
+          await request(config.dataDir, `/sessions/${selected}/title`, { title: value.slice(8).trim() });
         } else if (value.startsWith('/use ')) {
           const target = value.slice(5).trim();
           const state = await request<Snapshot>(config.dataDir, '/snapshot');
@@ -98,7 +104,7 @@ async function chat(id?: string): Promise<void> {
         else if (value === '/checkpoint') console.log(await request(config.dataDir, `/sessions/${selected}/checkpoint`, {}));
         else if (value) {
           const receipt = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: selected, text: value });
-          console.log(`[已接收 ${receipt.runId} · ${receipt.delivery}]`);
+          if (selected !== snapshot.companionId) console.log(`[已接收 ${receipt.runId} · ${receipt.delivery}]`);
         }
       } catch (error) { console.error(redactError(error, config)); }
       presence.update(selected);
@@ -136,8 +142,9 @@ try {
       console.log(await request(config.dataDir, '/messages', { sessionId: state.companionId, text: args.join(' ') })); break;
     }
     case 'session':
-      if (!args[1]?.trim()) throw new Error('用法：session <名称> <工作目录>；工作目录必须明确指定。');
-      console.log(await request(config.dataDir, '/sessions', { title: args[0] ?? '工作 session', cwd: resolve(args[1]) })); break;
+      if (!(args[1] ?? args[0])?.trim()) throw new Error('用法：session [名称] <工作目录>');
+      console.log(await request(config.dataDir, '/sessions', { title: args[1] ? args[0] : undefined, cwd: resolve(args[1] ?? args[0]!) })); break;
+    case 'rename': console.log(await request(config.dataDir, `/sessions/${args[0]}/title`, { title: args.slice(1).join(' ') })); break;
     case 'share': console.log(await request(config.dataDir, '/sessions', { workspaceId: args[0], title: args[1] ?? '协作会话' })); break;
     case 'deliveries': console.log(JSON.stringify(await request(config.dataDir, '/deliveries'), null, 2)); break;
     case 'checkpoint': console.log(await request(config.dataDir, `/sessions/${args[0]}/checkpoint`, {})); break;
@@ -172,7 +179,7 @@ try {
     case 'history': console.log(JSON.stringify(await request(config.dataDir, `/sessions/${args[0]}/history?offset=${Number(args[1] ?? 0)}`), null, 2)); break;
     default:
       console.log('定时：schedules | schedule <名称> <工作目录> <when> <目标> [时区] | schedule-control <ID> pause|resume|remove\n关注：attention [on|off] [普通 session ID]；TUI 使用 /schedules 和 /attention。');
-      console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。用户运行中普通输入默认排队。');
-      console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session <名称> <工作目录> | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
+      console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。主对话可直接插话，工作会话忙时默认排队。');
+      console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session [名称] <工作目录> | rename <sessionId> <新名称> | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');
   }
 } catch (error) { console.error(redactError(error, config)); process.exitCode = 1; }

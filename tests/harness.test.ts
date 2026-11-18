@@ -8,7 +8,7 @@ import { loadConfig } from '../src/config.js';
 import { PiFactory } from '../src/harness/index.js';
 import { configureModel } from '../src/harness/models.js';
 import { WorkService, type WorkEvent } from '../src/work/index.js';
-import { temporary } from './helpers.js';
+import { temporary, until } from './helpers.js';
 
 test('custom endpoints retain native model capabilities, siblings and protocol metadata; unknown models require a description', async () => {
   const tmp = temporary();
@@ -91,7 +91,7 @@ test('Pi preserves inherited instructions and image requests while reporting ret
   } finally { await work.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); tmp.cleanup(); }
 });
 
-test('MCP diagnostics and unsupported extension interaction are visible, durable and reloadable without model calls', async () => {
+test('MCP diagnostics and explicit extension confirmation are visible, durable and reloadable without model calls', async () => {
   const tmp = temporary(), config = loadConfig(tmp.dir('state')), piDir = tmp.dir('state/pi');
   writeFileSync(join(piDir, 'models.json'), JSON.stringify({ providers: { fixture: { baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'fixture-key', models: [{ id: 'fixture' }] } } }));
   config.model = { provider: 'fixture', model: 'fixture' };
@@ -99,8 +99,8 @@ test('MCP diagnostics and unsupported extension interaction are visible, durable
   const extensions = tmp.dir('state/pi/extensions');
   writeFileSync(join(extensions, 'diagnostic.ts'), `export default pi => {
     pi.registerCommand('needs-input', {description:'Needs input', handler:async (_args,ctx) => {
-      await ctx.ui.confirm('Confirmation', 'User input is needed');
-      ctx.ui.notify('MUST_NOT_SILENTLY_DECIDE');
+      const accepted = await ctx.ui.confirm('Confirmation', 'User input is needed');
+      ctx.ui.notify(accepted ? 'USER_ACCEPTED' : 'USER_DECLINED');
     }});
   };`);
   let work = new WorkService({ dataDir: config.dataDir, companionPrompt: 'PERSONA', factory: new PiFactory(config), notifyCompanion: false });
@@ -110,9 +110,13 @@ test('MCP diagnostics and unsupported extension interaction are visible, durable
     assert.equal(work.getRun(first.runId).status, 'returned', work.getRun(first.runId).error);
     assert.match(JSON.stringify(work.getRun(first.runId).notices), /MCP servers need attention/);
     const ref = work.getSession(id).ref; assert.ok(ref); assert.ok(readFileSync(ref, 'utf8'));
-    const input = await work.send(id, '/needs-input'); await work.wait(id);
-    assert.match(JSON.stringify(work.getRun(input.runId)), /原生交互组件/);
-    assert.doesNotMatch(JSON.stringify(work.getRun(input.runId)), /MUST_NOT_SILENTLY_DECIDE/);
+    const input = await work.send(id, '/needs-input');
+    await until(() => Boolean(work.snapshot().interactions.length), 15000);
+    assert.equal(work.getRun(input.runId).status, 'running');
+    const interaction = work.snapshot().interactions[0]!;
+    work.answer(id, interaction.request.id, false); await work.wait(id);
+    assert.match(JSON.stringify(work.getRun(input.runId)), /USER_DECLINED/);
+    assert.doesNotMatch(JSON.stringify(work.getRun(input.runId)), /USER_ACCEPTED/);
     writeFileSync(join(piDir, 'mcp.json'), '{}');
     const reloaded = await work.send(id, '/reload'); await work.wait(id);
     assert.equal(work.getRun(reloaded.runId).status, 'returned', work.getRun(reloaded.runId).error);

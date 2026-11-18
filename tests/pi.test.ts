@@ -104,7 +104,9 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
       const userIndex = input.messages.findLastIndex(message => message.role === 'user');
       const message = JSON.stringify(input.messages[userIndex]?.content);
       const toolAnswered = input.messages.slice(userIndex + 1).some(value => value.role === 'tool');
-      if (message.includes('SCHEDULE_FIXTURE')) {
+      if (message.includes('后台工作有更新：')) {
+        reply(response, 'Worker delivery received.');
+      } else if (message.includes('SCHEDULE_FIXTURE')) {
         reply(response, toolAnswered ? 'Scheduled.' : { name: 'work_schedule', args: { action: 'create', title: 'scheduled fixture', goal: 'WRITE_FIXTURE', cwd: workspace, when: 'in 1s' } });
       } else if (message.includes('DELEGATE_FIXTURE')) {
         reply(response, toolAnswered ? 'Delegated; conversation is available.' : { name: 'work_delegate', args: { title: 'fixture task', goal: 'WRITE_FIXTURE', cwd: workspace } });
@@ -188,6 +190,15 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     assert.ok(!timedRequest.tools?.some(tool => tool.function.name === 'work_schedule'));
     assert.doesNotMatch(JSON.stringify(timedRequest.messages), /MAIN_ONLY_PERSONA_MARKER/);
     await until(() => work.snapshot().tasks.every(item => !item.noticePending), 15000);
+    const completion = requests.find(input => {
+      const latestUser = JSON.stringify(input.messages.findLast(message => message.role === 'user')?.content);
+      return latestUser.includes('后台工作有更新：') && latestUser.includes(scheduled.task.id);
+    })!;
+    assert.ok(completion);
+    assert.match(JSON.stringify(completion.messages.findLast(message => message.role === 'user')?.content), /Wrote result.txt through the real Pi tool\./);
+    const delivery = work.snapshot().runs.findLast(run => run.source === 'notification')!;
+    assert.equal(delivery.result, 'Worker delivery received.');
+    assert.match(companionPrompt, /不必为了拿到正文重复查询/);
     const user = work.createSession('user', 'cancellation', tmp.dir('independent'));
     const cancelled = work.submit(user.id, 'BLOCK_FIXTURE');
     await until(() => blocking, 10000);

@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { createServer, type ServerResponse } from 'node:http';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadConfig } from '../src/config.js';
+import { temporary } from './helpers.js';
+
+export type Packet = Record<string, any>;
+export function answer(response: ServerResponse, content: string | { name: string; args: Packet }, inputTokens = 10) {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  const tool = typeof content !== 'string';
+  const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-fixture', type: 'function', function: { name: content.name, arguments: JSON.stringify(content.args) } }] } : { role: 'assistant', content };
+  for (const [value, finish_reason] of [[delta, null], [{}, tool ? 'tool_calls' : 'stop']]) response.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }], usage: { prompt_tokens: inputTokens, completion_tokens: 1, total_tokens: inputTokens + 1 } })}\n\n`);
+  response.end('data: [DONE]\n\n');
+}
+
+export async function fixture(settings: Packet = {}, respond: (input: Packet, response: ServerResponse) => void = (_input, response) => answer(response, 'FINAL_FIXTURE')) {
+  const tmp = temporary(), cwd = tmp.dir('project'), config = loadConfig(tmp.dir('state')), pi = tmp.dir('state/pi');
+  const requests: Packet[] = [];
+  const server = createServer((incoming, response) => { void (async () => {
+    const chunks: Buffer[] = []; for await (const chunk of incoming) chunks.push(chunk);
+    const input = JSON.parse(Buffer.concat(chunks).toString()); requests.push(input); respond(input, response);
+  })().catch(error => { response.writeHead(500); response.end(String(error)); }); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  config.model = { provider: 'fixture', model: 'fixture' };
+  writeFileSync(join(pi, 'settings.json'), JSON.stringify({ cacheWarming: 'off', ...settings }));
+  writeFileSync(join(pi, 'models.json'), JSON.stringify({ providers: { fixture: {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`, api: 'openai-completions', apiKey: 'test-fixture-not-secret',
+    models: [{ id: 'fixture', reasoning: true, input: ['text', 'image'], contextWindow: 65536, maxTokens: 4096 }],
+  } } }));
+  return { tmp, cwd, config, pi, requests, async close() { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); tmp.cleanup(); } };
+}

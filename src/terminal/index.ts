@@ -5,10 +5,12 @@ import type { AttentionState, MessageReceipt, ResourceInfo, RevisionDiff, Sessio
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
 import { showSchedules } from './schedules.js';
+import { history, login, respond, thinking } from './session-controls.js';
 
 const commands = [
   { name: 'tasks', description: 'Worker 列表与新建' }, { name: 'sessions', description: '切换工作会话' },
   { name: 'new', description: '新建普通 session' }, { name: 'worker', description: '手动创建 Worker' },
+  { name: 'rename', description: '修改当前普通 session 的名称' },
   { name: 'main', description: '回到主 Agent' }, { name: 'use', description: '进入指定 session' },
   { name: 'stop', description: '停止当前或指定 session' }, { name: 'steer', description: '立即引导或空闲时开始' }, { name: 'queue', description: '查看待发送消息；带文本时排到下一轮' },
   { name: 'resume', description: '核对记录后继续' }, { name: 'result', description: '查看 Worker 结果' },
@@ -16,6 +18,11 @@ const commands = [
   { name: 'deliveries', description: '查看历史副本资料' }, { name: 'checkpoint', description: '手动保存历史副本' },
   { name: 'resources', description: '共享扩展列表与配置路径' },
   { name: 'model', description: '搜索并切换当前会话的模型' },
+  { name: 'login', description: '全局服务商登录，所有会话共享' }, { name: 'logout', description: '全局登出服务商' },
+  { name: 'thinking', description: '当前会话的推理级别' }, { name: 'respond', description: '答复等待中的扩展对话' },
+  { name: 'attach', description: '添加下一条消息的文件或图片附件' }, { name: 'attachments', description: '查看或移除待发送附件' },
+  { name: 'history', description: '查看 Pi 对话历史' }, { name: 'fork', description: '从历史节点新开工作 session' },
+  { name: 'compact', description: '手动压缩工作 session 的上下文' },
   { name: 'schedules', description: '定时创建 Worker 的安排列表' },
   { name: 'attention', description: '普通 session 的低频关注设置' },
   { name: 'reload', description: '重新加载当前会话的 Pi 资源和工具连接' },
@@ -25,25 +32,31 @@ function receiptText(receipt: MessageReceipt): string {
   return { started: '输入已接收，沿用当前会话开始执行。', steering: '追加要求已接收，将在回合边界生效。', queued: '消息已保存，轮到此会话且有执行空位时处理。' }[receipt.delivery];
 }
 
-const help = `直接输入与当前会话交流。空闲且有容量时立即处理；否则默认排队，主对话不占 Worker 名额。
+const help = `主对话里可以随时接着说。工作会话忙时默认排队，可用 /steer 插话。
 
 - Enter 发送；Ctrl+J 换行（支持的终端也可用 Shift+Enter）；支持多行粘贴。
 - F2 或 /tasks：Worker 列表、新建、进入、追加要求、停止和继续。
-- F3 或 /sessions：会话列表；/new [名称] 新建普通 session。
+- F3 或 /sessions：会话列表；/new 只需选择目录，首条消息自动起名；/rename 新名称 可改名。
 - F4 或 /main：返回主 Agent；每个会话保留自己的未发送草稿。
 - F5：任务结果；/deliveries：旧版本留下的副本资料。新工作直接修改项目文件。
 - /checkpoint：仅用于手动保存已有历史副本；普通任务不生成文件快照。
 - /worker [名称]：手动创建后台 Worker，填写目标与工作目录。
 - /stop [sessionId]：仅停止当前或指定会话；/resume [sessionId]：核对现状后继续。
 - F6 或 /queue：查看待发送消息，可将一条立即引导或取消。
-- /queue 要求：与普通发送相同。/steer 要求：按 Pi 回合边界引导当前执行，空闲时立即开始。
+- /queue 要求：留到下一轮。/steer 要求：按 Pi 回合边界引导当前执行，空闲时立即开始。
 - /result taskId：查看返回结果。停止会取消尚未执行的排队消息。
 - /resources 查看共享扩展目录与包；/install 来源、/uninstall 来源复用 Pi 安装管理。
 - /model [搜索词]：选择当前会话的模型；沿用 Pi 模型目录与已有凭据，从下一轮执行生效。
 - /schedules：创建、修改、暂停或删除定时安排，进入最近一次 Worker；也可直接让主 Agent 安排。
 - /attention：开关普通 session 的低频关注，或排除当前普通 session。自己的 Worker 仍正常回报。
 - /reload：重新加载当前会话的 Pi 资源和工具连接，保留工作记录；执行中输入时默认排队。
-- /skill:名称、提示模板和扩展命令交给 Pi。Pi 原生弹窗、快捷键与自定义 UI 暂不兼容。
+- /login、/logout：全局登录／登出，所有会话共享 Pi 凭据；/thinking 调整当前会话推理级别。
+- /attach 路径：添加文件或图片，随下一条普通消息或 /steer 发送；/attachments 查看和移除。
+- /history 查看历史；工作 session / Worker 可用 /fork 从节点建立对话分支，/compact [要求] 手动压缩。
+- 主 Agent 保持连续的个人对话，自动压缩沿用 Pi，不开放手动分支和压缩。
+- /respond 答复扩展的选择、确认、输入与编辑；/skill:名称、提示模板和扩展命令交给 Pi。
+- Pi 专属快捷键和自定义终端组件不复刻；使用自定义组件的扩展会明确报错。
+- 停止长时间未响应时，可再次 /stop 强制终止该会话进程；之后核对记录再继续。
 - PgUp / PgDn 滚动对话；Ctrl+End 回到末尾；选择列表用 ↑↓、Enter、Esc。
 - /quit：只关闭前台。Ctrl+C 有草稿时先清空，空输入时离开；弹窗内先关闭弹窗。
 
@@ -66,6 +79,7 @@ export async function openTerminal(options: TerminalOptions) {
   const abort = new AbortController();
   const presence = sessionPresence(options.dataDir);
   let disposed = false, sending = false, creating = false;
+  let conversationSends = Promise.resolve();
   const creationDrafts = { worker: { title: '', goal: '', cwd: '' }, user: { title: '', goal: '', cwd: '' } };
   let finish!: () => void;
   const closed = new Promise<void>(resolve => { finish = resolve; });
@@ -269,9 +283,9 @@ export async function openTerminal(options: TerminalOptions) {
     creating = true;
     try {
       const draft = creationDrafts[role];
-      const title = initialTitle || await view.prompt(role === 'worker' ? 'Worker 名称' : '工作 session 名称', draft.title, text => { draft.title = text; });
-      if (!title || disposed) return;
-      draft.title = title;
+      const title = initialTitle || (role === 'worker' ? await view.prompt('Worker 名称', draft.title, text => { draft.title = text; }) : undefined);
+      if ((role === 'worker' && !title) || disposed) return;
+      draft.title = title ?? '';
       const goal = role === 'worker' ? await view.prompt('工作目标与必要背景（支持多行，不限制交接格式）', draft.goal, text => { draft.goal = text; }) : undefined;
       if (role === 'worker' && !goal || disposed) return;
       draft.goal = goal ?? '';
@@ -297,6 +311,29 @@ export async function openTerminal(options: TerminalOptions) {
     if (!value.trim() || disposed) return;
     const id = state.selected;
     view.editor.addToHistory(value);
+    if (id === state.snapshot.companionId && !value.trimStart().startsWith('/')) {
+      // Capture each Enter and its attachments now, even while an earlier HTTP
+      // acknowledgement is in flight. Never retry an ambiguous submission.
+      const attachments = state.attachments.get(id);
+      state.attachments.delete(id);
+      const wasConnected = state.connected;
+      state.notice = '';
+      conversationSends = conversationSends.then(async () => {
+        try {
+          if (!wasConnected) throw new Error('后台尚未连接，输入已保留；连接恢复后再发送。');
+          connected();
+          await request(options.dataDir, '/messages', { sessionId: id, text: value, attachments });
+        } catch (error) {
+          const draft = state.selected === id ? view.editor.getExpandedText() : state.drafts.get(id);
+          const restored = [draft, value].filter(Boolean).join('\n');
+          state.drafts.set(id, restored);
+          if (state.selected === id) view.editor.setText(restored);
+          if (attachments) state.attachments.set(id, [...attachments, ...state.attachments.get(id) ?? []]);
+          report(error);
+        }
+      });
+      render(); return;
+    }
     if (sending) { state.drafts.set(id, value); view.editor.setText(value); message('上一条请求尚在确认，请稍候。'); return; }
     sending = true;
     try {
@@ -311,21 +348,45 @@ export async function openTerminal(options: TerminalOptions) {
       else if (command === '/main') select(state.snapshot.companionId);
       else if (command === '/use') select(arg);
       else if (command === '/new') await create('user', arg);
+      else if (command === '/rename') {
+        connected();
+        if (state.session.role !== 'user') throw new Error('请先进入要改名的普通 session');
+        const title = arg || await view.prompt('新的会话名称', state.session.title);
+        if (title?.trim()) await request(options.dataDir, `/sessions/${id}/title`, { title });
+      }
       else if (command === '/worker') await create('worker', arg);
       else if (command === '/stop' || command === '/resume') await control(command.slice(1) as 'stop' | 'resume', arg || id);
       else if (command === '/result') result(arg);
       else if (command === '/queue' && !arg) queuedMessages();
       else if (command === '/resources') await resources();
       else if (command === '/model') await models(arg);
+      else if (command === '/login' || command === '/logout') { connected(); await login(options.dataDir, view, () => disposed, command === '/logout'); }
+      else if (command === '/thinking') { connected(); await thinking(options.dataDir, id, view); message('推理设置下一轮生效。'); }
+      else if (command === '/respond') { connected(); await respond(options.dataDir, view); }
+      else if (command === '/history' || command === '/fork') {
+        connected();
+        if (command === '/fork' && state.session.role === 'companion') throw new Error('主 Agent 保持连续个人对话；请在工作 session 或 Worker 中建立分支。');
+        await history(options.dataDir, id, view, command === '/fork');
+      }
+      else if (command === '/attach') {
+        const path = arg || await view.prompt('附件路径（文件或图片）');
+        if (path) { state.attachments.set(id, [...state.attachments.get(id) ?? [], resolve(path.replace(/^"|"$/g, ''))]); message('附件已加入下一条消息。'); }
+      }
+      else if (command === '/attachments') {
+        const paths = state.attachments.get(id) ?? [];
+        const remove = await view.choose('待发送附件 · 选择后移除', paths.map((path, index) => ({ value: String(index), label: path })));
+        if (remove !== undefined) state.attachments.set(id, paths.filter((_, index) => index !== Number(remove)));
+      }
       else if (command === '/schedules') { connected(); await showSchedules(options.dataDir, view, select, report, message); }
       else if (command === '/attention') await attention();
       else if (command === '/install' || command === '/uninstall') invoke(() => resources(command === '/install' ? 'install' : 'remove', arg));
       else {
         connected();
         const text = command === '/steer' || command === '/queue' ? arg : value;
-        const mode = command === '/steer' ? 'steer' : 'followUp';
+        const mode = command === '/steer' ? 'steer' : command === '/queue' ? 'followUp' : undefined;
         message('正在发送，请等待后台确认；期间可继续编辑下一条输入。');
-        const receipt = await request<MessageReceipt>(options.dataDir, '/messages', { sessionId: id, text, mode });
+        const receipt = await request<MessageReceipt>(options.dataDir, '/messages', { sessionId: id, text, mode, attachments: state.attachments.get(id) });
+        state.attachments.delete(id);
         message(receiptText(receipt));
       }
     } catch (error) {
@@ -336,7 +397,7 @@ export async function openTerminal(options: TerminalOptions) {
     } finally { sending = false; render(); }
   }
 
-  view.editor.onSubmit = value => { void submit(value); };
+  view.editor.onSubmit = submit;
   view.editor.onChange = () => { state.drafts.set(state.selected, view.editor.getExpandedText()); };
   view.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, state.session.cwd));
   view.tui.addInputListener(data => {

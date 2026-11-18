@@ -69,6 +69,8 @@ createInterface({ input: process.stdin }).on('line', line => {
 });`);
   const resources = new PiResources(config);
   await resources.change('install', source);
+  const settingsPath = join(resources.directory, 'settings.json');
+  writeFileSync(settingsPath, JSON.stringify({ ...JSON.parse(readFileSync(settingsPath, 'utf8')), defaultProjectTrust: 'never' }));
   writeFileSync(resources.list().mcpConfig, JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [mcpScript], exposure: 'direct' } } }));
   // Project code isn't implicitly trusted; explicit shared installation is sufficient.
   mkdirSync(join(workspace, '.pi', 'extensions'), { recursive: true });
@@ -115,7 +117,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     }
     assert.ok(requests.every(item => !item.tools?.some(tool => tool.function.name === 'work_delegate')));
     assert.match(JSON.stringify(requests[0]), /Test shared resource loading/);
-    assert.equal(JSON.stringify(requests[0]!.messages[0]).match(/<skill>/g)?.length, 1, 'only the explicitly installed skill enters the prompt');
+    assert.equal(JSON.stringify(requests[0]!.messages[0]).match(/Test shared resource loading/g)?.length, 1, 'shared resource is discovered once by Pi');
     assert.doesNotMatch(JSON.stringify(requests[0]), /SKILL_BODY_MARKER/);
     await work.selectModel(tasks[0]!.sessionId, { provider: 'resource-fixture', id: 'other' });
     await work.send(tasks[0]!.sessionId, 'USE_RESOURCES_AGAIN'); await work.wait(tasks[0]!.sessionId);

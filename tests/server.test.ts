@@ -117,7 +117,7 @@ test('model selection persists through delayed opening and restart without chang
     release(); await until(() => factory.pending.has(id));
     assert.equal(backend.work.getSession(id).model?.id, 'beta'); // Saving the history ref must not overwrite the selection.
     assert.equal(backend.work.getSession(other.id).model, undefined);
-    const queued = await request<MessageReceipt>(config.dataDir, '/messages', { text: 'queued next turn' });
+    const queued = await request<MessageReceipt>(config.dataDir, '/messages', { text: 'queued next turn', mode: 'followUp' });
     assert.equal(queued.delivery, 'queued');
     factory.finish(id);
     await until(() => factory.opened.length === 2 && factory.pending.has(id));

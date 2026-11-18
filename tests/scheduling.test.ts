@@ -8,6 +8,39 @@ import { ControlledFactory, temporary, until } from './helpers.js';
 const day = 86400000;
 const epoch = Date.parse('2026-11-17T00:00:00Z');
 
+test('ordinary history pages the latest three actual turns, preserving steering and keeping tool traces and partial replies opt-in', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const work = new WorkService({ dataDir: tmp.dir('state'), factory, companionPrompt: '' });
+  const tools = companionTools(work), history = tools.find(tool => tool.name === 'session_history')!;
+  try {
+    const session = work.createSession('user', '海报', tmp.dir('poster')), sessionId = session.id;
+    for (const input of ['第一轮', '第二轮', '第三轮', '第四轮']) {
+      await work.send(sessionId, input);
+      await until(() => factory.pending.has(sessionId));
+      if (input === '第三轮') {
+        const queued = await work.send(sessionId, '手机端先别动');
+        await work.send(sessionId, { queuedRunId: queued.runId }, 'steer');
+      }
+      if (input === '第四轮') {
+        factory.opened.at(-1)!.onEvent({ type: 'text', text: '未完成的过程文字' });
+        await work.stop(sessionId);
+      } else { factory.finish(sessionId, input + '答复'); await work.wait(sessionId); }
+    }
+    const page = await history.execute({ sessionId }) as ReturnType<WorkService['conversation']>;
+    assert.deepEqual(page.turns.map(t => t.input), ['第二轮', '第三轮', '第四轮']);
+    assert.deepEqual(page.turns[1]!.interruptions, ['手机端先别动']);
+    assert.equal(page.turns[1]!.reply, '第三轮答复');
+    assert.equal(page.turns[2]!.status, 'stopped'); assert.equal(page.turns[2]!.reply, undefined);
+    assert.doesNotMatch(JSON.stringify(page), /controlled history|未完成的过程文字/);
+    await work.send(sessionId, '另一轮');
+    const earlier = await history.execute({ sessionId, before: page.nextBefore }) as typeof page;
+    assert.deepEqual(earlier.turns.map(t => t.input), ['第一轮']); assert.equal(earlier.nextBefore, undefined);
+    assert.match(JSON.stringify(await history.execute({ sessionId, view: 'trace' })), /controlled history/);
+    work.setSessionVisibility(sessionId, false);
+    for (const view of ['conversation', 'trace']) await assert.rejects(history.execute({ sessionId, view }), /关闭/);
+  } finally { await work.close(); tmp.cleanup(); }
+});
+
 test('global FIFO admits workers, user sessions and follow-ups through one queue; main stays available', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, maxWorkers: 1, notifyCompanion: false });

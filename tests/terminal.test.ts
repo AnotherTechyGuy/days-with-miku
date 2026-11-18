@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import type { ServerResponse } from 'node:http';
+import { answer, fixture, type Packet } from './model-fixture.js';
 import { stripTerminalSequences, visibleWidth, type Terminal } from '@earendil-works/pi-tui';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
@@ -10,6 +12,7 @@ import type { Snapshot } from '../src/protocol.js';
 import { openTerminal } from '../src/terminal/index.js';
 import { ControlledFactory, legacyWorkspace, temporary, until } from './helpers.js';
 import { WorkspaceManager } from '../src/workspace/index.js';
+import type { ExecutionFactory, InteractionAnswer } from '../src/harness/index.js';
 
 // Real Pi rendering/input components on a virtual terminal. No real model or OS IME.
 class TestTerminal implements Terminal {
@@ -46,6 +49,66 @@ function screen(app: App): string {
   for (const line of lines) assert.ok(visibleWidth(line) <= app.view.tui.terminal.columns, `overflow: ${line}`);
   return lines.map(stripTerminalSequences).join('\n');
 }
+
+test('TUI exposes global masked login, per-session thinking/attachments/history and explicit extension replies over HTTP', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state')), terminal = new TestTerminal();
+  const factory = new ControlledFactory() as ControlledFactory & ExecutionFactory;
+  let loginAnswer: InteractionAnswer, extensionAnswer: InteractionAnswer;
+  const attachments: (string[] | undefined)[] = [];
+  factory.getLoginProviders = async () => [{ id: 'fixture', name: 'Fixture Account', methods: ['api_key'] }];
+  factory.login = async (_provider, _method, ui) => { loginAnswer = await ui.ask({ kind: 'input', title: 'Fixture API key', secret: true }); };
+  factory.logout = async () => {};
+  factory.readEntries = async () => [{ id: 'reply', parentId: null, role: 'assistant', text: 'HISTORY_TEXT' }];
+  factory.answer = (id, interactionId, value) => { extensionAnswer = value; factory.opened.findLast(item => item.id === id)?.onEvent({ type: 'interaction-end', id: interactionId }); };
+  const open = factory.open.bind(factory);
+  factory.open = async options => {
+    const handle = await open(options);
+    return { ...handle, run: (text, files) => { attachments.push(files); return handle.run(text, files); },
+      inspect: async () => ({ thinking: options.thinking ?? 'medium', thinkingLevels: ['off', 'medium', 'high'],
+        entries: [{ id: 'reply', parentId: null, role: 'assistant', text: 'HISTORY_TEXT' }] }),
+      compact: async () => 'COMPACTION_SUMMARY', fork: async () => ({ ref: 'controlled:branch' }) };
+  };
+  const backend = await startServer(config, factory);
+  const user = backend.work.createSession('user', 'controls', tmp.dir('project'));
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: config.dataDir, terminal, sessionId: user.id });
+    await until(() => app!.state.connected);
+    terminal.send('/login'); await until(() => screen(app!).includes('Fixture Account'));
+    terminal.key('\r'); await until(() => screen(app!).includes('Fixture API key'));
+    terminal.paste('FIXTURE_SECRET_VALUE');
+    assert.doesNotMatch(screen(app), /FIXTURE_SECRET_VALUE/);
+    terminal.key('\r'); await until(() => screen(app!).includes('登录完成'));
+    assert.equal(loginAnswer, 'FIXTURE_SECRET_VALUE');
+    assert.doesNotMatch(JSON.stringify(backend.work.snapshot()), /FIXTURE_SECRET_VALUE/);
+    assert.equal(factory.inputs.length, 0);
+    terminal.key('\x1b');
+    terminal.send('/thinking'); await until(() => screen(app!).includes('推理级别'));
+    terminal.key('\x1b[B'); terminal.key('\x1b[B'); terminal.key('\r');
+    await until(() => backend.work.getSession(user.id).thinking === 'high' && app!.state.notice.includes('推理设置'));
+    const file = join(tmp.root, 'attachment.txt');
+    terminal.send(`/attach ${file}`); await until(() => app!.state.attachments.get(user.id)?.length === 1);
+    terminal.send('READ_ATTACHMENT'); await until(() => factory.pending.has(user.id) && app!.state.notice.includes('输入已接收'));
+    assert.deepEqual(attachments[0], [file]);
+    const runtime = factory.opened.findLast(item => item.id === user.id)!;
+    runtime.onEvent({ type: 'interaction', interaction: { id: 'confirm', kind: 'confirm', title: 'EXTENSION_QUESTION', message: 'Continue?' } });
+    await until(() => screen(app!).includes('/respond'));
+    const responding = app.view.editor.onSubmit!('/respond');
+    await until(() => screen(app!).includes('EXTENSION_QUESTION'));
+    terminal.key('\x1b[B'); terminal.key('\r'); await until(() => extensionAnswer === false);
+    await responding;
+    factory.finish(user.id); await backend.work.wait(user.id);
+    terminal.send('/history'); await until(() => screen(app!).includes('HISTORY_TEXT'));
+    terminal.key('\r'); await until(() => screen(app!).includes('会话历史'));
+    terminal.key('\x1b');
+    terminal.send('/fork'); await until(() => screen(app!).includes('从此节点之后'));
+    terminal.key('\r'); await until(() => backend.work.snapshot().sessions.length === 3 && screen(app!).includes('分支请求已接收'));
+    terminal.key('\x1b');
+    terminal.send('/compact'); await until(() => backend.work.snapshot().runs.some(run => run.result === 'COMPACTION_SUMMARY'));
+    assert.equal(factory.inputs.some(item => /^\/(thinking|login|history|fork|compact|respond)/.test(item.text)), false);
+    await assert.rejects(backend.work.send(backend.work.companionId, '/compact'), /主 Agent 自动/);
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
 
 test('TUI manages schedules over HTTP, displays global waiting and offers attention controls without sending model prompts', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
@@ -101,6 +164,83 @@ test('TUI hides quiet attention and its internal prompt, but displays a useful f
     factory.finish(backend.work.companionId, 'A useful related suggestion.'); await backend.work.wait(backend.work.companionId);
     await until(() => screen(app!).includes('A useful related suggestion.'));
     assert.doesNotMatch(screen(app), /INTERNAL_NEXT/);
+  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
+for (const userFirst of [true, false]) test(`TUI + Pi: ${userFirst ? 'user steers before worker returns' : 'worker result is streaming when user steers'}`, { timeout: 35000 }, async () => {
+  let worker: ServerResponse | undefined, main: ServerResponse | undefined;
+  let cwd = '';
+  const f = await fixture({}, (input, response) => {
+    const lastUser = JSON.stringify(input.messages.findLast((m: Packet) => m.role === 'user'));
+    if (lastUser.includes('PRIVATE_GOAL')) { worker = response; return; }
+    if (lastUser.includes('补充一句')) { answer(response, '记下了蓝色。'); return; }
+    if (lastUser.includes('后台工作有更新') && userFirst) { answer(response, '检查完成。'); return; }
+    if (input.messages.at(-1).role === 'user' && !lastUser.includes('后台工作有更新')) {
+      answer(response, { name: 'work_delegate', args: { title: '检查配色', goal: 'PRIVATE_GOAL', cwd } }); return;
+    }
+    if (!userFirst && !lastUser.includes('后台工作有更新')) { answer(response, '我来看看。'); return; }
+    main = response;
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.write('data: ' + JSON.stringify({ id: 'stub', choices: [{ index: 0, delta: { role: 'assistant', content: '先前的答复。' }, finish_reason: null }] }) + '\n\n');
+  });
+  cwd = f.cwd;
+  const backend = await startServer(f.config), terminal = new TestTerminal();
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: f.config.dataDir, terminal });
+    await until(() => app!.state.connected);
+    terminal.send('请检查配色');
+    await until(() => !!worker, 12000);
+    if (!userFirst) answer(worker!, 'PRIVATE_RESULT');
+    await until(() => !!main && screen(app!).includes('先前的答复。'), 10000);
+    terminal.send('补充一句，用蓝色');
+    await until(() => app!.state.latest()?.directives.includes('补充一句，用蓝色') === true);
+    if (userFirst) {
+      answer(worker!, 'PRIVATE_RESULT');
+      await until(() => backend.work.taskResult(app!.state.tasks[0]!.id).run.status === 'returned');
+      assert.ok(!backend.work.snapshot().runs.some(run => run.source === 'notification'));
+    }
+    main!.end('data: {"id":"stub","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    await until(() => screen(app!).includes('记下了蓝色。') && (!userFirst || screen(app!).includes('检查完成。')));
+    await backend.work.wait(backend.work.companionId);
+    const check = (text: string) => {
+      const messages = ['先前的答复。', '补充一句，用蓝色', '记下了蓝色。', ...(userFirst ? ['检查完成。'] : [])];
+      let previous = -1;
+      for (const message of messages) {
+        assert.equal(text.split(message).length - 1, 1, text);
+        assert.ok(text.indexOf(message) > previous, text); previous = text.indexOf(message);
+      }
+      assert.doesNotMatch(text, /PRIVATE_GOAL|PRIVATE_RESULT|work_delegate|结果已送达|排队|待发送|后台更新/);
+    };
+    check(screen(app));
+    const runs = backend.work.snapshot().runs;
+    assert.equal(runs.filter(run => run.source === 'notification').length, 1);
+    assert.equal(runs.filter(run => run.source === 'delegation').length, 1);
+    const notice = runs.find(run => run.source === 'notification')!;
+    assert.match(notice.input, /PRIVATE_RESULT/);
+    assert.equal(notice.status, 'returned');
+    await app.close();
+    app = await openTerminal({ dataDir: f.config.dataDir, terminal: new TestTerminal() });
+    check(screen(app));
+  } finally { main?.destroy(); worker?.destroy(); await app?.close(); await backend.close(); await f.close(); }
+});
+
+test('worker reports reach main in full while TUI shows its reply and keeps the original report in task results', async () => {
+  const tmp = temporary(), factory = new ControlledFactory(), config = loadConfig(tmp.dir('state'));
+  const backend = await startServer(config, factory), terminal = new TestTerminal();
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: config.dataDir, terminal });
+    await until(() => app!.state.connected);
+    const task = backend.work.delegate('交付测试', 'work', tmp.dir('project'));
+    await until(() => factory.pending.has(task.sessionId));
+    factory.finish(task.sessionId, 'WORKER_ORIGINAL_REPORT'); await backend.work.wait(task.sessionId);
+    await until(() => screen(app!).includes('收到更新'));
+    assert.doesNotMatch(screen(app), /Worker 结果已送达主 Agent|后台更新/);
+    assert.doesNotMatch(screen(app), /WORKER_ORIGINAL_REPORT/);
+    assert.match(factory.inputs.find(item => item.text.startsWith('后台工作有更新：'))!.text, /WORKER_ORIGINAL_REPORT/);
+    terminal.key('\x1b[15~'); terminal.key('\r');
+    assert.match(screen(app), /WORKER_ORIGINAL_REPORT/);
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
 });
 
@@ -166,7 +306,7 @@ test('stream previews agree with HTTP snapshots across truncation and reconnect;
     assert.equal(app.state.preview(runId)?.truncated, true);
     const livePreviews = JSON.parse(JSON.stringify(app.state.snapshot.previews));
     assert.deepEqual(livePreviews, (await request<Snapshot>(config.dataDir, '/snapshot')).previews);
-    assert.match(screen(app), /BUILD_PROGRESS_50_PERCENT/);
+    assert.doesNotMatch(screen(app), /BUILD_PROGRESS_50_PERCENT/);
     assert.match(screen(app), /正在整理上下文/);
     assert.match(screen(app), /MCP_CONNECTION_FAILED/);
     assert.equal(app.view.editor.getText(), '保留这个草稿');
@@ -174,12 +314,12 @@ test('stream previews agree with HTTP snapshots across truncation and reconnect;
     app = await openTerminal({ dataDir: config.dataDir, terminal: new TestTerminal() });
     await until(() => app!.state.connected);
     assert.deepEqual(app.state.snapshot.previews, livePreviews);
-    assert.match(screen(app), /BUILD_PROGRESS_50_PERCENT/);
+    assert.doesNotMatch(screen(app), /BUILD_PROGRESS_50_PERCENT/);
     assert.match(screen(app), /MCP_CONNECTION_FAILED/);
     source.onEvent({ type: 'tool-end', name: 'powershell', text: 'BUILD_FAILED', isError: true });
     await until(() => app!.state.preview(app!.state.latest()!.id)?.toolError === true);
     assert.equal(app.state.preview(runId)?.tool, undefined);
-    assert.match(screen(app), /工具报错/);
+    assert.doesNotMatch(screen(app), /BUILD_FAILED/);
     source.onEvent({ type: 'tool-start', name: 'read' });
     source.onEvent({ type: 'status', text: '' });
     source.onEvent({ type: 'text', text: '\nAFTER_RECONNECT' });
@@ -220,7 +360,7 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     aEvents.onEvent({ type: 'text', text: '正在检查界面。' });
     await until(() => app!.state.preview(a.runId)?.text === '正在检查界面。');
     assert.equal(app.view.editor.getExpandedText(), '你好，Miku\n这是尚未发送的中文草稿');
-    assert.match(screen(app), /read/);
+    assert.doesNotMatch(screen(app), /· read/);
 
     terminal.key('\x1bOR'); // F3 sessions: new, main, worker A, worker B, user.
     for (let i = 0; i < 4; i++) terminal.key('\x1b[B');
@@ -260,7 +400,7 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     await until(() => screen(app!).includes('可以继续交流'));
     factory.finish(backend.work.companionId, '可以继续交流。');
     await until(() => app!.state.latest()?.status === 'returned');
-    assert.match(screen(app), /待核验/);
+    assert.doesNotMatch(screen(app), /待核验/);
     assert.equal((screen(app).match(/可以继续交流/g) ?? []).length, 1);
 
     terminal.resize(46, 18);
@@ -282,6 +422,40 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     assert.match(screen(app), /请保留现有功能/);
     assert.match(screen(app), /已停止/);
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
+test('TUI opens an unnamed work session directly in a directory; a slow Pi title never delays work or overwrites a manual rename', async () => {
+  let releaseTitle: (() => void) | undefined, titleCalls = 0;
+  const f = await fixture({}, (input, response) => {
+    if (input.messages.some((m: Packet) => typeof m.content === 'string' && m.content.includes('给工作会话起一个'))) {
+      titleCalls++;
+      assert.equal(input.tools?.length ?? 0, 0);
+      assert.equal(input.messages.length, 2);
+      releaseTitle = () => answer(response, '迟到的 AI 标题');
+    } else answer(response, '前台已完成');
+  });
+  const backend = await startServer(f.config), terminal = new TestTerminal();
+  let app: App | undefined;
+  try {
+    app = await openTerminal({ dataDir: f.config.dataDir, terminal });
+    await until(() => app!.state.connected);
+    terminal.send('/new');
+    await until(() => screen(app!).includes('实际工作目录'));
+    terminal.send(f.cwd);
+    await until(() => app!.state.session.role === 'user');
+    const id = app.state.selected;
+    terminal.send('整理音乐海报');
+    await until(() => !!releaseTitle && backend.work.snapshot().runs.some(r => r.sessionId === id && r.result === '前台已完成'), 15000);
+    assert.equal(backend.work.getSession(id).title, '整理音乐海报');
+    terminal.send('/rename 我的海报');
+    await until(() => backend.work.getSession(id).title === '我的海报');
+    releaseTitle!();
+    terminal.send('继续修改');
+    await until(() => backend.work.snapshot().runs.filter(r => r.sessionId === id && r.status === 'returned').length === 2);
+    assert.equal(backend.work.getSession(id).title, '我的海报');
+    assert.equal(titleCalls, 1);
+    assert.doesNotMatch(await backend.work.history(id), /迟到的 AI 标题|给工作会话起一个/);
+  } finally { await app?.close(); await backend.close(); await f.close(); }
 });
 
 test('Pi TUI creates a worker through its list and resynchronizes on backend restart without replaying input', { timeout: 20000 }, async () => {

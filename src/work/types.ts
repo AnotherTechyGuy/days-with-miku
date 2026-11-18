@@ -1,14 +1,17 @@
-import type { HarnessEvent, ModelSelection, SessionRole } from '../harness/index.js';
+import type { HarnessEvent, Interaction, ModelSelection, SessionRole } from '../harness/index.js';
 export type { RunPreview } from '../preview.js';
 
 export interface SessionRecord {
   id: string;
   role: SessionRole;
   title: string;
+  /** Unnamed user session: true until first input, then its run ID until named. */
+  autoTitle?: true | string;
   cwd: string;
   ref?: string;
   /** Selected model for the next execution; active execution handles are unchanged. */
   model?: ModelSelection;
+  thinking?: string;
   workspaceId?: string;
   createdAt: string;
   updatedAt?: string;
@@ -25,6 +28,7 @@ export interface RunRecord {
   id: string;
   sessionId: string;
   input: string;
+  attachments?: string[];
   source: 'user' | 'delegation' | 'notification' | 'resume' | 'review';
   status: RunStatus;
   startedAt: string;
@@ -32,6 +36,9 @@ export interface RunRecord {
   result?: string;
   error?: string;
   directives: string[];
+  /** Earlier visible answers within a single Pi run, ordered among user interruptions. */
+  earlierReplies?: { after: number; text: string }[];
+  replyAfter?: number;
   stopRequested?: boolean;
   revisionId?: string;
   deliveryError?: string;
@@ -80,10 +87,14 @@ export interface WorkEvent {
   sessionId: string;
   runId?: string;
   text?: string;
+  after?: number;
   name?: string;
   isError?: boolean;
   level?: 'info' | 'warning' | 'error';
   session?: SessionRecord;
   run?: RunRecord;
   task?: TaskRecord;
+  interaction?: Interaction;
+  storageError?: string;
+  id?: string;
 }

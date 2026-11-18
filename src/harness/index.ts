@@ -4,6 +4,17 @@ export interface ModelSelection { provider: string; id: string; }
 export interface ModelOption extends ModelSelection { name: string; }
 export interface ModelCatalog { models: ModelOption[]; defaultModel?: ModelSelection; }
 
+export interface Interaction {
+  id: string; kind: 'input' | 'editor' | 'confirm' | 'select'; title: string;
+  message?: string; options?: { value: string; label: string }[]; initial?: string; secret?: boolean;
+}
+export type InteractionAnswer = string | boolean | undefined;
+export interface SessionDetails {
+  thinking: string; thinkingLevels: string[];
+  entries: { id: string; parentId: string | null; role: string; text: string }[];
+}
+export interface LoginProvider { id: string; name: string; methods: ('api_key' | 'oauth')[]; }
+
 export interface AppTool {
   name: string;
   description: string;
@@ -13,9 +24,12 @@ export interface AppTool {
 
 export type HarnessEvent =
   | { type: 'text'; text: string }
+  | { type: 'next-reply'; text?: string }
   | { type: 'tool-start'; name: string }
   | { type: 'tool-update' | 'tool-end'; name: string; text?: string; isError?: boolean }
   | { type: 'status'; text: string }
+  | { type: 'interaction'; interaction: Interaction }
+  | { type: 'interaction-end'; id: string }
   | { type: 'notice'; text: string; level: 'info' | 'warning' | 'error' };
 
 export interface RunResult {
@@ -24,29 +38,45 @@ export interface RunResult {
 
 export interface ExecutionSession {
   readonly ref: string;
-  run(text: string): Promise<RunResult>;
+  generateTitle?(firstMessage: string): Promise<string | undefined>;
+  run(text: string, attachments?: string[]): Promise<RunResult>;
   /** False means execution has already ended; the caller can start a subsequent turn. */
-  steer(text: string): Promise<boolean>;
+  steer(text: string, attachments?: string[]): Promise<boolean>;
   abort(): Promise<void>;
   dispose(): void | Promise<void>;
+  inspect?(): Promise<SessionDetails>;
+  compact?(instructions?: string): Promise<string>;
+  fork?(entryId: string): Promise<{ ref: string }>;
+  answer?(id: string, value: InteractionAnswer): void;
 }
 
 export interface ExecutionFactory {
   /** Close all live sessions, including idle tool connections, on backend shutdown. */
   close(): void | Promise<void>;
   getModels?(): Promise<ModelCatalog>;
+  getLoginProviders?(): Promise<LoginProvider[]>;
+  login?(provider: string, method: 'api_key' | 'oauth', interaction: {
+    ask(request: Omit<Interaction, 'id'>, signal?: AbortSignal): Promise<InteractionAnswer>;
+    notify(text: string): void; signal: AbortSignal;
+  }): Promise<void>;
+  logout?(provider: string): Promise<void>;
+  stop?(id: string): Promise<void>;
+  answer?(sessionId: string, id: string, value: InteractionAnswer): void;
   open(options: {
     id: string;
     cwd: string;
     ref?: string;
     model?: ModelSelection;
+    thinking?: string;
     projectContext?: boolean;
     appendPrompt?: string;
     tools?: AppTool[];
     onEvent(event: HarnessEvent): void;
   }): Promise<ExecutionSession>;
   readHistory(ref: string): Promise<string>;
+  readEntries?(ref: string): Promise<SessionDetails['entries']>;
 }
 
-export { PiFactory } from './pi.js';
+export { PiFactory } from './process.js';
 export { PiResources, type ResourceInfo } from './resources.js';
+export { PiAccounts, type LoginState } from './accounts.js';

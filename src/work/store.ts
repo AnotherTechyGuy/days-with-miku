@@ -39,6 +39,14 @@ export class WorkStore {
   saveTask(value: TaskRecord): void { this.save('tasks', value); }
   sessions(): SessionRecord[] { return this.list('sessions'); }
   runs(): RunRecord[] { return this.list('runs'); }
+  conversationRuns(sessionId: string, before?: string): RunRecord[] {
+    // Row IDs survive run updates. New messages don't shift an older page.
+    return this.db.prepare(`SELECT body FROM runs WHERE json_extract(body, '$.sessionId') = ?
+      AND json_extract(body, '$.startedAt') <> '' AND json_extract(body, '$.status') <> 'steered'
+      AND (? IS NULL OR rowid < (SELECT rowid FROM runs WHERE id = ? AND json_extract(body, '$.sessionId') = ?))
+      ORDER BY rowid DESC LIMIT 4`).all(sessionId, before ?? null, before ?? null, sessionId)
+      .map(row => JSON.parse(String(row.body)) as RunRecord);
+  }
   tasks(): TaskRecord[] { return this.list('tasks'); }
   schedules(): ScheduleRecord[] { return this.list('schedules'); }
   saveSchedule(value: ScheduleRecord): void { this.save('schedules', value); }
