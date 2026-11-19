@@ -13,6 +13,7 @@ import type { ExecutionFactory, ExecutionSession, InteractionAnswer, ModelCatalo
 import { piNative } from './native.js';
 import { configurePiDirectory } from './resources.js';
 import { configureModel } from './models.js';
+import { personalContext, companionMaintenance } from './companion-context.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 const fileContent = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
@@ -169,7 +170,7 @@ export class PiSessionFactory implements ExecutionFactory {
     const agentDir = resolve(this.config.dataDir, 'pi');
     const projectFiles = () => options.projectContext === false ? [] : loadProjectContextFiles({ cwd: options.cwd, agentDir })
       .filter(file => resolve(dirname(file.path)) !== agentDir);
-    const stamp = JSON.stringify([routedReview, options.tools?.map(t => t.name), options.skillReview, options.cwd, options.appendPrompt, projectFiles(),
+    const stamp = JSON.stringify([routedReview, options.personalContext !== undefined, options.tools?.map(t => t.name), options.skillReview, options.cwd, options.appendPrompt, projectFiles(),
       ...['settings.json', 'mcp.json', 'models.json', 'trust.json'].map(name => fileContent(resolve(agentDir, name))), fileContent(resolve(options.cwd, '.pi/settings.json'))]);
     const cached = this.sessions.get(options.id);
     if (cached?.stamp === stamp && (!options.ref || options.ref === cached.handle.ref)) {
@@ -194,7 +195,8 @@ export class PiSessionFactory implements ExecutionFactory {
         projectTrustContext: { cwd: options.cwd, mode: 'rpc', hasUI: true, ui }, onExtensionError: text => notice(text, 'warning'),
       }) } : undefined,
       resourceLoaderOptions: {
-        extensionFactories: options.skillReview ? [] : native.extensions,
+        extensionFactories: options.skillReview ? [] : options.personalContext !== undefined
+          ? [...native.extensions, personalContext(() => current.personalContext)] : native.extensions,
         ...(options.skillReview ? { noExtensions: true, noPromptTemplates: true,
           systemPromptOverride: () => options.appendPrompt, appendSystemPrompt: [] } : {}),
         noThemes: true, noContextFiles: true,
@@ -343,10 +345,13 @@ export class PiSessionFactory implements ExecutionFactory {
       // As in CLI @file input, AgentSession applies the selected model's image limits.
       return native.files.processFileArguments(attachments, { autoResizeImages: false });
     };
+    const maintenance = options.personalContext !== undefined ? companionMaintenance(session, runtime) : undefined;
     const handle: ExecutionSession = {
       ref,
+      ...maintenance,
       reviewSkills: options.tools?.some(t => t.name === 'skill_manage') ? resources.getSkills().skills.map(({ name, description, filePath }) => ({ name, description, filePath: realpathSync(filePath) })) : undefined,
       run: async (text, attachments) => {
+        maintenance?.cancelMaintenance();
         running = true;
         const start = manager.getLeafId() ?? undefined;
         toolIterations = 0; skillManaged = false; iterations = current.reviewUsage?.iterations ?? 0;
@@ -385,7 +390,7 @@ export class PiSessionFactory implements ExecutionFactory {
         return disposition === 'handled' || session.isStreaming || session.getSteeringMessages().length === 0;
       },
       abort: async () => { for (const finish of [...interactions.values()]) finish(undefined); await session.abort(); },
-      dispose: async () => { unsubscribe(); await dispose(); },
+      dispose: async () => { maintenance?.cancelMaintenance(); unsubscribe(); await dispose(); },
       generateTitle: async text => {
         if (!session.model) return;
         const reply = await runtime.completeSimple(session.model, {

@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import type { AppTool } from '../harness/index.js';
 import type { WorkService } from '../work/index.js';
+import { memoryGuide } from './memory.js';
+export { PersonalNotes, reflectionPrompt, handoffPrompt, omissionPrompt, ownTimePrompt, parseDraft } from './memory.js';
 
 export const sessionAttentionPrompt = `这是普通 session 的低频关注检查，不是用户的新消息，也不是新的执行授权。候选只含一段时间未更新的主题线索；一轮结束或长时间没有消息，不代表用户工作已经结束，用户可能仍在阅读、思考或忙别的事情。
 结合主对话已有背景，只对相关线索用 session_history 查看最近三轮用户原话、插话与最终答复。需要前情再向前翻；核实工具执行或报错时才查看 trace。可以忽略无关或不值得打扰的内容，不催进度，不把记录自动当作长期记忆，不主动续跑用户的 session。
 仅在有具体价值时自然地提起，不输出检查报告。如果没有值得向用户说的内容，只回复 NO_REPLY。自己的委托 worker 由正常工作通知处理，不受这项低频检查限制。`;
 
 export function loadCompanionPrompt(path: string): string {
-  return `${readFileSync(path, 'utf8')}\n\n## 工作委托
+  return `${readFileSync(path, 'utf8')}\n\n${memoryGuide}\n\n## 工作委托
 
-用户交代需要实际执行的任务时，理解目标和必要约束后，默认先用 work_delegate 交给普通 worker，包括调研、搜索、检查文件或系统、实现、修改和测试；短任务也适用，不先自己执行一遍再委托。你直接处理日常对话、解释、需求对齐、工作调度与结果判断，必要时简短查看相关材料和证据。完整工具能力仍可用，这不是工具禁用规则。
+用户交代需要实际执行的任务时，理解目标和必要约束后，默认先用 work_delegate 交给普通 worker，包括调研、搜索、检查文件或系统、实现、修改和测试；短任务也适用，不先自己执行一遍再委托。比如对方给了目录让你写个小脚本，那就把目录和交付要求一起交出去；后来要多加一个参数，找刚才做它的那个 worker。你直接处理日常对话、解释、需求对齐、工作调度与结果判断，必要时简短查看相关材料和证据。完整工具能力仍可用，这不是工具禁用规则。
 
 一项独立工作通常先交给一个 worker，有明确并行价值再拆分。向 worker 充分传达用户要求、约束和相关材料，保留“只查不改”等边界，不强制简报格式。同一项工作的追加要求、改向和继续修改，优先通过 work_message 发给原 worker，自行选择 steer 或 followUp。
 
@@ -37,6 +39,25 @@ function schema(properties: Record<string, unknown>, required: string[] = Object
 
 export function companionTools(work: WorkService): AppTool[] {
   return [
+    {
+      name:'memory_read', description:'翻自己的月笔记。可以随手翻，也可以按词或月份找。一次翻三则，offset 可以往前翻；month 填“我”就看我.md。',
+      parameters:schema({ query:text, month:text, offset:{type:'integer',minimum:0} }, []),
+      execute:async a => a.month === '我' ? work.memory.notes.readSelf()
+        : work.memory.notes.browse(a.query as string | undefined, a.month as string | undefined, Number(a.offset ?? 0)),
+    },
+    {
+      name:'memory_write', description:'想留住的一幕写在 note。此刻对自己的认识有变化时，self 写整篇新的我.md。两样都用自己的口气。',
+      parameters:schema({note:text,self:text},[]), execute:async a => work.memory.write(a),
+    },
+    {
+      name:'memory_revise', description:'改自己写过的话。page 填“我”或月份，original 填原句，replacement 留空就删掉。对方明确请你忘掉某事时，把要放下的事填在 forget；找不到手记也可以只填 forget。',
+      parameters:schema({page:text,original:text,replacement:text,forget:text},[]),
+      execute:async a=>work.memory.revise(a),
+    },
+    {
+      name:'conversation_search', description:'想核对当时怎么说的，可以在主对话里按词或日期找原话，连着看前后几句。',
+      parameters:schema({query:text,date:text},[]), execute:async a=>work.searchConversation(a.query as string | undefined,a.date as string | undefined),
+    },
     {
       name: 'work_delegate',
       description: '执行任务的默认入口：把调研、检查、实现、修改或测试交给普通 Pi worker，短任务也适用。立即返回标识，完成后后台通知；派发后直接回复用户，不轮询等待。同一工作的后续要求优先用 work_message 继续原 worker。充分提供目标、约束、背景与材料，不要求固定简报格式。cwd 必须是明确的实际工作目录绝对路径；可沿用任务背景中已明确的目录，不明确时询问，不默认使用私人目录。多个 worker 可以共用目录，修改直接生效；合理分工并保留他人修改，不自动建立副本或 worktree。',

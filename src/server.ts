@@ -57,6 +57,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   try {
     work = new WorkService({
       dataDir: config.dataDir,
+      personalMemory:true,
       companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
       attentionPrompt: sessionAttentionPrompt, skillInterval: config.skills?.creation_nudge_interval,
       automaticSkillReviews: config.auxiliary?.background_review.enabled, skillKeyEnv: config.model.apiKeyEnv,

@@ -42,6 +42,9 @@ async function dispatch(input: ProcessRequest): Promise<unknown> {
   if (input.method === 'answer') { factory?.answer('', first as string, second as string | boolean | undefined); return; }
   if (!session) throw new Error('Pi 会话尚未初始化');
   switch (input.method) {
+    case 'reflect': return session.reflect?.(first as string, second as string);
+    case 'tidy': return session.tidy?.(first as string, second as string | undefined);
+    case 'cancelMaintenance': return session.cancelMaintenance?.();
     case 'title': return session.generateTitle?.(first as string);
     case 'run': return session.run(first as string, second as string[] | undefined);
     case 'steer': return session.steer(first as string, second as string[] | undefined);

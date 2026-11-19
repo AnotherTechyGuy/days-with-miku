@@ -46,6 +46,9 @@ export interface ExecutionSession {
   readonly ref: string;
   readonly reviewSkills?: SkillResource[];
   generateTitle?(firstMessage: string): Promise<string | undefined>;
+  reflect?(prompt: string, material: string): Promise<string>;
+  tidy?(prompt: string, forget?: string): Promise<boolean>;
+  cancelMaintenance?(): void;
   run(text: string, attachments?: string[]): Promise<RunResult>;
   /** False means execution has already ended; the caller can start a subsequent turn. */
   steer(text: string, attachments?: string[]): Promise<boolean>;
@@ -79,6 +82,7 @@ export interface ExecutionFactory {
     skillReview?: boolean;
     reviewUsage?: { iterations: number; inputTokens: number };
     appendPrompt?: string;
+    personalContext?: string;
     tools?: AppTool[];
     onEvent(event: HarnessEvent): void;
   }): Promise<ExecutionSession>;

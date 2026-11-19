@@ -7,6 +7,7 @@ import { workspacePath, WorkspaceManager } from '../workspace/index.js';
 import { type SkillReview, skillReviewPrompt } from '../skills/index.js';
 import { WorkSkillReviews } from './skill-reviews.js';
 import { WorkStore } from './store.js';
+import { WorkMemory } from './personal-memory.js';
 import { nextSchedule, prepareSchedule } from './schedules.js';
 import { attentionCandidates, attentionInterval, sessionActivity } from './attention.js';
 import type { MessageMode, MessageReceipt, RunPreview, RunRecord, ScheduleInput, ScheduleRecord, SessionRecord, TaskRecord, WorkEvent } from './types.js';
@@ -29,6 +30,7 @@ interface ActiveRun {
 interface WorkOptions {
   dataDir: string;
   companionPrompt: string;
+  personalMemory?: boolean;
   factory: ExecutionFactory;
   maxWorkers?: number;
   notifyCompanion?: boolean;
@@ -48,6 +50,7 @@ function validateAttachments(paths?: string[]): void {
 }
 
 export class WorkService {
+  readonly memory: WorkMemory;
   private readonly store: WorkStore;
   readonly skills: WorkSkillReviews;
   private files?: WorkspaceManager;
@@ -94,6 +97,17 @@ export class WorkService {
     const cwd = resolve(options.dataDir, 'companion-workspace');
     mkdirSync(cwd, { recursive: true });
     this.companionId = existing?.id ?? this.createSession('companion', 'Miku', cwd).id;
+    this.memory = new WorkMemory(options.dataDir,this.store,this.companionId,{
+      persona:options.companionPrompt, now:()=>this.now(),
+      open:()=>this.openSession(this.getSession(this.companionId)),
+      busy:()=>this.closing || !!this.storageError || this.active.has(this.companionId) ||
+        this.store.tasks().some(t=>t.noticePending) || [...this.interactions.values()].some(i=>i.sessionId === this.companionId),
+      activity:input=>{
+        if (![...this.viewers.values()].some(v=>v.expiresAt>this.now() && this.getSession(v.sessionId).role==='user') &&
+            ![...this.active.keys()].some(id=>this.getSession(id).role==='user')) this.submit(this.companionId,input,'review');
+      },
+      warn:error=>this.emit({type:'notice',sessionId:this.companionId,level:'warning',text:options.formatError?.(error) ?? String(error)}),
+    });
     if (!this.store.attention()) this.store.saveAttention({ id: 'ordinary-sessions', enabled: true, nextCheckAt: this.now() + attentionInterval });
   }
 
@@ -170,11 +184,23 @@ export class WorkService {
     const collaboration = (foreground ? '按需使用 Skill。明确可复用的经验可以通过 skill_manage 提出待审修改。只有用户明确要求直接编辑技能文件时才用通用文件工具修改它。\n' : '') +
       '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
     return this.options.factory.open({ id: session.id, cwd: session.cwd, ref: session.ref, model: session.model, thinking: session.thinking,
+      personalContext: this.options.personalMemory && session.role === 'companion' ? this.personalContext() : undefined,
       projectContext: session.role !== 'companion', appendPrompt: session.role === 'companion' ? `${this.options.companionPrompt}\n${collaboration}` : collaboration,
       tools: session.role === 'companion' ? this.companionTools : foreground?.tools(false) ?? [], onEvent: event => this.executionEvent(session.id, event) });
   }
 
   getSession(id: string) { return this.store.session(id); }
+  private personalContext() {
+    try { return this.memory.notes.self(); }
+    catch (error) {
+      this.emit({type:'notice',level:'warning',sessionId:this.companionId,text:this.options.formatError?.(error) ?? String(error)});
+      return '';
+    }
+  }
+  searchConversation(query?: string, date?: string) {
+    if (!query?.trim() && !date?.trim()) throw new Error('请给一个词或日期');
+    return this.store.findConversation(this.companionId,query?.trim() ?? '',date?.trim() ?? '');
+  }
   getRun(id: string) { return this.store.run(id); }
 
   async models(sessionId: string) {
@@ -272,6 +298,7 @@ export class WorkService {
   }
 
   private startRun(session: SessionRecord, run: RunRecord): void {
+    if (session.role === 'companion') this.memory.interrupt();
     run.status = 'running'; run.startedAt = this.timestamp();
     this.store.transaction(() => {
       this.store.saveRun(run);
@@ -816,6 +843,7 @@ export class WorkService {
     }
     this.drainNotifications();
     this.checkAttention(now);
+    if (this.options.personalMemory) this.memory.tick();
   }
 
   private checkAttention(now: number): void {
@@ -863,6 +891,7 @@ export class WorkService {
     if (this.closing) return;
     this.closing = true;
     clearInterval(this.timer);
+    const memoryStopped = this.memory.close();
     try {
       if (!this.storageError) {
         this.pauseInterruptedSchedules(new Set(this.store.runs().filter(run => ['running', 'queued'].includes(run.status) && !run.stopRequested).map(run => run.sessionId)));
@@ -874,6 +903,7 @@ export class WorkService {
     for (const active of running) void active.handle?.abort().catch(() => {});
     try {
       await this.options.factory.close();
+      await memoryStopped;
       await Promise.allSettled(running.map(active => active.done));
       await Promise.allSettled([...this.fileJobs]);
     }

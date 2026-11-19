@@ -45,6 +45,23 @@ export class WorkStore {
 
   saveSession(value: SessionRecord): void { this.save('sessions', value); }
   saveRun(value: RunRecord): void { this.save('runs', value); }
+  recentRuns(sessionId: string, limit: number) {
+    return this.db.prepare("SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=? AND json_extract(body,'$.status')='returned' ORDER BY rowid DESC LIMIT ?")
+      .all(sessionId,limit).reverse().map(row=>JSON.parse(String(row.body)) as RunRecord);
+  }
+  newUserTurns(sessionId: string, through?: string) {
+    return this.db.prepare(`SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=? AND json_extract(body,'$.source')='user'
+      AND json_extract(body,'$.status')='returned' AND rowid>coalesce((SELECT rowid FROM runs WHERE id=?),0)
+      ORDER BY rowid DESC LIMIT 10`).all(sessionId,through ?? '').reverse().map(row=>JSON.parse(String(row.body)) as RunRecord);
+  }
+  runningUser(sessionId: string) {
+    const row = this.db.prepare("SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=? AND json_extract(body,'$.status')='running' AND json_extract(body,'$.source')='user' ORDER BY rowid DESC LIMIT 1").get(sessionId);
+    return row && JSON.parse(String(row.body)) as RunRecord;
+  }
+  lastRun(sessionId: string) {
+    const row = this.db.prepare("SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=? ORDER BY rowid DESC LIMIT 1").get(sessionId);
+    return row && JSON.parse(String(row.body)) as RunRecord;
+  }
   saveTask(value: TaskRecord): void { this.save('tasks', value); }
   sessions(): SessionRecord[] { return this.list('sessions'); }
   runs(): RunRecord[] { return this.list('runs'); }
@@ -63,6 +80,19 @@ export class WorkStore {
       AND (? IS NULL OR rowid < (SELECT rowid FROM runs WHERE id = ? AND json_extract(body, '$.sessionId') = ?))
       ORDER BY rowid DESC LIMIT 4`).all(sessionId, before ?? null, before ?? null, sessionId)
       .map(row => JSON.parse(String(row.body)) as RunRecord);
+  }
+  findConversation(sessionId: string, query: string, date: string) {
+    if (date && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)) throw new Error('日期可以填年、年月或年月日');
+    const rows = this.db.prepare(`SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=?
+      AND json_extract(body,'$.status')='returned' AND strftime('%Y-%m-%d',json_extract(body,'$.startedAt'),'localtime') LIKE ?
+      AND (json_extract(body,'$.source')='user' OR coalesce(json_extract(body,'$.result'),'')<>'')
+      AND (instr(lower(CASE WHEN json_extract(body,'$.source')='user' THEN json_extract(body,'$.input') ELSE '' END),lower(?))>0
+      OR instr(lower(json_extract(body,'$.directives')),lower(?))>0 OR instr(lower(json_extract(body,'$.earlierReplies')),lower(?))>0
+      OR instr(lower(json_extract(body,'$.result')),lower(?))>0) ORDER BY rowid DESC LIMIT 3`).all(sessionId,date+'%',query,query,query,query);
+    return rows.map(row=>{
+      const r = JSON.parse(String(row.body)) as RunRecord;
+      return { date:r.startedAt, user:r.source === 'user' ? r.input : undefined, interruptions:r.directives, earlier:r.earlierReplies, reply:r.result };
+    });
   }
   tasks(): TaskRecord[] { return this.list('tasks'); }
   schedules(): ScheduleRecord[] { return this.list('schedules'); }
