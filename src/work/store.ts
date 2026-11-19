@@ -11,6 +11,7 @@ export class WorkStore {
     for (const table of ['sessions', 'runs', 'tasks', 'schedules', 'attention']) {
       this.db.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, body TEXT NOT NULL)`);
     }
+    this.db.exec("CREATE INDEX IF NOT EXISTS runs_by_session ON runs(json_extract(body,'$.sessionId')); CREATE INDEX IF NOT EXISTS reviews_by_source ON sessions(json_extract(body,'$.skillReview.sourceId'))");
   }
 
   transaction<T>(fn: () => T): T {
@@ -34,11 +35,27 @@ export class WorkStore {
     return this.db.prepare(`SELECT body FROM ${table} ORDER BY rowid`).all().map(row => JSON.parse(String(row.body)) as T);
   }
 
+  private record<T>(table: 'sessions' | 'runs', id: string): T {
+    const row = this.db.prepare(`SELECT body FROM ${table} WHERE id=?`).get(id);
+    if (!row) throw new Error(table === 'sessions' ? '找不到 session' : '找不到运行');
+    return JSON.parse(String(row.body)) as T;
+  }
+  session(id: string) { return this.record<SessionRecord>('sessions', id); }
+  run(id: string) { return this.record<RunRecord>('runs', id); }
+
   saveSession(value: SessionRecord): void { this.save('sessions', value); }
   saveRun(value: RunRecord): void { this.save('runs', value); }
   saveTask(value: TaskRecord): void { this.save('tasks', value); }
   sessions(): SessionRecord[] { return this.list('sessions'); }
   runs(): RunRecord[] { return this.list('runs'); }
+  reviewRecords(sourceId: string) {
+    const sessions = this.db.prepare("SELECT body FROM sessions WHERE json_extract(body,'$.skillReview.sourceId')=? ORDER BY rowid")
+      .all(sourceId).map(row => JSON.parse(String(row.body)) as SessionRecord);
+    const runs = this.db.prepare(`SELECT body FROM runs WHERE json_extract(body,'$.sessionId')=? OR json_extract(body,'$.sessionId') IN
+      (SELECT id FROM sessions WHERE json_extract(body,'$.skillReview.sourceId')=?) ORDER BY rowid`)
+      .all(sourceId, sourceId).map(row => JSON.parse(String(row.body)) as RunRecord);
+    return { sessions, runs };
+  }
   conversationRuns(sessionId: string, before?: string): RunRecord[] {
     // Row IDs survive run updates. New messages don't shift an older page.
     return this.db.prepare(`SELECT body FROM runs WHERE json_extract(body, '$.sessionId') = ?

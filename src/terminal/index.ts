@@ -4,6 +4,7 @@ import { events, installSource, request, sessionPresence } from '../client.js';
 import type { AttentionState, MessageReceipt, ResourceInfo, RevisionDiff, SessionModels, SessionRecord, Snapshot, TaskRecord, WorkspaceState } from '../protocol.js';
 import { runLabel, TerminalState } from './state.js';
 import { TerminalView } from './view.js';
+import { showSkills } from './skills.js';
 import { showSchedules } from './schedules.js';
 import { history, login, respond, thinking } from './session-controls.js';
 
@@ -16,6 +17,7 @@ const commands = [
   { name: 'resume', description: '核对记录后继续' }, { name: 'result', description: '查看 Worker 结果' },
   { name: 'help', description: '使用说明' }, { name: 'quit', description: '离开前台，后台继续' },
   { name: 'deliveries', description: '查看历史副本资料' }, { name: 'checkpoint', description: '手动保存历史副本' },
+  { name: 'skills', description: '查看、启用或撤回 Skill 改进' }, { name: 'refine', description: '复盘此项工作，可填写关注点' },
   { name: 'resources', description: '共享扩展列表与配置路径' },
   { name: 'model', description: '搜索并切换当前会话的模型' },
   { name: 'login', description: '全局服务商登录，所有会话共享' }, { name: 'logout', description: '全局登出服务商' },
@@ -45,6 +47,7 @@ const help = `主对话里可以随时接着说。工作会话忙时默认排队
 - F6 或 /queue：查看待发送消息，可将一条立即引导或取消。
 - /queue 要求：留到下一轮。/steer 要求：按 Pi 回合边界引导当前执行，空闲时立即开始。
 - /result taskId：查看返回结果。停止会取消尚未执行的排队消息。
+- /refine [关注点] 复盘工作；/skills 查看进度、差异、启用与撤回。
 - /resources 查看共享扩展目录与包；/install 来源、/uninstall 来源复用 Pi 安装管理。
 - /model [搜索词]：选择当前会话的模型；沿用 Pi 模型目录与已有凭据，从下一轮执行生效。
 - /schedules：创建、修改、暂停或删除定时安排，进入最近一次 Worker；也可直接让主 Agent 安排。
@@ -358,6 +361,7 @@ export async function openTerminal(options: TerminalOptions) {
       else if (command === '/stop' || command === '/resume') await control(command.slice(1) as 'stop' | 'resume', arg || id);
       else if (command === '/result') result(arg);
       else if (command === '/queue' && !arg) queuedMessages();
+      else if (command === '/skills' || command === '/refine') { connected(); await showSkills(options.dataDir, view, id, message, command === '/refine', arg); }
       else if (command === '/resources') await resources();
       else if (command === '/model') await models(arg);
       else if (command === '/login' || command === '/logout') { connected(); await login(options.dataDir, view, () => disposed, command === '/logout'); }

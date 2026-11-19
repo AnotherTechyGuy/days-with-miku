@@ -35,7 +35,7 @@ async function dispatch(input: ProcessRequest): Promise<unknown> {
         const id = ++toolId; toolCalls.set(id, { resolve, reject }); send({ type: 'tool', id, name: tool.name, args });
       }) })),
     });
-    return { ref: session.ref };
+    return { ref: session.ref, reviewSkills: session.reviewSkills };
   }
   if (input.method === 'dispose') { await shutdown(); return; }
   if (input.method === 'abort') { for (const call of toolCalls.values()) call.reject(new Error('已停止等待产品工具；操作可能已发生，请核对记录')); toolCalls.clear(); await session?.abort(); return; }

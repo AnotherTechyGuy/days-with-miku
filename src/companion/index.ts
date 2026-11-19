@@ -87,13 +87,24 @@ export function companionTools(work: WorkService): AppTool[] {
       execute: async args => {
         const id = string(args, 'sessionId');
         const session = work.getSession(id);
-        if (session.companionVisible === false) throw new Error('用户已关闭该 session 的主动关注，不通过此工具读取其记录');
+        if (session.skillReview || session.companionVisible === false) throw new Error('用户已关闭该 session 的主动关注，不通过此工具读取其记录');
         if ((args.view ?? (session.role === 'user' ? 'conversation' : 'trace')) === 'conversation') {
           return work.conversation(id, args.before as string | undefined);
         }
         const history = await work.history(id);
         const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 16000);
         return { text: history.slice(offset, offset + limit), nextOffset: Math.min(offset + limit, history.length), total: history.length };
+      },
+    },
+    {
+      name: 'skill_review', description: '用户要求从一段工作中学习，可用 review 指定普通 session/worker 的 sessionId 和可选 focus。list 查看候选与复盘状态；diff 查看具体差异与依据。只有用户明确要求启用、拒绝或撤回指定候选时调用 approve/reject/undo。没有经验可静默结束，不轮询。',
+      parameters: schema({ action: { type: 'string', enum: ['review','list','diff','approve','reject','undo'] }, sessionId: text, id: text, focus: text }, ['action']),
+      execute: async args => {
+        if (args.action === 'list') return { candidates: work.skills.list(true), reviews: work.skills.status() };
+        if (args.action === 'review') return work.skills.request(string(args, 'sessionId'), true, args.focus as string | undefined);
+        if (args.action === 'diff') return work.skills.diff(string(args,'id'), true);
+        if (args.action === 'approve' || args.action === 'reject' || args.action === 'undo') return work.skills.decide(string(args,'id'), args.action, true);
+        throw new Error('未知 Skill 操作');
       },
     },
     {

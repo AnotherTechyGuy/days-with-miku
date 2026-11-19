@@ -8,6 +8,10 @@ export type { AttentionState, ScheduleInput, ScheduleRecord } from './work/index
 export type { WorkspaceState, WorkspaceRecord, RevisionInfo, RevisionDiff, OperationInfo } from './workspace/index.js';
 export type { ResourceInfo } from './harness/index.js';
 
+export type { CandidateList, CandidateDetails } from './skills/index.js';
+export interface SkillReviewSummary { id: string; sourceId: string; title: string; status?: string; result?: string; error?: string; notices?: import('./work/index.js').RunRecord['notices']; usage?: import('./work/index.js').RunRecord['reviewUsage']; }
+export interface SkillsOverview { candidates: import('./skills/index.js').CandidateList; reviews: SkillReviewSummary[]; }
+
 // Local transport connection data. It never contains a model API key.
 export interface ConnectionInfo { port: number; token: string; pid: number; }
 

@@ -222,7 +222,7 @@ V0.1 验收至少覆盖主 Agent 与两个工作 session 同时活动，包含�
 
 相关工作积累到检查时机，或用户明确要求复盘后，普通后台 session 查看选定的执行材料与反馈。例如接口修改中反复漏掉旧用法验证，复盘先查找已存在的相关 Skill，提出有来源的局部修订；没有适用 Skill 时才考虑新建可复用的方法。复盘可以没有候选，不要求每次交付都产出一个技能。
 
-流程以 Hermes 的日常技能审查、渐进加载与可选待审机制为参考，不接入独立 Self-Evolution 项目。已有技能可修订时优先修订，不把每轮聊天或每个小任务当作新建 Skill 的理由。Hermes 已提供 skills.write_approval 和 pending / diff / approve / reject，可复用相应机制。本产品把 worker 的指定记录作为复盘输入，并保持只有主 Agent 有长期记忆。具体触发、静默、技能维护与复用边界见第 8 节。[Hermes 技能][N06]、[待审写入实现][N22]
+流程以 Hermes 的日常技能审查、渐进加载与可选待审机制为参考，不接入独立 Self-Evolution 项目。已有技能可修订时优先修订，不把每轮聊天或每个小任务当作新建 Skill 的理由。Hermes 已提供 skills.write_approval 和 pending / diff / approve / reject，可复用相应机制。本产品把用户普通 session 或 worker 中选定的工作记录作为复盘输入，并保持只有主 Agent 有长期记忆。具体触发、静默、技能维护与复用边界见第 8 节。[Hermes 技能][N06]、[待审写入实现][N22]
 
 用户启用后，正式 Skill 更新，后续加载沿用 Pi 的正常机制；启用不强制打断、重启或重载正在执行的会话。效果不好时可以停用或恢复技能改动，恢复前核对后续修改。不为每个任务锁定整套技能资源或追踪受影响任务，具体边界见 8.5。
 
@@ -384,13 +384,13 @@ Hermes Agent Self-Evolution 独立项目不纳入当前范围，也不为其他�
 
 ### 8.2 Hermes 怎样控制频率
 
-截至 2026 年 11 月 15 日核对的主分支，Hermes 将记忆审查与技能审查分别计数。[触发逻辑][N19]、[初始化配置][N20]、[回合收尾][N31]
+按 2026 年 11 月 18 日复核的 Hermes 固定版本 `f7e2898a`，Hermes 将记忆审查与技能审查分别计数。[触发逻辑][N19]、[初始化配置][N20]、[回合收尾][N31]
 
 | 机制 | 实际含义 |
 | --- | --- |
-| 技能审查计数 | 累计带工具调用的迭代，默认 `skills.creation_nudge_interval = 10`；不是每 10 条用户消息，也不是每个工具动作都复盘一次 |
+| 技能审查计数 | 具备技能管理工具时，每次开始模型迭代计一次，包含纯文字回复。示例配置为 15，源码缺省回退为 10 |
 | 触发时机 | 达到门槛后，在前台回合完成交付、未中断等条件满足时才启动后台检查；不会在长任务每跨过一次门槛时不断插入审查 |
-| 重新累计 | 技能审查触发判定后重置相应计数，避免同一份累计工作量连续触发 |
+| 重新累计 | 技能审查触发或前台调用 `skill_manage` 后重新累计 |
 | 运行限制 | 检查后台开关、所需工具与运行上下文；委托子 Agent 等被排除的运行不各自启动学习循环，新用户回合优先于后台审查 |
 | 另行发起 | 前台可以主动保存明确有用的经验，用户也可显式要求复盘；计数控制自动检查节奏，不是所有技能写入的硬性次数限制 |
 | 记忆审查 | `memory.nudge_interval` 默认也为 10，但统计的是用户轮次；这个数字不能当作技能优化频率 |
@@ -399,9 +399,9 @@ Hermes Agent Self-Evolution 独立项目不纳入当前范围，也不为其他�
 
 ### 8.3 本产品的轻量复盘节奏
 
-主 Agent 经常委托执行，不能只按她自己调用了几次工具判断是否值得复盘。复用任务记录累计相关执行工作量，以阶段或回合结束为安排机会；原型以 Hermes 的可调计数方式为起点，适配 Pi 的事件后验证默认门槛，不另造复杂评分体系。
+主 Agent 经常委托执行，不能只按她自己调用了几次工具判断是否值得复盘。复用任务记录累计相关执行工作量，在前台回合正常交付后判定。每个普通 session 和 worker 分别累计 Pi 模型迭代，采用 Hermes 示例门槛 15；纯文字响应计一次，同一迭代内的并行调用合计一次。定时 worker 默认跳过自动复盘，用户仍可手动指定。
 
-同一任务产生的相关信号合并处理，复盘已经覆盖的材料不反复扫描；复盘运行时不因每条新事件另开一份。普通闲聊不要求技能优化，每个小任务完成也不必须复盘。明确纠正、发现已用 Skill 有误或用户主动要求时，可针对该处安排检查。
+同一任务产生的相关信号合并处理，自动复盘只使用尚未覆盖的交付；手动复盘可重复查阅该来源的完整已交付记录，用户指定的重点优先。复盘运行时不因每条新事件另开一份。普通闲聊不要求技能优化，每个小任务完成也不必须复盘。明确纠正、发现已用 Skill 有误或用户主动要求时，可针对该处安排检查。
 
 执行 worker 与用户 session 仍只保留普通工作记录，不各自长期学习。一次临时 Pi 复盘 session 读取被选中的、允许访问的工作材料与现有技能，只提出 Skill 改动；不获得主 Agent 长期记忆工具。复盘有单独资源预算，前台交流优先，未完成时保留必要进度，避免连续抢占后从头反复处理同一批材料。
 
@@ -774,7 +774,7 @@ Skill、扩展和包优先沿用 Pi 已支持的格式、安装与资源加载�
 
 当前落地使用已锁定的 Pi 1.5.2 原生包管理、DefaultResourceLoader 与 MCP 扩展。资源在 Days with Miku 数据目录的 `pi/` 下安装／配置一次，供主 Agent、worker 与普通 session 加载；各自保留独立执行状态，不因此共享长期记忆。Skill 使用原生按需读取，包支持本地路径、npm 和 Git 来源。MCP 沿用 `mcp.json` 与 Pi CLI 配置入口，不自建 MCP 客户端或连接池；连接和 stdio 子进程跨普通回合保留，后台关闭时释放。共享配置或项目指令变化在下一轮重建相应运行时；直接编辑资源代码后使用 /reload。重载通过统一消息入口处理，不对正在运行的会话强制热切换。
 
-共享配置使用 Miku 数据目录中的 pi/，项目资源按 Pi 的信任设置与 trust.json 加载；需要信任选择时通过已有扩展对话入口询问，不自动确认。原生内置扩展、包、Skill 和模板使用 Pi 服务加载器。损坏扩展使初始化失败，无效 settings 配置按 Pi 警告并回退。选择、确认、输入与编辑已适配；自定义 Pi 终端组件、快捷键、主题与完整交互模式不复刻。harness 处理安装、加载和关闭，前端只传请求。依据为当前安装包的 [packages](./node_modules/@earendil-works/pi-coding-agent/docs/packages.md)、[skills](./node_modules/@earendil-works/pi-coding-agent/docs/skills.md)、[extensions](./node_modules/@earendil-works/pi-coding-agent/docs/extensions.md)、[MCP](./node_modules/@earendil-works/pi-coding-agent/docs/mcp.md) 与 [SDK 示例](./node_modules/@earendil-works/pi-coding-agent/examples/sdk/14-codemode-mcp.ts)。这不代表 Skill 自优化或长期记忆已实现。
+共享配置使用 Miku 数据目录中的 pi/，项目资源按 Pi 的信任设置与 trust.json 加载；需要信任选择时通过已有扩展对话入口询问，不自动确认。原生内置扩展、包、Skill 和模板使用 Pi 服务加载器。损坏扩展使初始化失败，无效 settings 配置按 Pi 警告并回退。选择、确认、输入与编辑已适配；自定义 Pi 终端组件、快捷键、主题与完整交互模式不复刻。harness 处理安装、加载和关闭，前端只传请求。依据为当前安装包的 [packages](./node_modules/@earendil-works/pi-coding-agent/docs/packages.md)、[skills](./node_modules/@earendil-works/pi-coding-agent/docs/skills.md)、[extensions](./node_modules/@earendil-works/pi-coding-agent/docs/extensions.md)、[MCP](./node_modules/@earendil-works/pi-coding-agent/docs/mcp.md) 与 [SDK 示例](./node_modules/@earendil-works/pi-coding-agent/examples/sdk/14-codemode-mcp.ts)。Skill 后台复盘与候选启用已接入上述资源，入口见 README。长期记忆尚待实现。
 
 ### 12.6 模块之间怎样协作
 
@@ -1221,7 +1221,7 @@ M2 闭环成立后即可用现有事件试作单场景与工作区切换，按 1
 | N16 | [Chill with You 开发工具与在场感访谈][N16] | 开发与共同工作、声音存在感的第一手设计资料；本项目引擎按自身需求独立选型 |
 | N17 | [Chill with You 角色与工作通话设计访谈][N17] | 开发者说明 3D 角色制作、固定通话视角与角色独立存在感；区分表现技术和产品体验 |
 | N18 | [Hermes 后台审查源码][N18] | 复盘提示词、独立 fork、工具白名单、前台抢占与通知摘要 |
-| N19 | [Hermes 审查触发信号][N19] | 用户轮次与工具迭代分别计数，审查条件及子 Agent 跳过边界 |
+| N19 | [Hermes 审查触发信号][N19] | 用户轮次与具备技能工具的模型迭代分别计数，审查条件及子 Agent 跳过边界 |
 | N20 | [Hermes Agent 初始化][N20] | 核对记忆与技能审查的当前默认间隔，不能当作本产品已选参数 |
 | N21 | [Hermes Curator][N21] | 技能使用统计、过时与归档、可选合并，以及固定和锁定机制 |
 | N22 | [Hermes 待审写入实现][N22] | pending 持久化、写入开关、前台与后台写入审核 |

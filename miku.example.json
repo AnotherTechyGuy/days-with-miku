@@ -1,5 +1,7 @@
 {
   "maxWorkers": 4,
+  "skills": { "creation_nudge_interval": 15 },
+  "auxiliary": { "background_review": { "enabled": true } },
   "model": {
     "provider": "your-provider",
     "model": "your-model-id",

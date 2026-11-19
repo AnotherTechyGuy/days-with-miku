@@ -6,10 +6,13 @@ import { loadConfig } from '../src/config.js';
 import { temporary } from './helpers.js';
 
 export type Packet = Record<string, any>;
-export function answer(response: ServerResponse, content: string | { name: string; args: Packet }, inputTokens = 10) {
+type ToolCall = { name: string; args: Packet };
+export function answer(response: ServerResponse, content: string | ToolCall | ToolCall[], inputTokens = 10) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const tool = typeof content !== 'string';
-  const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-fixture', type: 'function', function: { name: content.name, arguments: JSON.stringify(content.args) } }] } : { role: 'assistant', content };
+  const calls = !tool ? [] : Array.isArray(content) ? content : [content];
+  const delta = tool ? { role: 'assistant', tool_calls: calls.map((call, index) => ({ index, id: index ? `call-fixture-${index}` : 'call-fixture',
+    type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } })) } : { role: 'assistant', content };
   for (const [value, finish_reason] of [[delta, null], [{}, tool ? 'tool_calls' : 'stop']]) response.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }], usage: { prompt_tokens: inputTokens, completion_tokens: 1, total_tokens: inputTokens + 1 } })}\n\n`);
   response.end('data: [DONE]\n\n');
 }

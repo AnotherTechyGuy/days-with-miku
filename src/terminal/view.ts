@@ -234,8 +234,9 @@ export class TerminalView {
     });
   }
 
-  show(title: string, content: string): { isOpen(): boolean } {
+  show(title: string, content: string, onBack?: (back: boolean) => void): { isOpen(): boolean } {
     this.closeModal();
+    let escaped = false;
     const markdown = new Markdown(safeText(content), 1, 1, markdownTheme);
     let offset = 0;
     const terminal = this.tui.terminal;
@@ -248,7 +249,7 @@ export class TerminalView {
       },
       invalidate: () => markdown.invalidate(),
       handleInput: data => {
-        if (matchesKey(data, 'escape')) this.closeModal();
+        if (matchesKey(data, 'escape')) { escaped = true; this.closeModal(); }
         else if (matchesKey(data, 'up')) offset = Math.max(0, offset - 1);
         else if (matchesKey(data, 'down')) offset++;
         else if (matchesKey(data, 'pageUp')) offset = Math.max(0, offset - 10);
@@ -257,7 +258,7 @@ export class TerminalView {
       },
     };
     const overlay = this.tui.showOverlay(component, { width: '94%', maxHeight: '95%' });
-    const close = () => overlay.hide();
+    const close = () => { overlay.hide(); onBack?.(escaped); };
     this.modal = close;
     return { isOpen: () => this.modal === close };
   }

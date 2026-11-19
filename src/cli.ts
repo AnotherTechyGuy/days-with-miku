@@ -11,6 +11,16 @@ import type { MessageReceipt, Snapshot } from './protocol.js';
 const config = loadConfig();
 const [command = 'help', ...args] = process.argv.slice(2);
 
+async function skillCommand(args: string[]) {
+  const [action, id] = args;
+  if (!action || action === 'pending') {
+    const data = await request<import('./protocol.js').SkillsOverview>(config.dataDir, '/skills');
+    return action ? data.candidates.filter(item => item.status === 'pending') : data;
+  }
+  if (!id || !['diff','approve','reject','undo'].includes(action)) throw new Error('用法：skills [pending | diff/approve/reject/undo 候选ID]');
+  return request(config.dataDir, '/skills/' + encodeURIComponent(id) + '/' + action, action === 'diff' ? undefined : {});
+}
+
 async function start(): Promise<void> {
   try { await request(config.dataDir, '/health'); console.log('后台已在运行。'); return; } catch { /* Try starting. */ }
   const log = resolve(config.dataDir, 'server.log');
@@ -74,7 +84,7 @@ async function chat(id?: string): Promise<void> {
       const value = line.trim();
       try {
         if (value === '/quit') break;
-        if (value === '/help') console.log('主对话可直接插话，工作会话忙时默认排队。/sessions  /tasks  /new 工作目录  /rename 新名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /resources  /quit；其他命令交给 Pi。');
+        if (value === '/help') console.log('主对话可直接插话，工作会话忙时默认排队。/sessions  /tasks  /new 工作目录  /rename 新名称  /use ID  /main  /stop [ID]  /steer 新要求  /queue [下一轮要求]  /guide 排队消息ID  /cancel 排队消息ID  /resume [ID]  /result 任务ID  /skills  /refine  /resources  /quit；其他命令交给 Pi。');
         else if (value === '/sessions' || value === '/tasks') {
           const state = await request<Snapshot>(config.dataDir, '/snapshot');
           console.log(JSON.stringify(value === '/sessions' ? state.sessions : state.tasks.map(task => ({ ...task, status: state.runs.find(run => run.id === task.runId)?.status })), null, 2));
@@ -95,6 +105,21 @@ async function chat(id?: string): Promise<void> {
         else if (value === '/queue') console.log((await request<Snapshot>(config.dataDir, '/snapshot')).runs.filter(run => run.sessionId === selected && run.status === 'queued'));
         else if (value.startsWith('/guide ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, queuedRunId: value.slice(7).trim(), mode: 'steer' }));
         else if (value.startsWith('/cancel ')) console.log(await request(config.dataDir, `/sessions/${selected}/queue/${encodeURIComponent(value.slice(8).trim())}/cancel`, {}));
+        else if (value === '/refine' || value.startsWith('/refine ')) {
+          let sessionId = selected, focus = value.slice(7).trim();
+          if (selected === snapshot.companionId) {
+            const choices = await request<{id: string; title: string}[]>(config.dataDir, '/skills/sources');
+            const [id, ...rest] = focus.split(/\s+/);
+            const source = choices.find(item => item.id === id);
+            if (!source) {
+              console.log(choices.length ? '使用 /refine 会话ID [关注点]\n' + choices.map(s => s.id + '  ' + s.title).join('\n') : '当前还没有可复盘的工作会话。');
+              continue;
+            }
+            sessionId = source.id; focus = rest.join(' ');
+          }
+          console.log(await request(config.dataDir, '/skills/review', { sessionId, focus: focus || undefined }));
+        }
+        else if (value === '/skills' || value.startsWith('/skills ')) console.log(JSON.stringify(await skillCommand(value.split(/\s+/).slice(1)), null, 2));
         else if (value === '/resources') console.log(await request(config.dataDir, '/resources'));
         else if (value === '/schedules') console.log(await request(config.dataDir, '/schedules'));
         else if (value.startsWith('/steer ')) console.log(await request(config.dataDir, '/messages', { sessionId: selected, text: value.slice(7), mode: 'steer' }));
@@ -152,6 +177,8 @@ try {
     case 'apply': console.log(await request(config.dataDir, `/revisions/${args[0]}/apply`, {})); break;
     case 'undo': console.log(await request(config.dataDir, `/operations/${args[0]}/undo`, {})); break;
     case 'recover': console.log(await request(config.dataDir, `/operations/${args[0]}/recover`, { action: args[1] })); break;
+    case 'skills': console.log(JSON.stringify(await skillCommand(args), null, 2)); break;
+    case 'refine': console.log(await request(config.dataDir, '/skills/review', { sessionId: args[0], focus: args.slice(1).join(' ') || undefined })); break;
     case 'resources': console.log(JSON.stringify(await request(config.dataDir, '/resources'), null, 2)); break;
     case 'schedules': console.log(JSON.stringify(await request(config.dataDir, '/schedules'), null, 2)); break;
     case 'schedule':
@@ -178,6 +205,7 @@ try {
     case 'task': console.log(JSON.stringify(await request(config.dataDir, `/tasks/${args[0]}`), null, 2)); break;
     case 'history': console.log(JSON.stringify(await request(config.dataDir, `/sessions/${args[0]}/history?offset=${Number(args[1] ?? 0)}`), null, 2)); break;
     default:
+      console.log('技能：skills | skills diff|approve|reject|undo <候选ID> | refine <sessionId> [关注点]');
       console.log('定时：schedules | schedule <名称> <工作目录> <when> <目标> [时区] | schedule-control <ID> pause|resume|remove\n关注：attention [on|off] [普通 session ID]；TUI 使用 /schedules 和 /attention。');
       console.log('资源：resources | install <Pi来源> | uninstall <资源列表中的来源>\n待发送：queue <sessionId> 查看；guide <sessionId> <消息ID> 立即引导；cancel <sessionId> <消息ID> 取消。主对话可直接插话，工作会话忙时默认排队。');
       console.log('Days with Miku\n先 npm run build，然后 npm run cli -- <命令>\ninit | doctor | start | chat [sessionId] [--plain] | tui [sessionId] | status | shutdown\nsend <主对话输入> | session [名称] <工作目录> | rename <sessionId> <新名称> | share <workspaceId> [名称] | message <sessionId> <输入>\nsteer <sessionId> <要求> | queue <sessionId> <下一轮要求> | stop <sessionId> | resume <sessionId>\nrun <runId> | task <taskId> | history <sessionId> [offset]\ndeliveries | checkpoint <sessionId> | diff <revisionId> | apply <revisionId>\nundo <operationId> | recover <operationId> finish|rollback');

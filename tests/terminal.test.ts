@@ -447,7 +447,8 @@ test('TUI opens an unnamed work session directly in a directory; a slow Pi title
     terminal.send('整理音乐海报');
     await until(() => !!releaseTitle && backend.work.snapshot().runs.some(r => r.sessionId === id && r.result === '前台已完成'), 15000);
     assert.equal(backend.work.getSession(id).title, '整理音乐海报');
-    terminal.send('/rename 我的海报');
+    // Wait for the rename command's HTTP acknowledgement before submitting the next input.
+    await app.view.editor.onSubmit!('/rename 我的海报');
     await until(() => backend.work.getSession(id).title === '我的海报');
     releaseTitle!();
     terminal.send('继续修改');
@@ -605,4 +606,42 @@ test('TUI loads legacy records separately and preserves apply/undo without putti
     assert.equal(readFileSync(join(config.workspace, 'note.txt'), 'utf8'), 'original');
     assert.ok(!('files' in app.state.snapshot));
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
+});
+
+test('user can request review, inspect the actual skill diff, return to approve, and undo from the TUI', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state')), terminal = new TestTerminal();
+  const path = join(tmp.dir('state/pi/skills/delivery'), 'SKILL.md');
+  const original = '---\nname: delivery\ndescription: Verify deliverables.\n---\nReopen the file.\n';
+  writeFileSync(path, original);
+  const factory = new ControlledFactory();
+  const open = factory.open.bind(factory);
+  factory.open = async options => {
+    const session = await open(options);
+    if (!options.skillReview) return session;
+    return { ...session, reviewSkills: [{ name:'delivery', description:'Verify', filePath:path }], run: async () => {
+      const tool = (name: string) => options.tools!.find(t => t.name === name)!;
+      await tool('skill_view').execute({name:'delivery'});
+      await tool('skill_manage').execute({operations:[{name:'delivery',action:'patch',old_string:'Reopen the file.',new_string:'Check the exported file.'}]});
+      return {text:'从导出检查补一步。'};
+    } };
+  };
+  const server = await startServer(config,factory);
+  const user = server.work.createSession('user','导出校验',tmp.dir('project'));
+  let app: App | undefined;
+  try {
+    await server.work.send(user.id,'检查导出的文件'); await until(()=>factory.pending.has(user.id));
+    factory.finish(user.id); await server.work.wait(user.id);
+    app = await openTerminal({dataDir:config.dataDir,terminal,sessionId:user.id});
+    await until(()=>app!.state.connected);
+    terminal.send('/refine'); await until(()=>server.work.skills.list().length===1 && app!.state.notice.includes('已安排后台复盘'));
+    terminal.send('/skills'); await until(()=>screen(app!).includes('待审 · delivery'));
+    terminal.key('\r'); await until(()=>screen(app!).includes('查看完整差异'));
+    terminal.key('\r'); await until(()=>screen(app!).includes('Check the exported file.'));
+    assert.equal(readFileSync(path,'utf8'),original);
+    terminal.key('\x1b'); await until(()=>screen(app!).includes('查看完整差异'));
+    terminal.key('\x1b[B');terminal.key('\r');await until(()=>readFileSync(path,'utf8').includes('Check the exported file.') && app!.state.notice.includes('已启用'));
+    terminal.send('/skills');await until(()=>screen(app!).includes('已启用 · delivery'));
+    terminal.key('\r');await until(()=>screen(app!).includes('撤回'));
+    terminal.key('\x1b[B');terminal.key('\r');await until(()=>readFileSync(path,'utf8')===original);
+  } finally { await app?.close(); await server.close(); tmp.cleanup(); }
 });

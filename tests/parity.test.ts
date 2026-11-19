@@ -369,7 +369,9 @@ test('project trust, project settings, native extension diagnostics and invalid 
     const cli = new NativeCli(f.cwd, f.config.dataDir);
     try {
       await cli.run('TRUSTED_PROJECT');
-      assert.deepEqual(sdkWire.tools, f.requests.at(-1)!.tools);
+      const learning = new Set(['skills_list', 'skill_view', 'skill_manage']);
+      assert.deepEqual(sdkWire.tools.filter((t: Packet) => !learning.has(t.function.name)), f.requests.at(-1)!.tools);
+      assert.deepEqual(sdkWire.tools.filter((t: Packet) => learning.has(t.function.name)).map((t: Packet) => t.function.name).sort(), [...learning].sort());
       assert.equal(sdkWire.reasoning_effort, f.requests.at(-1)!.reasoning_effort);
     } finally { await cli.close(); }
     const fresh = work.createSession('user', 'bad attachment', f.cwd);

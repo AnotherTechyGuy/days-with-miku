@@ -23,6 +23,7 @@ export interface AppTool {
 }
 
 export type HarnessEvent =
+  | { type: 'review-usage'; iterations: number; inputTokens: number }
   | { type: 'text'; text: string }
   | { type: 'next-reply'; text?: string }
   | { type: 'tool-start'; name: string }
@@ -32,12 +33,18 @@ export type HarnessEvent =
   | { type: 'interaction-end'; id: string }
   | { type: 'notice'; text: string; level: 'info' | 'warning' | 'error' };
 
+export interface SkillResource { name: string; description: string; filePath: string; }
+export interface TurnEvidence { start?: string; end: string; toolIterations: number; modelIterations?: number; skillManaged?: boolean; model?: ModelSelection; }
+export type EvidenceRange = TurnEvidence | { startedAt: string; endedAt: string };
 export interface RunResult {
+  reviewLimit?: string;
   text: string;
+  evidence?: TurnEvidence;
 }
 
 export interface ExecutionSession {
   readonly ref: string;
+  readonly reviewSkills?: SkillResource[];
   generateTitle?(firstMessage: string): Promise<string | undefined>;
   run(text: string, attachments?: string[]): Promise<RunResult>;
   /** False means execution has already ended; the caller can start a subsequent turn. */
@@ -69,10 +76,13 @@ export interface ExecutionFactory {
     model?: ModelSelection;
     thinking?: string;
     projectContext?: boolean;
+    skillReview?: boolean;
+    reviewUsage?: { iterations: number; inputTokens: number };
     appendPrompt?: string;
     tools?: AppTool[];
     onEvent(event: HarnessEvent): void;
   }): Promise<ExecutionSession>;
+  readEvidence?(ref: string, turn: EvidenceRange): Promise<unknown[]>;
   readHistory(ref: string): Promise<string>;
   readEntries?(ref: string): Promise<SessionDetails['entries']>;
 }

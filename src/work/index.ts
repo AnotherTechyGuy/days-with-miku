@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { AppTool, ExecutionFactory, ExecutionSession, HarnessEvent, Interaction, InteractionAnswer, ModelSelection, SessionRole } from '../harness/index.js';
+import type { AppTool, ExecutionFactory, ExecutionSession, HarnessEvent, Interaction, InteractionAnswer, ModelSelection, SessionRole, RunResult } from '../harness/index.js';
 import { updateRunPreview } from '../preview.js';
 import { workspacePath, WorkspaceManager } from '../workspace/index.js';
+import { type SkillReview, skillReviewPrompt } from '../skills/index.js';
+import { WorkSkillReviews } from './skill-reviews.js';
 import { WorkStore } from './store.js';
 import { nextSchedule, prepareSchedule } from './schedules.js';
 import { attentionCandidates, attentionInterval, sessionActivity } from './attention.js';
@@ -20,6 +22,7 @@ interface ActiveRun {
   deliveries: Promise<unknown>;
   accepting: boolean;
   shutdown?: boolean;
+  yielding?: boolean;
   preview: RunPreview;
 }
 
@@ -31,6 +34,9 @@ interface WorkOptions {
   notifyCompanion?: boolean;
   formatError?: (error: unknown) => string;
   attentionPrompt?: string;
+  skillInterval?: number;
+  skillKeyEnv?: string;
+  automaticSkillReviews?: boolean;
   now?: () => number;
 }
 
@@ -43,6 +49,7 @@ function validateAttachments(paths?: string[]): void {
 
 export class WorkService {
   private readonly store: WorkStore;
+  readonly skills: WorkSkillReviews;
   private files?: WorkspaceManager;
   private readonly fileJobs = new Set<Promise<unknown>>();
   private readonly active = new Map<string, ActiveRun>();
@@ -60,6 +67,9 @@ export class WorkService {
   constructor(private readonly options: WorkOptions) {
     mkdirSync(options.dataDir, { recursive: true });
     this.store = new WorkStore(resolve(options.dataDir, 'work.sqlite'));
+    this.skills = new WorkSkillReviews(options, this.store, {
+      ready: () => !this.closing && !this.storageError, busy: id => this.active.get(id)?.record, pump: () => this.pumpQueue(),
+    });
     this.store.transaction(() => {
       const interrupted = new Set<string>();
       for (const run of this.store.runs()) {
@@ -71,6 +81,12 @@ export class WorkService {
         const task = this.store.tasks().find(task => task.runId === run.id);
         if (task) this.store.saveTask({ ...task, noticePending: true });
         if (run.status === 'interrupted') interrupted.add(run.sessionId);
+      }
+      // Older records identify their last scheduled occurrence through the schedule's task.
+      const lastOccurrences = new Set(this.store.schedules().map(s => s.lastTaskId).filter(Boolean));
+      if (lastOccurrences.size) for (const task of this.store.tasks()) if (lastOccurrences.has(task.id)) {
+        const session = this.store.session(task.sessionId);
+        if (!session.scheduledWorker) this.store.saveSession({...session, scheduledWorker:true});
       }
       this.pauseInterruptedSchedules(interrupted);
     });
@@ -94,6 +110,7 @@ export class WorkService {
   private emit(event: Omit<WorkEvent, 'seq'>): void {
     // Durable changes are already saved. Include their public records so clients
     // need not race a separate HTTP lookup against later stream events.
+    if ((event.type === 'session' || event.type === 'run') && this.getSession(event.sessionId).skillReview) return;
     const value: WorkEvent = { ...event, seq: ++this.seq };
     if (event.type === 'session') value.session = this.getSession(event.sessionId);
     if ((event.type === 'run' || event.type === 'notice' || (event.type === 'next-reply' && event.text)) && event.runId) value.run = this.getRun(event.runId);
@@ -104,8 +121,11 @@ export class WorkService {
   }
 
   snapshot() {
-    return { ...this.store.snapshot(), companionId: this.companionId, seq: this.seq,
-      previews: [...this.active.values()].map(active => ({ ...active.preview })), interactions: [...this.interactions.values()], storageError: this.storageError };
+    const snapshot = this.store.snapshot();
+    const reviews = new Set(snapshot.sessions.filter(session => session.skillReview).map(session => session.id));
+    return { ...snapshot, sessions: snapshot.sessions.filter(session => !reviews.has(session.id)),
+      runs: snapshot.runs.filter(run => !reviews.has(run.sessionId)), companionId: this.companionId, seq: this.seq,
+      previews: [...this.active.values()].filter(active => !reviews.has(active.record.sessionId)).map(active => ({ ...active.preview })), interactions: [...this.interactions.values()], storageError: this.storageError };
   }
 
   async details(sessionId: string) {
@@ -137,24 +157,25 @@ export class WorkService {
     else handle?.answer?.(id, value);
   }
 
-  private openSession(session: SessionRecord) {
-    const collaboration = '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
+  private openSession(session: SessionRecord, review?: SkillReview) {
+    if (session.skillReview && !review) throw new Error('后台复盘只通过 Skill 入口查看');
+    const active = this.active.get(session.id);
+    if (review) return this.options.factory.open({ id: session.id, cwd: session.cwd, model: session.model,
+      thinking: session.thinking, ref: session.ref, projectContext: false, skillReview: true, reviewUsage: active?.record.reviewUsage,
+      appendPrompt: skillReviewPrompt + (active?.record.input ? '\n\nThe user explicitly requested this review with the following focus — prioritize it over the general instructions above:\n' + active.record.input : ''),
+      tools: review.tools(), onEvent: event => this.executionEvent(session.id, event) });
+    const foreground = session.role !== 'companion' && this.skills.allowed(session.id)
+      ? this.skills.toolsFor(session.id, active ? [active.record.id] : [], () => active?.handle?.reviewSkills ?? [],
+        () => !!active && this.active.get(session.id) === active && !active.abort.signal.aborted) : undefined;
+    const collaboration = (foreground ? '按需使用 Skill。明确可复用的经验可以通过 skill_manage 提出待审修改。只有用户明确要求直接编辑技能文件时才用通用文件工具修改它。\n' : '') +
+      '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
     return this.options.factory.open({ id: session.id, cwd: session.cwd, ref: session.ref, model: session.model, thinking: session.thinking,
       projectContext: session.role !== 'companion', appendPrompt: session.role === 'companion' ? `${this.options.companionPrompt}\n${collaboration}` : collaboration,
-      tools: session.role === 'companion' ? this.companionTools : [], onEvent: event => this.executionEvent(session.id, event) });
+      tools: session.role === 'companion' ? this.companionTools : foreground?.tools(false) ?? [], onEvent: event => this.executionEvent(session.id, event) });
   }
 
-  getSession(id: string): SessionRecord {
-    const record = this.store.sessions().find(value => value.id === id);
-    if (!record) throw new Error('找不到 session');
-    return record;
-  }
-
-  getRun(id: string): RunRecord {
-    const record = this.store.runs().find(value => value.id === id);
-    if (!record) throw new Error('找不到运行');
-    return record;
-  }
+  getSession(id: string) { return this.store.session(id); }
+  getRun(id: string) { return this.store.run(id); }
 
   async models(sessionId: string) {
     this.getSession(sessionId);
@@ -212,6 +233,7 @@ export class WorkService {
   private hasCapacity(session: SessionRecord): boolean {
     if (this.active.has(session.id)) return false;
     if (session.role === 'companion') return true;
+    if (session.skillReview && this.active.has(session.skillReview.sourceId)) return false;
     const working = [...this.active.keys()].map(id => this.getSession(id)).filter(item => item.role !== 'companion');
     return working.length < (this.options.maxWorkers ?? 4);
   }
@@ -220,9 +242,21 @@ export class WorkService {
     if (this.closing || this.pumping || this.storageError) return;
     this.pumping = true;
     try {
-      for (const run of this.store.runs()) {
+      const queued = this.store.runs().filter(run => run.status === 'queued');
+      queued.sort((a, b) => Number(!!this.getSession(a.sessionId).skillReview) - Number(!!this.getSession(b.sessionId).skillReview));
+      for (const run of queued) {
         if (run.status !== 'queued' || this.getRun(run.id).status !== 'queued') continue;
         const session = this.getSession(run.sessionId);
+        if (!session.skillReview && session.role !== 'companion' && !this.active.has(session.id)) {
+          const reviews = [...this.active.values()].filter(item => this.getSession(item.record.sessionId).skillReview);
+          const own = reviews.find(item => this.getSession(item.record.sessionId).skillReview?.sourceId === session.id);
+          const review = own ?? (!this.hasCapacity(session) ? reviews[0] : undefined);
+          if (review && !review.yielding) {
+            review.yielding = true;
+            review.abort.abort();
+            void review.handle?.abort().catch(() => {});
+          }
+        }
         if (this.hasCapacity(session)) this.startRun(session, run);
       }
     } finally { this.pumping = false; }
@@ -275,6 +309,7 @@ export class WorkService {
     const directory = options.workspaceId ? this.getFiles().get(options.workspaceId).cwd : cwd;
     if (!directory?.trim() || !isAbsolute(directory)) throw new Error('请明确指定工作目录的绝对路径');
     const session = this.newSession('worker', title, cwd, options);
+    if (schedule) session.scheduledWorker = true;
     const run: RunRecord = { id: randomUUID(), sessionId: session.id, input: goal, attachments: options.attachments, source: 'delegation', status: 'queued', startedAt: '', directives: [] };
     const task: TaskRecord = {
       id: randomUUID(), sessionId: session.id, parentSessionId: this.companionId,
@@ -308,6 +343,7 @@ export class WorkService {
     if (this.closing) throw new Error('后台正在关闭');
     if (this.storageError) throw new Error(this.storageError);
     const session = this.getSession(sessionId);
+    if (session.skillReview) throw new Error('后台复盘不接受会话消息');
     mode ??= session.role === 'companion' && source === 'user' && typeof input === 'string' && !input.startsWith('/') ? 'steer' : 'followUp';
     if (mode !== 'steer' && mode !== 'followUp') throw new Error('消息模式必须为 steer 或 followUp');
     const queued = typeof input === 'string' ? undefined : this.getRun(input.queuedRunId);
@@ -461,7 +497,9 @@ export class WorkService {
   }
 
   async history(sessionId: string): Promise<string> {
-    const ref = this.getSession(sessionId).ref;
+    const session = this.getSession(sessionId);
+    if (session.skillReview) throw new Error('请通过 Skill 列表查看复盘');
+    const ref = session.ref;
     return ref ? this.options.factory.readHistory(ref) : '';
   }
 
@@ -478,7 +516,16 @@ export class WorkService {
   }
 
   private executionEvent(sessionId: string, event: HarnessEvent): void {
+    if (event.type === 'review-usage') {
+      const active = this.active.get(sessionId);
+      if (active) {
+        active.record.reviewUsage = {iterations: event.iterations, inputTokens: event.inputTokens};
+        this.store.saveRun(active.record);
+      }
+      return;
+    }
     if (this.closing) return;
+    if (this.getSession(sessionId).skillReview && event.type !== 'notice') return;
     if (event.type === 'interaction') this.interactions.set(event.interaction.id, { sessionId, request: event.interaction });
     if (event.type === 'interaction-end') this.interactions.delete(event.id);
     const active = this.active.get(sessionId);
@@ -508,19 +555,28 @@ export class WorkService {
   private async execute(session: SessionRecord, active: ActiveRun): Promise<void> {
     const run = active.record;
     const previousRef = session.ref;
+    const source = session.skillReview;
+    const review = this.skills.prepare(session, () => active.handle?.reviewSkills ?? [], () => !this.closing && !active.abort.signal.aborted);
     try {
       active.abort.signal.throwIfAborted();
       // Old sessions retain their actual cwd; never rebuild or relocate their files.
       workspacePath(session.cwd);
-      active.handle = await this.openSession(session);
-      if (!run.stopRequested && !active.shutdown) {
+      if (source && !this.skills.allowed(source.sourceId)) throw new Error('来源会话已排除');
+      active.handle = await this.openSession(session, review);
+      if (!run.stopRequested && !active.shutdown && !active.yielding) {
         session.ref = active.handle.ref;
         // Model selection may have changed while this execution was opening.
         this.store.saveSession({ ...this.getSession(session.id), ref: session.ref });
         this.emit({ type: 'session', sessionId: session.id });
         const fork = run.input.match(/^\/fork\s+(\S+)$/);
         const compact = run.input.match(/^\/compact(?:\s+([\s\S]*))?$/);
-        const pending = fork ? (async () => {
+        const pending = review ? (async () => {
+          const resumed = previousRef && (await this.options.factory.readEntries?.(previousRef))?.some(entry => entry.role === 'user');
+          const material = resumed ? '请从当前复盘记录继续，已暂存的修改可以用 skill_view 读取。'
+            : await this.skills.input(session);
+          active.abort.signal.throwIfAborted();
+          return active.handle!.run(material);
+        })() : fork ? (async () => {
           if (!active.handle?.fork) throw new Error('当前执行器不支持历史分支');
           const result = await active.handle.fork(fork[1]!);
           const created = { ...this.newSession('user', `${session.title} · 分支`, session.cwd), ref: result.ref, model: session.model, thinking: session.thinking };
@@ -552,12 +608,17 @@ export class WorkService {
           }
         }
         active.pending.length = 0;
-        const result = await pending;
-        run.result = run.source === 'review' && result.text.trim() === 'NO_REPLY' ? '' : result.text;
+        const result: RunResult = await pending;
+        if (result.evidence && !review && this.skills.allowed(session.id)) run.evidence = result.evidence;
+        if (review && source && !active.abort.signal.aborted && !this.closing) {
+          const ids = await review.finish();
+          run.result = (result.reviewLimit ? '复盘达到' + result.reviewLimit + '预算。' : '') +
+            (ids.length ? '已提交 ' + ids.length + ' 个待审候选。' : '复盘完成，没有新候选。') + (ids.length && result.text ? '\n' + result.text : '');
+        } else run.result = run.source === 'review' && result.text.trim() === 'NO_REPLY' ? '' : result.text;
       }
       run.status = run.stopRequested ? 'stopped' : active.shutdown ? 'interrupted' : 'returned';
     } catch (error) {
-      if (!run.stopRequested && !active.shutdown) await active.handle?.abort().catch(() => {});
+      if (!run.stopRequested && !active.shutdown && !active.yielding) await active.handle?.abort().catch(() => {});
       run.result ??= active.preview.text || undefined;
       run.status = run.stopRequested ? 'stopped' : active.shutdown ? 'interrupted' : 'failed';
       run.error = this.options.formatError?.(error) ?? (error instanceof Error ? error.message : String(error));
@@ -575,9 +636,18 @@ export class WorkService {
           }
         }
       }
+      if (review && !this.closing) {
+        try { await active.handle?.dispose(); }
+        catch (error) { run.notices = [...run.notices ?? [], { level: 'warning', text: this.options.formatError?.(error) ?? String(error) }]; }
+      }
       // The factory retains idle session runtimes and tool connections across turns.
       run.endedAt = this.timestamp();
       if (active.preview.after !== undefined && active.preview.after < run.directives.length) run.replyAfter = active.preview.after;
+      if (review && active.yielding && !this.closing && !run.stopRequested) {
+        run.status = 'queued'; delete run.error; delete run.result; delete run.endedAt;
+      } else if (review && (run.status === 'returned' || run.status === 'stopped')) {
+        this.skills.candidates.saveDraft(session.id);
+      }
       this.store.transaction(() => {
         this.store.saveRun(run);
         const task = this.store.tasks().find(item => item.sessionId === session.id);
@@ -590,7 +660,12 @@ export class WorkService {
         this.endQueued(session.id, 'interrupted', '前一轮未正常完成，排队消息未执行；核对记录后显式继续。');
       }
       this.pumpQueue();
-      if (run.source !== 'notification' && !this.closing) this.drainNotifications();
+      if (!this.closing && !this.storageError) {
+        if (run.status === 'returned' && (source || run.requestedSkillReview !== undefined || (run.evidence && run.result?.trim()))) {
+          this.skills.afterDelivery(source?.sourceId ?? session.id);
+        }
+        if (run.source !== 'notification') this.drainNotifications();
+      }
     }
   }
 
@@ -642,6 +717,7 @@ export class WorkService {
     const session = this.getSession(id);
     if (session.role !== 'user') throw new Error('仅普通用户 session 使用低频关注设置');
     this.store.saveSession({ ...session, companionVisible: visible });
+    if (!visible) this.stopExcludedReviews();
     this.emit({ type: 'session', sessionId: id });
   }
 
@@ -657,7 +733,17 @@ export class WorkService {
   getAttention() { return this.store.attention()!; }
   setAttention(enabled: boolean) {
     const state = { ...this.getAttention(), enabled, nextCheckAt: this.now() + attentionInterval };
-    this.store.saveAttention(state); return state;
+    this.store.saveAttention(state);
+    if (!enabled) this.stopExcludedReviews();
+    return state;
+  }
+
+  private stopExcludedReviews() {
+    for (const session of this.store.sessions()) {
+      if (session.skillReview && !this.skills.allowed(session.skillReview.sourceId)) {
+        void this.stop(session.id).catch(error => this.failStorage(error));
+      }
+    }
   }
 
   listSchedules() { return this.store.schedules(); }
@@ -793,6 +879,7 @@ export class WorkService {
     }
     finally {
       await this.files?.close();
+      this.skills.candidates.close();
       this.store.close();
       this.listeners.clear();
     }

@@ -21,6 +21,8 @@ export interface AppConfig {
   personaPath: string;
   model: ModelConfig;
   maxWorkers: number;
+  skills?: { creation_nudge_interval: number };
+  auxiliary?: { background_review: { enabled: boolean; provider?: string; model?: string; max_input_tokens?: number } };
 }
 
 const installationDir = fileURLToPath(new URL('../', import.meta.url));
@@ -66,6 +68,11 @@ export function loadConfig(dataDir?: string): AppConfig {
     if (model[key] !== undefined && typeof model[key] !== 'string') throw new Error(`model.${key} 必须是字符串`);
   }
   if (model.api && !['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'].includes(model.api)) throw new Error('不支持该 model.api 协议');
+  const integer = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value
+    : typeof value === 'string' && /^[+-]?\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+  const interval = integer(input.skills?.creation_nudge_interval) ?? 15;
+  const review = input.auxiliary?.background_review ?? {};
+  const background = ![false, 0, '0', 'false', 'no', 'off'].includes(typeof review.enabled === 'string' ? review.enabled.trim().toLowerCase() : review.enabled);
   const maxWorkers = input.maxWorkers ?? 4;
   if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > 32) throw new Error('maxWorkers 必须为 1—32 的整数');
   for (const key of ['contextWindow', 'maxTokens']) {
@@ -78,7 +85,7 @@ export function loadConfig(dataDir?: string): AppConfig {
     // Old workspace remains in the user's file but no longer chooses task cwd.
     personaPath: resolve(installationDir, input.personaPath ?? 'personas/miku.md'),
     model: { provider: '', model: '', ...model },
-    maxWorkers,
+    maxWorkers, skills: { creation_nudge_interval: interval }, auxiliary: { background_review: { enabled: background, provider: typeof review.provider === 'string' ? review.provider.trim() : undefined, model: typeof review.model === 'string' ? review.model.trim() : undefined, max_input_tokens: integer(review.max_input_tokens) } },
   };
 }
 

@@ -80,7 +80,7 @@ test('two workers do not block conversation; steering and stopping are session-s
     const main = factory.opened.find(value => value.id === work.companionId)!;
     assert.match(child.appendPrompt!, /其他会话/);
     assert.ok(!child.appendPrompt?.includes('main identity'));
-    assert.deepEqual(child.tools, []);
+    assert.deepEqual(child.tools?.map(t => t.name), ['skills_list','skill_view','skill_manage']);
     assert.ok(main.appendPrompt?.includes('main identity'));
     assert.ok(main.tools?.some(tool => tool.name === 'work_delegate'));
   } finally { await work.close(); tmp.cleanup(); }

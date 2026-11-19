@@ -79,11 +79,11 @@ class SessionProcess {
   async open(options: OpenOptions): Promise<ExecutionSession> {
     this.options = options;
     const { onEvent: _onEvent, tools, ...rest } = options;
-    const { ref } = await this.request<{ ref: string }>('open', this.config, { ...rest,
+    const { ref, reviewSkills } = await this.request<Pick<ExecutionSession, 'ref' | 'reviewSkills'>>('open', this.config, { ...rest,
       tools: tools?.map(({ execute: _execute, ...tool }) => tool) });
     this.opened = true;
     return {
-      ref, run: (text, attachments) => this.execute('run', text, attachments),
+      ref, reviewSkills, run: (text, attachments) => this.execute('run', text, attachments),
       generateTitle: text => this.request<string | undefined>('title', text),
       steer: (text, attachments) => this.request('steer', text, attachments),
       abort: () => this.abort(), dispose: () => this.close(),
@@ -155,5 +155,6 @@ export class PiFactory implements ExecutionFactory {
     this.sessions.clear();
   }
   readHistory(ref: string) { return readFile(ref, 'utf8'); }
+  readEvidence(...args: Parameters<PiSessionFactory['readEvidence']>) { return this.catalog.readEvidence(...args); }
   readEntries(ref: string) { return this.catalog.readEntries(ref); }
 }

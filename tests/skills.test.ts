@@ -1,0 +1,393 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { loadConfig } from '../src/config.js';
+import { request } from '../src/client.js';
+import { WorkService } from '../src/work/index.js';
+import { startServer } from '../src/server.js';
+import { Candidates, SkillReview } from '../src/skills/index.js';
+import type { SessionRecord, SkillsOverview } from '../src/protocol.js';
+import { fixture, answer } from './model-fixture.js';
+import { ControlledFactory, temporary, until } from './helpers.js';
+
+const original = '---\nname: export-report\ndescription: Export reports.\n---\nWrite the report.\n';
+const source = { sessionId: 'work', title: '导出', runIds: ['one'] };
+
+test('Hermes ordered operations, fresh reads, persistent diff/approval/undo, script checks and file conflicts', async () => {
+  const tmp = temporary(), data = tmp.dir('state'), base = tmp.dir('project/skills/export-report'), path = join(base, 'SKILL.md');
+  const scripts = tmp.dir('project/skills/export-report/scripts'), elsewhere = tmp.dir('elsewhere');
+  writeFileSync(path, original);
+  let db = new Candidates(data);
+  try {
+    const review = new SkillReview(tmp.dir('state/pi/skills'), () => [{ name: 'export-report', description: 'export', filePath: path }], () => true, db, source);
+    const [list, view, manage] = review.tools();
+    const patch = { name: 'export-report', action: 'patch', old_string: 'Write the report.', new_string: 'Write and reopen the report.' };
+    assert.equal((await list!.execute({}) as { count: number }).count, 1);
+    await assert.rejects(manage!.execute({ operations: [patch] }), /重读/);
+    await view!.execute({ name: patch.name });
+    await assert.rejects(manage!.execute({ operations: [patch, { ...patch, old_string: 'wrong' }] }), /不匹配/);
+    await assert.rejects(manage!.execute({ operations: [{ ...patch, file_path: 'scripts/../wrong' }] }), /相对路径/);
+    symlinkSync(elsewhere, join(scripts, 'linked'), 'junction');
+    await assert.rejects(manage!.execute({ operations: [{ name: patch.name, action: 'write_file', file_path: 'scripts/linked/out.js', file_content: '1' }] }), /链接/);
+    await manage!.execute({ operations: [patch, { name: patch.name, action: 'write_file', file_path: 'scripts/check.mjs', file_content: 'export const answer = 42;' }] });
+    const staged = await view!.execute({name: patch.name}) as { linked_files: Record<string, string[]> };
+    assert.deepEqual(staged.linked_files.scripts, ['scripts/check.mjs']);
+    const [id] = await review.finish();
+    assert.ok(id); assert.equal(readFileSync(path,'utf8'), original);
+    assert.ok(!existsSync(join(scripts,'check.mjs')));
+    assert.match(db.details(id).diff, /\+Write and reopen/);
+    assert.match(db.details(id).checks!.join(' '), /语法通过/);
+    db.close(); db = new Candidates(data);
+    writeFileSync(path, original + 'manual');
+    await assert.rejects(db.decide(id,'approve'), /已经变化/);
+    assert.match(db.details(id).conflicts.join(' '), /manual/);
+    assert.ok(!existsSync(join(scripts,'check.mjs')));
+    writeFileSync(path, original);
+    assert.equal((await db.decide(id,'approve')).status,'applied');
+    assert.equal((await db.decide(id,'approve')).status,'applied');
+    const script = join(scripts,'check.mjs');
+    writeFileSync(script,'later edit');
+    await assert.rejects(db.decide(id,'undo'), /已经变化/);
+    assert.match(readFileSync(path,'utf8'), /reopen/);
+    writeFileSync(script,'export const answer = 42;');
+    await db.decide(id,'undo'); assert.equal(readFileSync(path,'utf8'), original); assert.ok(!existsSync(script));
+    const noChange = new SkillReview(base, () => [], () => true, db, source);
+    assert.deepEqual(await noChange.finish(), []);
+    const create = noChange.tools()[2]!;
+    await create.execute({ operations: [{ name: 'new-method', action: 'create', content: original.replace('export-report','new-method') }] });
+    const [newId] = await noChange.finish(); assert.ok(newId);
+    await db.decide(newId,'reject'); assert.ok(!existsSync(join(base,'new-method','SKILL.md')));
+  } finally { db.close(); tmp.cleanup(); }
+});
+
+test('interrupted multi-file approval can be resumed after restart without overwriting intervening edits', async () => {
+  const tmp = temporary(), data = tmp.dir('state'), dir = tmp.dir('project');
+  const first = join(dir, 'first.txt'), second = join(dir, 'second.txt');
+  writeFileSync(first, 'old first'); writeFileSync(second, 'old second');
+  let candidates = new Candidates(data);
+  try {
+    const id = candidates.stage('existing', 'paired edits', source, [
+      { path: first, before: 'old first', after: 'new first' },
+      { path: second, before: 'old second', after: 'new second' },
+    ])!;
+    candidates.close();
+    // Recreate the durable state of a process killed after its first rename.
+    const journal = new DatabaseSync(join(data, 'skill-candidates.sqlite'));
+    try {
+      journal.prepare("UPDATE candidates SET body=json_set(body,'$.status','applying') WHERE id=?").run(id);
+    } finally { journal.close(); }
+    writeFileSync(first, 'new first');
+    candidates = new Candidates(data);
+    assert.deepEqual(candidates.details(id).conflicts, []);
+    writeFileSync(second, 'manual correction');
+    await assert.rejects(candidates.decide(id, 'approve'), /已经变化/);
+    assert.match(candidates.details(id).conflicts.join(' '), /manual correction/);
+    assert.equal(readFileSync(first, 'utf8'), 'new first');
+    writeFileSync(second, 'old second');
+    assert.equal((await candidates.decide(id, 'approve')).status, 'applied');
+    assert.equal(readFileSync(second, 'utf8'), 'new second');
+    await candidates.decide(id, 'undo');
+    assert.equal(readFileSync(first, 'utf8'), 'old first');
+    assert.equal(readFileSync(second, 'utf8'), 'old second');
+  } finally { candidates.close(); tmp.cleanup(); }
+});
+
+test('ordinary session counts model iterations including final text, Pi review tool allowlist, worker manual review, no-op and exclusion', { timeout: 60000 }, async () => {
+  let reviewStarted = 0;
+  const f = await fixture({ defaultTools: ['read'] }, (packet, res) => {
+    const names = (packet.tools ?? []).map((t: {function: {name: string}}) => t.function.name);
+    const lastUser = packet.messages.findLastIndex((m: {role: string}) => m.role === 'user');
+    const messages = packet.messages.slice(lastUser);
+    const tools = messages.filter((m: {role:string}) => m.role === 'tool');
+    if (names.includes('search_files')) {
+      if (!tools.length) reviewStarted++;
+      if (String(messages[0].content).includes('NO_CHANGE')) return answer(res,'Nothing to save.');
+      if (!tools.length) return answer(res,{name:'skill_view',args:{name:'export-report'}});
+      if (tools.length === 1) return answer(res,{name:'skill_manage',args:{operations:[{name:'export-report',action:'patch',old_string:'Write the report.',new_string:'Verify the exported report.'}]}});
+      return answer(res,'已根据实际导出结果补充核对步骤。');
+    }
+    if (names.includes('work_delegate') || !names.length) return answer(res,'完成');
+    if (tools.length) return answer(res,'Delivery verified.');
+    const read = { name: 'read', args: { path: 'input.txt' } };
+    return answer(res, [read, read]);
+  });
+  f.config.skills = { creation_nudge_interval: 4 };
+  const skillDir = f.tmp.dir('state/pi/skills/export-report');
+  writeFileSync(join(skillDir,'SKILL.md'),original);
+  writeFileSync(join(f.cwd,'input.txt'),'TOOL_EVIDENCE');
+  const server = await startServer(f.config);
+  const {work}=server;
+  try {
+    const user = work.createSession('user','普通会话',f.cwd);
+    await work.send(user.id,'First correction'); await work.wait(user.id);
+    assert.equal(work.snapshot().runs.find(r => r.sessionId === user.id)?.evidence?.toolIterations, 1);
+    assert.equal(work.skills.status().length,0);
+    await work.send(user.id,'Second correction'); await work.wait(user.id);
+    await until(()=>work.skills.status()[0]?.status === 'returned',20000);
+    assert.equal(reviewStarted,1);
+    const reviews = f.requests.filter(packet => packet.tools?.some((t: {function:{name:string}}) => t.function.name === 'search_files'));
+    const names = reviews[0]!.tools.map((t: {function:{name:string}})=>t.function.name).sort();
+    assert.deepEqual(names,['read_file','search_files','skill_manage','skill_view','skills_list']);
+    assert.match(JSON.stringify(reviews[0]!.messages),/TOOL_EVIDENCE/);
+    assert.match(JSON.stringify(reviews[0]!.messages),/First correction/);
+    assert.equal(work.skills.list().length,1);
+    assert.equal(server.work.snapshot().sessions.length,2);
+    assert.equal(readFileSync(join(skillDir,'SKILL.md'),'utf8'),original);
+    await work.send(user.id,'Third correction'); await work.wait(user.id);
+    assert.equal(work.skills.status().length,1);
+    const worker = work.delegate('核对','NO_CHANGE',f.cwd);
+    await work.wait(worker.sessionId);
+    await request(f.config.dataDir,'/skills/review',{sessionId:worker.sessionId});
+    await until(()=>work.skills.status().find(r=>r.sourceId===worker.sessionId)?.status==='returned',20000);
+    assert.equal(work.skills.list().length,1);
+    await request(f.config.dataDir,'/sessions/'+user.id+'/attention',{enabled:false});
+    await assert.rejects(request(f.config.dataDir,'/skills/review',{sessionId:user.id}),/允许复盘/);
+    assert.equal(work.skills.list(true).length,0);
+    const all=await request<SkillsOverview>(f.config.dataDir,'/skills');
+    assert.equal(all.candidates.length,1);
+    const hidden=work.skills.status()[0]!.id;
+    await assert.rejects(request<SessionRecord>(f.config.dataDir,'/sessions/'+hidden+'/history'),/Skill 列表/);
+  } finally { await server.close(); await f.close(); }
+});
+
+test('a pending review yields the last worker slot and resumes its saved edits without replaying the source task', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state'));
+  config.maxWorkers = 1;
+  config.auxiliary = { background_review: { enabled: false } };
+  const factory = new ControlledFactory();
+  const open = factory.open.bind(factory);
+  let passes = 0, release: (()=>void) | undefined;
+  factory.open = async options => {
+    const handle = await open(options);
+    if (!options.skillReview) return handle;
+    return { ...handle, run: async () => {
+      passes++;
+      if (passes === 1) {
+        const manage = options.tools!.find(t => t.name === 'skill_manage')!;
+        await manage.execute({ operations: [{ action: 'create', name: 'new-method', content: original.replace('export-report','new-method') }] });
+        options.onEvent({type:'review-usage', iterations:9, inputTokens:125});
+        await new Promise<void>(resolve => { release = resolve; });
+        throw new Error('yielded');
+      }
+      assert.deepEqual(options.reviewUsage, {iterations:9, inputTokens:125});
+      const restored = await options.tools!.find(t=>t.name==='skill_view')!.execute({name:'new-method'});
+      assert.match(JSON.stringify(restored), /Write the report/);
+      return {text:'保存新方法'};
+    }, abort: async () => release?.() };
+  };
+  const server = await startServer(config,factory);
+  try {
+    const work=server.work, project=tmp.dir('project');
+    const sourceSession=work.createSession('user','前台',project);
+    await work.send(sourceSession.id,'first input');
+    await until(()=>factory.pending.has(sourceSession.id));
+    assert.equal(work.skills.request(sourceSession.id)?.status,'after-turn');
+    factory.finish(sourceSession.id); await until(()=>Boolean(release));
+    const next=work.createSession('user','另一项工作',project);
+    await work.send(next.id,'higher priority');
+    await until(()=>factory.pending.has(next.id));
+    assert.equal(work.skills.status()[0]?.status,'queued');
+    assert.equal(work.skills.list().length,1);
+    factory.finish(next.id);
+    await until(()=>work.skills.status()[0]?.status==='returned');
+    assert.equal(work.skills.list().length,1);
+    assert.equal(passes,2);
+    assert.equal(factory.inputs.filter(i=>i.text==='first input').length,1);
+  } finally {release?.();await server.close();tmp.cleanup();}
+});
+
+test('review-only aggregate input budget ends a tool loop without limiting the foreground Pi session', {timeout:30000},async()=>{
+  let reviews=0;
+  const f=await fixture({},(packet,response)=>{
+    if(packet.tools?.some((t:{function:{name:string}})=>t.function.name==='search_files')){
+      reviews++;
+      return answer(response,{name:'skills_list',args:{}},1000);
+    }
+    return answer(response,'delivery',1000);
+  });
+  f.config.auxiliary={background_review:{enabled:false,max_input_tokens:1}};
+  const server=await startServer(f.config);
+  try{
+    const work=server.work,s=work.createSession('user','预算',f.cwd);
+    await work.send(s.id,'work');await work.wait(s.id);
+    const review=work.skills.request(s.id);assert.ok(review?.reviewId);await work.wait(review.reviewId);
+    assert.equal(reviews,1);
+    assert.equal(work.skills.status()[0]?.status,'returned');
+    assert.equal(work.skills.list().length,0);
+  }finally{await server.close();await f.close();}
+});
+
+test('the fifteenth text-only iteration starts one review; repeat and focused reviews see the full source', {timeout:60000}, async () => {
+  const f = await fixture({}, (_packet,res) => answer(res,'four'));
+  assert.equal(f.config.skills?.creation_nudge_interval,15);
+  f.config.auxiliary = {background_review:{enabled:true,provider:'missing-provider',model:'unavailable'}};
+  const server = await startServer(f.config);
+  try {
+    const work = server.work, session = work.createSession('user','计数',f.cwd);
+    assert.deepEqual(await request(f.config.dataDir,'/skills/sources'), []);
+    for (let i=1; i<=15; i++) {
+      await work.send(session.id,'Plain text question ' + i); await work.wait(session.id);
+      if (i<15) assert.equal(work.skills.status().length,0);
+    }
+    await until(()=>work.skills.status()[0]?.status==='returned',15000);
+    const turns = work.snapshot().runs.filter(r=>r.sessionId===session.id);
+    assert.equal(turns.length,15);
+    assert.ok(turns.every(r=>r.evidence?.modelIterations===1 && r.evidence.toolIterations===0));
+    assert.equal(work.skills.status().length,1);
+    assert.equal(work.skills.list().length,0);
+    for (const focus of ['', '只看第一轮的纠正']) {
+      const result = work.skills.request(session.id,true,focus);
+      assert.ok(result?.reviewId); await work.wait(result.reviewId);
+    }
+    const reviews = f.requests.filter(p=>p.tools?.some((t:{function:{name:string}})=>t.function.name==='search_files'));
+    assert.equal(reviews.length,3);
+    assert.ok(reviews.every(p=>p.model==='fixture'));
+    assert.match(JSON.stringify(reviews.at(-1)!.messages), /prioritize it over the general instructions above/);
+    for (const p of reviews) {
+      assert.match(JSON.stringify(p.messages), /Plain text question 1\b/);
+      assert.match(JSON.stringify(p.messages), /Plain text question 15/);
+    }
+  } finally {await server.close(); await f.close();}
+});
+
+test('a foreground proposal immediately stages without activation and restarts the iteration counter', {timeout:30000}, async()=>{
+  const f = await fixture({}, (packet,res)=>{
+    const last = packet.messages.at(-1);
+    if (last.role==='user' && !packet.tools?.some((t:{function:{name:string}})=>t.function.name==='search_files') && JSON.stringify(last.content).includes('CREATE_FOREGROUND')) return answer(res,{name:'skill_manage',args:{
+      operations:[{name:'export-report', action:'create',content:original}]}});
+    return answer(res,'done');
+  });
+  f.config.skills = {creation_nudge_interval:3};
+  const server = await startServer(f.config);
+  try {
+    const work=server.work,s=work.createSession('user','前台提案',f.cwd);
+    for(const input of ['one','two','CREATE_FOREGROUND','next']) {await work.send(s.id,input);await work.wait(s.id);}
+    assert.equal(work.skills.list().length,1);
+    assert.equal(work.skills.status().length,0);
+    assert.ok(!existsSync(join(f.pi,'skills/export-report/SKILL.md')));
+    const record=work.snapshot().runs.find(r=>r.input==='CREATE_FOREGROUND')!;
+    assert.equal(record.evidence?.skillManaged,true);
+    assert.equal(record.evidence?.modelIterations,1);
+    await work.send(s.id,'three');await work.wait(s.id);
+    await until(()=>work.skills.status()[0]?.status==='returned',12000);
+  } finally {await server.close();await f.close();}
+});
+
+test('separate skill batches are independently durable, protected during approval, and ordered only by file dependencies',async()=>{
+  const tmp=temporary(),dir=tmp.dir('skills'), db=new Candidates(tmp.dir('state'));
+  const review=new SkillReview(dir,()=>[],()=>true,db,source);
+  const [,view,manage,read,search]=review.tools();
+  const commit=(...operations:object[]) => manage!.execute({operations}) as Promise<{pending_id:string}>;
+  const add=(name:string)=>({name,action:'create',content:original.replace('export-report',name)});
+  const note=(name:string,content:string)=>({name,action:'write_file',file_path:'references/guide.txt',file_content:content});
+  try {
+    writeFileSync(join(tmp.dir('skills/preexisting'),'notes.txt'),'keep');
+    await assert.rejects(commit(add('preexisting')),/非空/);
+    const a=(await commit(add('alpha'))).pending_id;
+    const b=(await commit(add('bravo'))).pending_id;
+    assert.equal(db.list().length,2);
+    await assert.rejects(commit(note('alpha','one'),note('alpha','two')),/同批/);
+    await assert.rejects(commit(note('alpha','x'.repeat(100001))),/100000/);
+    await assert.rejects(commit({name:'alpha',action:'edit',content:'---\ndescription: D\n---\nbody\n'}),/name/);
+    await assert.rejects(commit({name:'alpha',action:'write_file',file_path:'assets/example.exe',file_content:'plain test marker'}),/binary_file/);
+    const badScript=(await commit({name:'alpha',action:'write_file',file_path:'scripts/example.mjs',file_content:'export const = ;'})).pending_id;
+    assert.match(db.details(badScript).checks!.join(' '),/语法检查失败/);
+    await assert.rejects(db.decide(badScript,'approve'),/语法检查失败/);
+    assert.ok(!existsSync(join(dir,'alpha/scripts/example.mjs')));
+    await db.decide(badScript,'reject');
+    await assert.rejects(read!.execute({path:join(tmp.root,'not-a-skill.txt')}),/只能读取/);
+    const c=(await commit(note('alpha','    A  B\n    second line'))).pending_id;
+    const path=join(dir,'alpha/references/guide.txt');
+    await assert.rejects(db.decide(c,'approve'),/请先启用/);
+    await db.decide(a,'approve');await db.decide(c,'approve');
+    assert.match(JSON.stringify(await read!.execute({path,offset:2,limit:1})),/2\|    second line/);
+    assert.match(JSON.stringify(await search!.execute({pattern:'A\\s+B'})),/guide.txt/);
+    await view!.execute({name:'alpha',file_path:'references/guide.txt'});
+    const d=(await commit({name:'alpha',action:'patch',file_path:'references/guide.txt',old_string:'A  B\nsecond line',new_string:'replacement\n'})).pending_id;
+    assert.ok(d); await db.decide(d,'approve');
+    assert.match(readFileSync(path,'utf8'),/replacement/);
+    await assert.rejects(db.decide(a,'undo'),/后续/);
+    await db.decide(d,'undo'); await db.decide(c,'undo');await db.decide(a,'undo');
+    assert.ok(!existsSync(join(dir,'alpha')));
+    const pending=db.decide(b,'approve');await db.decide(b,'reject');
+    await assert.rejects(pending,/状态/);assert.ok(!existsSync(join(dir,'bravo/SKILL.md')));
+    const legacy=db.stage('old','unscanned',source,[{path:join(dir,'old/assets/old.exe'),before:null,after:'plain test marker'}])!;
+    await assert.rejects(db.decide(legacy,'approve'),/binary_file/);
+  }finally{db.close();tmp.cleanup();}
+});
+
+test('review config preserves explicit overrides; invalid auxiliary budget falls back independently',()=>{
+  const t=temporary(), dir=t.dir('state');
+  try {
+    for(const [value,expected] of [[0,0],['8',8],['unknown',15]]) {
+      writeFileSync(join(dir,'config.json'),JSON.stringify({skills:{creation_nudge_interval:value},auxiliary:{background_review:{max_input_tokens:'auto'}}}));
+      const config=loadConfig(dir);
+      assert.equal(config.skills?.creation_nudge_interval,expected);
+      assert.equal(config.auxiliary?.background_review.max_input_tokens,undefined);
+    }
+  }finally{t.cleanup();}
+});
+
+test('a routed model receives the 24-message digest; scheduled work skips automatic review and remains selectable manually',async()=>{
+  const f=await fixture({},(_packet,res)=>answer(res,'answer'));
+  const path=join(f.pi,'models.json'), models=JSON.parse(readFileSync(path,'utf8'));
+  models.providers.fixture.models.push({...models.providers.fixture.models[0],id:'reviewer'});
+  writeFileSync(path,JSON.stringify(models));
+  f.config.auxiliary={background_review:{enabled:false,provider:'fixture',model:'reviewer'}};
+  const server=await startServer(f.config);
+  try {
+    const work=server.work,s=work.createSession('user','异模型',f.cwd);
+    for(let i=1;i<=14;i++){await work.send(s.id,'Record '+i);await work.wait(s.id);}
+    const review=work.skills.request(s.id);assert.ok(review?.reviewId);await work.wait(review.reviewId);
+    const p=f.requests.find(p=>p.model==='reviewer');assert.ok(p);
+    const material=JSON.stringify(p.messages);
+    assert.match(material,/Earlier conversation digest/);assert.match(material,/USER: Record 1/);
+    assert.match(material,/Record 14/);
+  }finally{await server.close();await f.close();}
+
+  const tmp=temporary(), factory=new ControlledFactory();
+  let now=Date.now();
+  const work=new WorkService({dataDir:tmp.dir('state'),companionPrompt:'',factory,skillInterval:1,now:()=>now,notifyCompanion:false});
+  try {
+    work.saveSchedule({title:'daily',goal:'scheduled',cwd:tmp.dir('task'),when:'in 1h'});
+    now+=3600000;work.backgroundTick();
+    const job=work.taskResult(work.listSchedules()[0]!.lastTaskId!);
+    await until(()=>factory.pending.has(job.session.id));
+    factory.pending.get(job.session.id)!.resolve({text:'done',evidence:{end:'entry',toolIterations:0,modelIterations:1}});
+    await work.wait(job.session.id);
+    assert.equal(work.skills.status().length,0);
+    assert.ok(work.skills.sources().some(s=>s.id===job.session.id));
+    const manual=work.skills.request(job.session.id);assert.ok(manual?.reviewId);
+    await until(()=>factory.pending.has(manual.reviewId!));factory.finish(manual.reviewId);
+    await work.wait(manual.reviewId);assert.equal(work.skills.status()[0]?.status,'returned');
+  }finally{await work.close();tmp.cleanup();}
+});
+
+test('a failed review resumes its budget after restart; newer source work gets a fresh full review',async()=>{
+  const tmp=temporary(),dataDir=tmp.dir('state'),cwd=tmp.dir('project');
+  let factory=new ControlledFactory();
+  const options={dataDir,companionPrompt:'',automaticSkillReviews:false,notifyCompanion:false};
+  let work=new WorkService({...options,factory});
+  try {
+    const s=work.createSession('user','resume',cwd);
+    await work.send(s.id,'source one');await until(()=>factory.pending.has(s.id));factory.finish(s.id);await work.wait(s.id);
+    const first=work.skills.request(s.id)!.reviewId!;await until(()=>factory.pending.has(first));
+    factory.opened.findLast(o=>o.id===first)!.onEvent({type:'review-usage',iterations:15,inputTokens:733});
+    await work.close();
+    factory=new ControlledFactory();work=new WorkService({...options,factory});
+    assert.equal(work.skills.status()[0]?.status,'interrupted');
+    assert.equal(factory.inputs.length,0);
+    assert.equal(work.skills.request(s.id)?.reviewId,first);
+    await until(()=>factory.pending.has(first));
+    assert.deepEqual(factory.opened.findLast(o=>o.id===first)!.reviewUsage,{iterations:15,inputTokens:733});
+    factory.pending.get(first)!.reject(new Error('fixture model unavailable'));await work.wait(first);
+    await work.send(s.id,'source two');await until(()=>factory.pending.has(s.id));factory.finish(s.id);await work.wait(s.id);
+    const second=work.skills.request(s.id)!.reviewId!;
+    assert.notEqual(second,first);await until(()=>factory.pending.has(second));
+    const material=factory.inputs.find(i=>i.id===second)!.text;
+    assert.match(material,/source one/);assert.match(material,/source two/);
+    factory.finish(second);await work.wait(second);
+  }finally{await work.close();tmp.cleanup();}
+});

@@ -58,7 +58,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     work = new WorkService({
       dataDir: config.dataDir,
       companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
-      attentionPrompt: sessionAttentionPrompt,
+      attentionPrompt: sessionAttentionPrompt, skillInterval: config.skills?.creation_nudge_interval,
+      automaticSkillReviews: config.auxiliary?.background_review.enabled, skillKeyEnv: config.model.apiKeyEnv,
       formatError: error => redactError(error, config),
     });
     work.setCompanionTools(companionTools(work));
@@ -79,7 +80,11 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     if (request.headers.origin) return json(response, 403, { error: '此阶段仅接受本机 CLI；Web 接入需显式配置来源' });
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === 'sessions' && parts[1] && work.getSession(parts[1]).skillReview) throw new Error('请通过 Skill 列表查看复盘');
     if (request.method === 'GET') {
+      if (url.pathname === '/skills/sources') return json(response, 200, work.skills.sources());
+      if (url.pathname === '/skills') return json(response, 200, { candidates: work.skills.list(), reviews: work.skills.status() });
+      if (parts[0] === 'skills' && parts[1] && parts[2] === 'diff') return json(response, 200, work.skills.diff(parts[1]));
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
       if (url.pathname === '/resources') return json(response, 200, resources.list());
@@ -122,6 +127,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (url.pathname === '/skills/review') return json(response, 202, work.skills.request(text(input, 'sessionId'), true, input.focus === undefined ? '' : text(input, 'focus')));
+      if (parts[0] === 'skills' && parts[1] && (parts[2] === 'approve' || parts[2] === 'reject' || parts[2] === 'undo')) {
+        return json(response, 200, await work.skills.decide(parts[1], parts[2]));
+      }
       if (url.pathname === '/auth/login') {
         if (input.method !== 'oauth' && input.method !== 'api_key') throw new Error('无效的登录方式');
         return json(response, 202, accounts.start(text(input, 'provider'), input.method));

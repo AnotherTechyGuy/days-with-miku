@@ -1,0 +1,166 @@
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import type { ExecutionFactory, SkillResource } from '../harness/index.js';
+import { Candidates, SkillReview } from '../skills/index.js';
+import type { WorkStore } from './store.js';
+import type { RunRecord, SessionRecord } from './types.js';
+
+function deliveredWork(run: RunRecord) {
+  return run.status === 'returned' && ['user','delegation','resume'].includes(run.source)
+    && !/^\/(?:compact|fork|reload)(?:\s|$)/.test(run.input);
+}
+
+// A source session spans follow-ups on the same task. An automatic pass is
+// considered only after delivery; an interrupted review is retried on request
+// or when new work arrives, never solely because the backend restarted.
+function reviewBatch(sourceId: string, sessions: SessionRecord[], runs: RunRecord[], manual: boolean, interval: number) {
+  const source = runs.filter(run => run.sessionId === sourceId && deliveredWork(run));
+  const reviews = sessions.filter(session => session.skillReview?.sourceId === sourceId);
+  const covered = new Set<string>();
+  let active: RunRecord | undefined;
+  for (const session of reviews) {
+    const run = runs.find(item => item.sessionId === session.id);
+    if (run && (run.status === 'returned' || !manual)) for (const id of session.skillReview!.runIds) covered.add(id);
+    if (run?.status === 'queued' || run?.status === 'running') active = run;
+  }
+  const batch = manual ? source : source.filter(run => !covered.has(run.id) && run.evidence);
+  const iterations = batch.reduce((sum, run) => (run.evidence?.skillManaged ? 0 : sum) +
+    (run.evidence?.modelIterations ?? run.evidence?.toolIterations ?? 0), 0);
+  return { active, ids: manual || (interval > 0 && iterations >= interval) ? batch.map(run => run.id) : [] };
+}
+
+export class WorkSkillReviews {
+  readonly candidates: Candidates;
+  constructor(private options: { dataDir: string; factory: ExecutionFactory; automaticSkillReviews?: boolean; skillInterval?: number; skillKeyEnv?: string },
+    private store: WorkStore, private queue: { ready(): boolean; busy(id: string): RunRecord | undefined; pump(): void }) {
+    this.candidates = new Candidates(options.dataDir, [options.skillKeyEnv ?? 'MIKU_API_KEY']);
+  }
+
+  prepare(session: SessionRecord, catalog: () => SkillResource[], active: () => boolean) {
+    const source = session.skillReview;
+    if (source) return this.toolsFor(source.sourceId, source.runIds, catalog, active, session.id);
+  }
+  toolsFor(id: string, runIds: string[], catalog: () => SkillResource[], active: () => boolean, reviewId?: string) {
+    return new SkillReview(resolve(this.options.dataDir, 'pi', 'skills'), catalog,
+      () => active() && this.allowed(id), this.candidates, {sessionId: id, title: this.store.session(id).title, runIds}, reviewId, this.store.session(id).cwd);
+  }
+  list(forCompanion = false) {
+    return this.candidates.list().filter(item => !forCompanion || item.sources.every(s => this.allowed(s.sessionId)));
+  }
+  diff(id: string, forCompanion = false) {
+    const details = this.candidates.details(id);
+    if (forCompanion && !details.sources.every(s => this.allowed(s.sessionId))) throw new Error('候选的来源会话已排除');
+    return details;
+  }
+  decide(id: string, action: 'approve' | 'reject' | 'undo', forCompanion = false) {
+    return this.candidates.decide(id, action, () => { if (forCompanion) this.diff(id, true); });
+  }
+
+  allowed(id: string) {
+    const session = this.store.session(id);
+    return !session.skillReview && (session.role === 'worker' || (session.role === 'user'
+      && session.companionVisible !== false && this.store.attention()?.enabled !== false));
+  }
+
+  sources() {
+    const recorded = new Set(this.store.runs().filter(r => deliveredWork(r) || r.status === 'queued').map(run => run.sessionId));
+    return this.store.sessions().filter(s => this.allowed(s.id) && (recorded.has(s.id) || this.queue.busy(s.id)))
+      .map(({id, title, cwd}) => ({id, title, cwd}));
+  }
+
+  status() {
+    const runs = this.store.runs();
+    return this.store.sessions().filter(s => s.skillReview && this.allowed(s.skillReview.sourceId)).reverse().map(s => {
+      const run = runs.find(item => item.sessionId === s.id);
+      return { id: s.id, sourceId: s.skillReview!.sourceId, title: this.store.session(s.skillReview!.sourceId).title,
+        status: run?.status, result: run?.result, error: run?.error, notices: run?.notices, usage: run?.reviewUsage };
+    });
+  }
+
+  request(id: string, manual = true, focus = '') {
+    if (!this.queue.ready()) throw new Error('后台未就绪');
+    if (!this.allowed(id)) {
+      if (manual) throw new Error('请选择允许复盘的普通会话或 worker');
+      return;
+    }
+    const busy = manual && (this.queue.busy(id) ?? this.store.reviewRecords(id).runs.find(r => r.sessionId === id && r.status === 'queued'));
+    if (busy) {
+      busy.requestedSkillReview = focus;
+      this.store.saveRun(busy);
+      return { sourceRunId: busy.id, status: 'after-turn' };
+    }
+    if (!manual && (this.options.automaticSkillReviews === false || this.store.session(id).scheduledWorker)) return;
+    const {sessions, runs} = this.store.reviewRecords(id);
+    const { active, ids } = reviewBatch(id, sessions, runs, manual, this.options.skillInterval ?? 15);
+    if (active) {
+      const queued = this.store.session(active.sessionId);
+      const coversRequest = queued.skillReview!.runIds.length === ids.length && queued.skillReview!.runIds.every((runId,i) => runId === ids[i]);
+      if (manual && (!coversRequest || (focus && focus !== active.input))) {
+        if (active.status !== 'queued' || (queued.ref && !coversRequest)) {
+          const latest = runs.findLast(r => r.sessionId === id && r.status === 'returned');
+          if (latest) this.store.saveRun({ ...latest, requestedSkillReview: focus });
+          return { reviewId: active.sessionId, status: 'after-turn' };
+        }
+        this.store.transaction(() => {
+          this.store.saveRun({ ...active, input: focus || active.input });
+          this.store.saveSession({ ...queued, skillReview: { sourceId: id, runIds: ids } });
+        });
+      }
+      return { reviewId: active.sessionId, status: active.status };
+    }
+    if (!ids.length) {
+      if (manual) throw new Error('此会话还没有已完成的工作');
+      return;
+    }
+    const source = this.store.session(id);
+    const interrupted = manual && !focus ? sessions.findLast(s => s.skillReview?.sourceId === id
+      && s.skillReview.runIds.length === ids.length && s.skillReview.runIds.every((runId, i) => runId === ids[i])
+      && runs.some(r => r.sessionId === s.id && ['failed','interrupted'].includes(r.status))) : undefined;
+    const session: SessionRecord = { id: randomUUID(), role: 'worker', title: 'Skill 复盘', cwd: source.cwd, createdAt: new Date().toISOString(),
+      model: source.model, thinking: source.thinking, ...(interrupted ?? {}), skillReview: interrupted?.skillReview ?? { sourceId: id, runIds: ids } };
+    session.model ??= this.store.run(ids[ids.length - 1]!).evidence?.model;
+    const previousRun = interrupted && runs.findLast(r => r.sessionId === interrupted.id);
+    const run: RunRecord = { id: previousRun ? previousRun.id : randomUUID(), sessionId: session.id, input: focus.trim() || previousRun?.input || '', reviewUsage: previousRun?.reviewUsage,
+      status: 'queued', source: 'review', startedAt: '', directives: [] };
+    this.store.transaction(() => {
+      this.store.saveSession(session); this.store.saveRun(run);
+      for (const runId of session.skillReview!.runIds) {
+        const reviewed = this.store.run(runId);
+        if (reviewed.requestedSkillReview !== undefined) {
+          delete reviewed.requestedSkillReview;
+          this.store.saveRun(reviewed);
+        }
+      }
+    });
+    this.queue.pump();
+    return { reviewId: session.id, status: this.store.run(run.id).status };
+  }
+
+  afterDelivery(id: string) {
+    if (!this.allowed(id)) return;
+    const {sessions, runs} = this.store.reviewRecords(id);
+    const requested = runs.findLast(r => r.sessionId === id && r.status === 'returned' && r.requestedSkillReview !== undefined);
+    if (requested && !this.queue.busy(id)) {
+      // Another review may still be finishing. Its completion will reconsider this request.
+      const { active, ids } = reviewBatch(id, sessions, runs, true, this.options.skillInterval ?? 15);
+      if (!active && ids.length) this.request(id, true, requested.requestedSkillReview);
+    } else this.request(id, false);
+  }
+
+  async input(session: SessionRecord) {
+    const { sourceId, runIds } = session.skillReview!;
+    if (!this.allowed(sourceId)) throw new Error('来源会话已排除');
+    const source = this.store.session(sourceId);
+    const materials = [];
+    for (const id of runIds) {
+      const run = this.store.run(id);
+      const range = run.evidence ?? (run.endedAt && { startedAt: run.startedAt, endedAt: run.endedAt });
+      const trace = source.ref && range && this.options.factory.readEvidence
+        ? await this.options.factory.readEvidence(source.ref, range) : undefined;
+      materials.push(trace?.length ? { trace } : { input: run.input, corrections: run.directives, finalReply: run.result });
+    }
+    if (!this.allowed(sourceId)) throw new Error('来源会话已排除');
+    return JSON.stringify({ work: materials });
+  }
+
+}

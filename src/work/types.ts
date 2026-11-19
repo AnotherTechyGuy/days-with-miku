@@ -1,4 +1,4 @@
-import type { HarnessEvent, Interaction, ModelSelection, SessionRole } from '../harness/index.js';
+import type { HarnessEvent, Interaction, ModelSelection, SessionRole, TurnEvidence } from '../harness/index.js';
 export type { RunPreview } from '../preview.js';
 
 export interface SessionRecord {
@@ -12,6 +12,8 @@ export interface SessionRecord {
   /** Selected model for the next execution; active execution handles are unchanged. */
   model?: ModelSelection;
   thinking?: string;
+  skillReview?: { sourceId: string; runIds: string[] };
+  scheduledWorker?: boolean;
   workspaceId?: string;
   createdAt: string;
   updatedAt?: string;
@@ -33,6 +35,9 @@ export interface RunRecord {
   status: RunStatus;
   startedAt: string;
   endedAt?: string;
+  evidence?: TurnEvidence;
+  requestedSkillReview?: string;
+  reviewUsage?: { iterations: number; inputTokens: number };
   result?: string;
   error?: string;
   directives: string[];
