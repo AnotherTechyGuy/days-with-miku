@@ -13,7 +13,7 @@ import type { ExecutionFactory, ExecutionSession, InteractionAnswer, ModelCatalo
 import { piNative } from './native.js';
 import { configurePiDirectory } from './resources.js';
 import { configureModel } from './models.js';
-import { personalContext, companionMaintenance } from './companion-context.js';
+import { companionContext, companionMaintenance, promptReview } from './companion-context.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 const fileContent = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
@@ -128,6 +128,7 @@ export class PiSessionFactory implements ExecutionFactory {
 
   async open(options: OpenOptions): Promise<ExecutionSession> {
     let current = options;
+    let outreachPrompt: string | undefined;
     const emit = (event: Parameters<OpenOptions['onEvent']>[0]) => current.onEvent(event);
     const notice = (text: string, level: 'info' | 'warning' | 'error' = 'info') => emit({ type: 'notice', text: redactError(text, this.config), level });
     const interactions = this.interactions;
@@ -170,7 +171,7 @@ export class PiSessionFactory implements ExecutionFactory {
     const agentDir = resolve(this.config.dataDir, 'pi');
     const projectFiles = () => options.projectContext === false ? [] : loadProjectContextFiles({ cwd: options.cwd, agentDir })
       .filter(file => resolve(dirname(file.path)) !== agentDir);
-    const stamp = JSON.stringify([routedReview, options.personalContext !== undefined, options.tools?.map(t => t.name), options.skillReview, options.cwd, options.appendPrompt, projectFiles(),
+    const stamp = JSON.stringify([routedReview, options.personalContext !== undefined, options.tools?.map(t => t.name), options.skillReview, options.rolePrompt, options.cwd, options.appendPrompt, projectFiles(),
       ...['settings.json', 'mcp.json', 'models.json', 'trust.json'].map(name => fileContent(resolve(agentDir, name))), fileContent(resolve(options.cwd, '.pi/settings.json'))]);
     const cached = this.sessions.get(options.id);
     if (cached?.stamp === stamp && (!options.ref || options.ref === cached.handle.ref)) {
@@ -179,29 +180,32 @@ export class PiSessionFactory implements ExecutionFactory {
       return cached.handle;
     }
     if (cached) await cached.handle.dispose();
+    const privateReview = options.memoryReview || options.skillReview;
+    const isCompanion = !!options.rolePrompt || options.personalContext !== undefined;
     const sessionDir = resolve(this.config.dataDir, 'sessions', options.id);
-    mkdirSync(sessionDir, { recursive: true });
+    if (!options.memoryReview) mkdirSync(sessionDir, { recursive: true });
     if (options.ref && !existsSync(options.ref)) throw new Error('原 Pi 会话文件不存在，不能静默创建新会话冒充恢复');
-    const manager = options.ref ? SessionManager.open(options.ref, sessionDir, options.cwd) : SessionManager.create(options.cwd, sessionDir);
+    const manager = options.memoryReview ? SessionManager.inMemory(options.cwd) : options.ref ? SessionManager.open(options.ref, sessionDir, options.cwd) : SessionManager.create(options.cwd, sessionDir);
     const trustStore = new ProjectTrustStore(agentDir), resolveTrust = hasTrustRequiringProjectResources(options.cwd);
-    const settings = SettingsManager.create(options.cwd, agentDir, { projectTrusted: resolveTrust && !options.skillReview ? false : trustStore.get(options.cwd) ?? !resolveTrust });
+    const settings = SettingsManager.create(options.cwd, agentDir, { projectTrusted: resolveTrust && !privateReview ? false : trustStore.get(options.cwd) ?? !resolveTrust });
     const native = await piNative();
     native.http.applyHttpProxySettings(settings.getGlobalSettings().httpProxy);
     native.http.configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
     const services = await createAgentSessionServices({
       cwd: options.cwd, agentDir, modelRuntime: runtime, settingsManager: settings,
-      resourceLoaderReloadOptions: resolveTrust && !options.skillReview ? { resolveProjectTrust: ({ extensionsResult }) => native.trust.resolveProjectTrusted({
+      resourceLoaderReloadOptions: resolveTrust && !privateReview ? { resolveProjectTrust: ({ extensionsResult }) => native.trust.resolveProjectTrusted({
         cwd: options.cwd, trustStore, extensionsResult, defaultProjectTrust: settings.getDefaultProjectTrust(),
         projectTrustContext: { cwd: options.cwd, mode: 'rpc', hasUI: true, ui }, onExtensionError: text => notice(text, 'warning'),
       }) } : undefined,
       resourceLoaderOptions: {
-        extensionFactories: options.skillReview ? [] : options.personalContext !== undefined
-          ? [...native.extensions, personalContext(() => current.personalContext)] : native.extensions,
-        ...(options.skillReview ? { noExtensions: true, noPromptTemplates: true,
+        extensionFactories: privateReview ? [] : isCompanion
+          ? [...native.extensions, companionContext(options.appendPrompt, options.tools, () => current.personalContext, () => outreachPrompt)] : native.extensions,
+        ...(options.rolePrompt ? { systemPromptOverride:(base: string | undefined) => [options.rolePrompt,base].filter(Boolean).join('\n\n') } : {}),
+        ...(privateReview ? { noExtensions: true, noPromptTemplates: true,
           systemPromptOverride: () => options.appendPrompt, appendSystemPrompt: [] } : {}),
-        noThemes: true, noContextFiles: true,
+        noSkills: options.memoryReview, noThemes: true, noContextFiles: true,
         agentsFilesOverride: () => ({ agentsFiles: projectFiles() }),
-        appendSystemPromptOverride: base => options.skillReview ? [] : [...base, ...(options.appendPrompt ? [options.appendPrompt] : [])],
+        appendSystemPromptOverride: base => privateReview ? [] : [...base, ...(options.appendPrompt && !isCompanion ? [options.appendPrompt] : [])],
       },
     });
     const resources = services.resourceLoader;
@@ -229,9 +233,9 @@ export class PiSessionFactory implements ExecutionFactory {
         return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
       },
     }));
-    const ref = manager.getSessionFile();
+    const ref = options.memoryReview ? options.id : manager.getSessionFile();
     if (!ref) throw new Error('Pi 未提供持久会话路径');
-    if (!options.ref) {
+    if (!options.ref && !options.memoryReview) {
       // Work can persist this reference before the first chat message. Reopen the
       // native header so Pi appends to it even if the first turn is only a command.
       writeFileSync(ref, JSON.stringify(manager.getHeader()) + '\n', { flag: 'wx', mode: 0o600 });
@@ -239,7 +243,7 @@ export class PiSessionFactory implements ExecutionFactory {
     }
     const { session, modelFallbackMessage } = await createAgentSessionFromServices({
       services, model, sessionManager: manager, customTools,
-      tools: options.skillReview ? customTools.map(tool => tool.name) : undefined,
+      tools: options.memoryReview ? ['read','bash','edit','write'] : options.skillReview ? customTools.map(tool => tool.name) : undefined,
     });
     if (modelFallbackMessage) notice(modelFallbackMessage, 'warning');
     let disposed = false;
@@ -293,7 +297,7 @@ export class PiSessionFactory implements ExecutionFactory {
       }
       if (event.type === 'message_start' && event.message.role === 'assistant' && lastAssistant) {
         // A steered Pi prompt can produce two complete answers within one run.
-        const previous = lastAssistant.stopReason === 'stop' || lastAssistant.stopReason === 'length'
+        const previous = lastAssistant.stopReason === 'stop' || lastAssistant.stopReason === 'length' || (current.rolePrompt && lastAssistant.stopReason === 'toolUse')
           ? lastAssistant.content.filter(part => part.type === 'text').map(part => part.text).join('\n') : undefined;
         emit({ type: 'next-reply', text: previous });
       }
@@ -346,6 +350,12 @@ export class PiSessionFactory implements ExecutionFactory {
       return native.files.processFileArguments(attachments, { autoResizeImages: false });
     };
     const maintenance = options.personalContext !== undefined ? companionMaintenance(session, runtime) : undefined;
+    let beforeOutreach: string[] | undefined;
+    const restoreTools = () => {
+      if (beforeOutreach) session.setActiveToolsByName(beforeOutreach);
+      beforeOutreach = undefined;
+      outreachPrompt = undefined;
+    };
     const handle: ExecutionSession = {
       ref,
       ...maintenance,
@@ -366,9 +376,18 @@ export class PiSessionFactory implements ExecutionFactory {
             native.http.configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
             return { text: '已重新加载 Pi 资源；原工作记录保留，工具连接已重新建立。' };
           }
+          if (current.speakingFirst) {
+            outreachPrompt = text;
+            beforeOutreach = session.getActiveToolNames();
+            session.setActiveToolsByName(beforeOutreach.filter(name => name === 'read'));
+          }
           if (routedReview) text = digestReviewInput(text);
           const files = await filesFor(attachments);
-          await session.prompt((files?.text ?? '') + text, { images: files?.images });
+          if (options.memoryReview) await promptReview(session,text);
+          else if (current.speakingFirst) await session.sendCustomMessage({
+            customType:'miku-outreach', content:'[Miku 主动发言]', display:false,
+          }, { triggerTurn:true });
+          else await session.prompt((files?.text ?? '') + text, { images: files?.images });
           const last = lastAssistant as Extract<(typeof session.messages)[number], { role: 'assistant' }> | undefined;
           if (exhaustedReview) return { reviewLimit: exhaustedReview, text: '复盘达到 Hermes 的' + exhaustedReview + '预算，保留已完成的候选。' };
           if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
@@ -377,13 +396,14 @@ export class PiSessionFactory implements ExecutionFactory {
           const end = manager.getLeafId();
           return { text: output, evidence: end && !options.skillReview && end !== start ? { start, end, toolIterations, modelIterations: iterations, skillManaged,
             model: session.model ? { provider: session.model.provider, id: session.model.id } : undefined } : undefined };
-        } finally { running = false; }
+        } finally { restoreTools(); running = false; }
       },
       steer: async (text, attachments) => {
         if (!running) return false;
         const files = await filesFor(attachments);
         if (!running || !session.isStreaming) return false;
         text = (files?.text ?? '') + text;
+        restoreTools();
         const disposition = await session.steer(text, files?.images);
         // Input preprocessing may finish after prompt(). A message still in Pi's
         // queue at that point was not consumed; work persists it for the next turn.

@@ -7,7 +7,9 @@ import { workspacePath, WorkspaceManager } from '../workspace/index.js';
 import { type SkillReview, skillReviewPrompt } from '../skills/index.js';
 import { WorkSkillReviews } from './skill-reviews.js';
 import { WorkStore } from './store.js';
+import { companionRole, ownTimePrompt, reflectionPrompt } from '../companion/index.js';
 import { WorkMemory } from './personal-memory.js';
+import { OutreachTimer } from './outreach.js';
 import { nextSchedule, prepareSchedule } from './schedules.js';
 import { attentionCandidates, attentionInterval, sessionActivity } from './attention.js';
 import type { MessageMode, MessageReceipt, RunPreview, RunRecord, ScheduleInput, ScheduleRecord, SessionRecord, TaskRecord, WorkEvent } from './types.js';
@@ -30,6 +32,7 @@ interface ActiveRun {
 interface WorkOptions {
   dataDir: string;
   companionPrompt: string;
+  persona?: string;
   personalMemory?: boolean;
   factory: ExecutionFactory;
   maxWorkers?: number;
@@ -42,6 +45,10 @@ interface WorkOptions {
   now?: () => number;
 }
 
+function isOutreach(run?: RunRecord) {
+  return run?.source === 'review' && run.input === ownTimePrompt;
+}
+
 function validateAttachments(paths?: string[]): void {
   if (paths === undefined) return;
   if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
@@ -50,7 +57,8 @@ function validateAttachments(paths?: string[]): void {
 }
 
 export class WorkService {
-  readonly memory: WorkMemory;
+  private readonly memory: WorkMemory;
+  private outreach?: OutreachTimer;
   private readonly store: WorkStore;
   readonly skills: WorkSkillReviews;
   private files?: WorkspaceManager;
@@ -98,14 +106,15 @@ export class WorkService {
     mkdirSync(cwd, { recursive: true });
     this.companionId = existing?.id ?? this.createSession('companion', 'Miku', cwd).id;
     this.memory = new WorkMemory(options.dataDir,this.store,this.companionId,{
-      persona:options.companionPrompt, now:()=>this.now(),
-      open:()=>this.openSession(this.getSession(this.companionId)),
-      busy:()=>this.closing || !!this.storageError || this.active.has(this.companionId) ||
-        this.store.tasks().some(t=>t.noticePending) || [...this.interactions.values()].some(i=>i.sessionId === this.companionId),
-      activity:input=>{
-        if (![...this.viewers.values()].some(v=>v.expiresAt>this.now() && this.getSession(v.sessionId).role==='user') &&
-            ![...this.active.keys()].some(id=>this.getSession(id).role==='user')) this.submit(this.companionId,input,'review');
+      now:()=>this.now(),
+      openReview:(dir) => {
+        const main = this.getSession(this.companionId);
+        return this.options.factory.open({ id:randomUUID(), cwd:dir, model:main.model, thinking:main.thinking,
+          projectContext:false, memoryReview:true, appendPrompt:[options.persona,reflectionPrompt].filter(Boolean).join('\n\n'),
+          onEvent:() => {} });
       },
+      open:()=>this.openSession(this.getSession(this.companionId)),
+      busy:()=>this.companionBusy(), tidyChanged:()=>this.updateOutreachBusy(),
       warn:error=>this.emit({type:'notice',sessionId:this.companionId,level:'warning',text:options.formatError?.(error) ?? String(error)}),
     });
     if (!this.store.attention()) this.store.saveAttention({ id: 'ordinary-sessions', enabled: true, nextCheckAt: this.now() + attentionInterval });
@@ -113,6 +122,16 @@ export class WorkService {
 
   private now(): number { return this.options.now?.() ?? Date.now(); }
   private timestamp(): string { return new Date(this.now()).toISOString(); }
+
+  private companionBusy(): boolean {
+    return this.closing || !!this.storageError || this.active.has(this.companionId) ||
+      this.store.hasPendingNotice() || [...this.interactions.values()].some(i => i.sessionId === this.companionId);
+  }
+
+  private updateOutreachBusy(): void {
+    this.outreach?.setBusy(this.memory.tidying || this.companionBusy() ||
+      [...this.active.keys()].some(id => this.getSession(id).role === 'user'));
+  }
 
   setCompanionTools(tools: AppTool[]): void { this.companionTools = tools; }
 
@@ -181,25 +200,24 @@ export class WorkService {
     const foreground = session.role !== 'companion' && this.skills.allowed(session.id)
       ? this.skills.toolsFor(session.id, active ? [active.record.id] : [], () => active?.handle?.reviewSkills ?? [],
         () => !!active && this.active.get(session.id) === active && !active.abort.signal.aborted) : undefined;
+    const directoryRule = '工作目录可能由其他会话共用。修改前核对文件现状，保留他人已有改动。仅在用户明确要求时创建 worktree。';
     const collaboration = (foreground ? '按需使用 Skill。明确可复用的经验可以通过 skill_manage 提出待审修改。只有用户明确要求直接编辑技能文件时才用通用文件工具修改它。\n' : '') +
       '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
     return this.options.factory.open({ id: session.id, cwd: session.cwd, ref: session.ref, model: session.model, thinking: session.thinking,
-      personalContext: this.options.personalMemory && session.role === 'companion' ? this.personalContext() : undefined,
-      projectContext: session.role !== 'companion', appendPrompt: session.role === 'companion' ? `${this.options.companionPrompt}\n${collaboration}` : collaboration,
+      rolePrompt:session.role === 'companion' ? companionRole + '\n- ' + directoryRule : undefined,
+      speakingFirst: isOutreach(active?.record),
+      personalContext: this.options.personalMemory && session.role === 'companion' ? this.personalContext(session.ref) : undefined,
+      projectContext: session.role !== 'companion', appendPrompt: session.role === 'companion' ? this.options.companionPrompt : collaboration,
       tools: session.role === 'companion' ? this.companionTools : foreground?.tools(false) ?? [], onEvent: event => this.executionEvent(session.id, event) });
   }
 
   getSession(id: string) { return this.store.session(id); }
-  private personalContext() {
-    try { return this.memory.notes.self(); }
+  private personalContext(history?: string) {
+    try { return this.memory.notes.context(history); }
     catch (error) {
       this.emit({type:'notice',level:'warning',sessionId:this.companionId,text:this.options.formatError?.(error) ?? String(error)});
       return '';
     }
-  }
-  searchConversation(query?: string, date?: string) {
-    if (!query?.trim() && !date?.trim()) throw new Error('请给一个词或日期');
-    return this.store.findConversation(this.companionId,query?.trim() ?? '',date?.trim() ?? '');
   }
   getRun(id: string) { return this.store.run(id); }
 
@@ -298,7 +316,7 @@ export class WorkService {
   }
 
   private startRun(session: SessionRecord, run: RunRecord): void {
-    if (session.role === 'companion') this.memory.interrupt();
+    if (session.role === 'companion') this.memory.interruptTidy();
     run.status = 'running'; run.startedAt = this.timestamp();
     this.store.transaction(() => {
       this.store.saveRun(run);
@@ -309,6 +327,7 @@ export class WorkService {
       deliveries: Promise.resolve(), accepting: true, preview: { runId: run.id, text: '' } };
     const sessionId = session.id;
     this.active.set(sessionId, active);
+    this.updateOutreachBusy();
     active.done = Promise.resolve().then(() => this.execute(session, active)).catch(error => {
       this.active.delete(sessionId);
       this.failStorage(error);
@@ -317,6 +336,8 @@ export class WorkService {
   }
 
   private failStorage(error: unknown): void {
+    this.outreach?.close();
+    this.outreach = undefined;
     this.storageError = `工作状态无法保存，已暂停接收新执行。请修复存储后重启并核对 Pi 历史。${this.options.formatError?.(error) ?? String(error)}`;
     console.error(this.storageError);
     // A failed database cannot record its own failure. Do not fabricate a durable success.
@@ -553,8 +574,11 @@ export class WorkService {
     }
     if (this.closing) return;
     if (this.getSession(sessionId).skillReview && event.type !== 'notice') return;
-    if (event.type === 'interaction') this.interactions.set(event.interaction.id, { sessionId, request: event.interaction });
-    if (event.type === 'interaction-end') this.interactions.delete(event.id);
+    if (event.type === 'interaction' || event.type === 'interaction-end') {
+      if (event.type === 'interaction') this.interactions.set(event.interaction.id, { sessionId, request: event.interaction });
+      else this.interactions.delete(event.id);
+      if (sessionId === this.companionId) this.updateOutreachBusy();
+    }
     const active = this.active.get(sessionId);
     // A persistent MCP connection can report a problem while the model is idle.
     const run = active?.record ?? (event.type === 'notice' ? this.store.runs().findLast(item => item.sessionId === sessionId) : undefined);
@@ -565,7 +589,7 @@ export class WorkService {
     } else if (active) {
       if (event.type === 'next-reply') {
         if (sessionId !== this.companionId) return;
-        if (event.text && run.source !== 'review') {
+        if (event.text && (run.source !== 'review' || isOutreach(run))) {
           (run.earlierReplies ??= []).push({ after: active.preview.after ?? run.directives.length, text: event.text });
           this.store.saveRun(run);
         }
@@ -680,8 +704,10 @@ export class WorkService {
         const task = this.store.tasks().find(item => item.sessionId === session.id);
         if (task) this.store.saveTask({ ...task, noticePending: true });
       });
+      if (isOutreach(run)) this.outreach?.turnFinished();
       this.active.delete(session.id);
       for (const [id, item] of this.interactions) if (item.sessionId === session.id) this.interactions.delete(id);
+      this.updateOutreachBusy();
       this.emit({ type: 'run', sessionId: session.id, runId: run.id });
       if (this.closing || run.status === 'failed' || run.status === 'interrupted') {
         this.endQueued(session.id, 'interrupted', '前一轮未正常完成，排队消息未执行；核对记录后显式继续。');
@@ -720,6 +746,7 @@ export class WorkService {
         const latest = this.store.tasks().find(item => item.id === task.id);
         if (latest?.runId === task.runId) this.store.saveTask({ ...latest, noticePending: false });
       }
+      this.updateOutreachBusy();
       this.drainNotifications();
     }).catch(error => this.failStorage(error));
   }
@@ -815,6 +842,13 @@ export class WorkService {
 
   startBackground(): void {
     if (this.timer || this.closing) return;
+    if (this.options.personalMemory) {
+      this.outreach = new OutreachTimer(() => this.now(), () => {
+        try { this.submit(this.companionId, ownTimePrompt, 'review'); }
+        catch (error) { this.failStorage(error); }
+      });
+      this.updateOutreachBusy();
+    }
     this.drainNotifications();
     this.timer = setInterval(() => {
       try { this.backgroundTick(); }
@@ -891,6 +925,8 @@ export class WorkService {
     if (this.closing) return;
     this.closing = true;
     clearInterval(this.timer);
+    this.outreach?.close();
+    this.outreach = undefined;
     const memoryStopped = this.memory.close();
     try {
       if (!this.storageError) {

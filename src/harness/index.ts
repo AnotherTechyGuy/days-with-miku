@@ -46,8 +46,7 @@ export interface ExecutionSession {
   readonly ref: string;
   readonly reviewSkills?: SkillResource[];
   generateTitle?(firstMessage: string): Promise<string | undefined>;
-  reflect?(prompt: string, material: string): Promise<string>;
-  tidy?(prompt: string, forget?: string): Promise<boolean>;
+  tidy?(prompt: string): Promise<boolean>;
   cancelMaintenance?(): void;
   run(text: string, attachments?: string[]): Promise<RunResult>;
   /** False means execution has already ended; the caller can start a subsequent turn. */
@@ -79,6 +78,9 @@ export interface ExecutionFactory {
     model?: ModelSelection;
     thinking?: string;
     projectContext?: boolean;
+    memoryReview?: boolean;
+    speakingFirst?: boolean;
+    rolePrompt?: string;
     skillReview?: boolean;
     reviewUsage?: { iterations: number; inputTokens: number };
     appendPrompt?: string;

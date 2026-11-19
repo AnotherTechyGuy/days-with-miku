@@ -33,6 +33,7 @@ test('Pi catalog and session model selection change the real wire request while 
   await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve));
   const address = modelServer.address(); assert.ok(address && typeof address !== 'string');
   const piDir = tmp.dir('state/pi'), provider = 'miku-model-fixture';
+  const defaultPersonaPath = config.personaPath;
   config.personaPath = join(tmp.root, 'custom-persona.md');
   writeFileSync(config.personaPath, 'CUSTOM_PERSONA_MARKER');
   writeFileSync(join(piDir, 'models.json'), JSON.stringify({ providers: { [provider]: {
@@ -53,15 +54,19 @@ test('Pi catalog and session model selection change the real wire request while 
     assert.equal(requests.at(-1)?.model, 'alpha');
     // Host delegation instructions reach Pi even with a user-written persona.
     assert.match(JSON.stringify(requests.at(-1)?.messages), /CUSTOM_PERSONA_MARKER/);
-    assert.match(JSON.stringify(requests.at(-1)?.messages), /## 工作委托/);
+    assert.match(JSON.stringify(requests.at(-1)?.messages), /## 工作.*## 陪伴.*CUSTOM_PERSONA_MARKER/);
     await request(config.dataDir, `/sessions/${id}/model`, { provider, id: 'beta' });
     await backend.work.send(id, 'LIVE_MODEL_SWITCH'); await backend.work.wait(id);
     assert.equal(requests.at(-1)?.model, 'beta');
     assert.equal(backend.work.getSession(id).ref, ref);
-    await backend.close(); backend = await startServer(config);
+    await backend.close();
+    config.personaPath = defaultPersonaPath;
+    backend = await startServer(config);
     await backend.work.send(id, 'SECOND_MODEL_MESSAGE'); await backend.work.wait(id);
     assert.equal(requests.at(-1)?.model, 'beta');
     assert.match(JSON.stringify(requests.at(-1)?.messages), /FIRST_MODEL_MESSAGE/);
+    const system = requests.at(-1)?.messages.find(message => message.role === 'system' || message.role === 'developer');
+    assert.ok(String(system?.content).replaceAll('\r\n', '\n').includes(loadCompanionPrompt(defaultPersonaPath).replaceAll('\r\n', '\n')));
     assert.equal(backend.work.getSession(id).ref, ref);
   } finally {
     await backend.close(); modelServer.closeAllConnections();
@@ -128,8 +133,6 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
   config.personaPath = join(tmp.root, 'custom-persona.md');
   writeFileSync(config.personaPath, 'MAIN_ONLY_PERSONA_MARKER');
   const companionPrompt = loadCompanionPrompt(config.personaPath);
-  assert.match(companionPrompt, /当前目录是系统提供的私人目录/);
-  assert.match(companionPrompt, /不是新的用户授权/);
   const factory = new PiFactory(config);
   let now = Date.now();
   let work = new WorkService({ dataDir: config.dataDir, companionPrompt, factory, now: () => now });
@@ -146,10 +149,21 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const mainRequest = requests.find(input => input.tools?.some(tool => tool.function.name === 'work_delegate'))!;
     const workerRequest = requests.find(input => JSON.stringify(input.messages).includes('WRITE_FIXTURE') && !input.tools?.some(tool => tool.function.name === 'work_delegate'))!;
     assert.ok(mainRequest && workerRequest);
+    assert.ok(!mainRequest.tools?.some(tool => tool.function.name === 'wait_for_user'));
     assert.ok(JSON.stringify(mainRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
-    assert.match(JSON.stringify(mainRequest.messages), /## 工作委托/);
+    const system = String(mainRequest.messages.find(m => m.role === 'system' || m.role === 'developer')?.content);
+    const [workPrompt, personal] = system.split('## 陪伴');
+    assert.match(workPrompt!, /## 工作[\s\S]*短任务也一样/);
+    assert.ok(personal?.includes('MAIN_ONLY_PERSONA_MARKER'));
+    assert.match(personal!, /我可以翻翻月笔记/);
+    assert.doesNotMatch(workPrompt!, /MAIN_ONLY_PERSONA_MARKER|我可以翻翻月笔记/);
+    assert.doesNotMatch(personal!, /work_delegate|工作规则/);
+    assert.equal(workPrompt!.match(/^- \w+ — /gm)?.length, 14);
+    for (const tool of mainRequest.tools!) assert.ok(workPrompt!.includes('- ' + tool.function.name + ' — '));
+    assert.equal(workPrompt!.match(/### 工具与输出规则\n((?:- [^\n]+\n?)+)/)?.[1]?.trim().split('\n').length, 6);
+    assert.doesNotMatch(system, /PI_\*|回复要简洁|Be concise in your responses/);
     assert.ok(!JSON.stringify(workerRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
-    assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作委托|系统提供的私人目录|不是新的用户授权/);
+    assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作|## 陪伴|短任务也一样/);
     assert.ok(!workerRequest.tools?.some(tool => /work_delegate|memory/.test(tool.function.name)));
     // The main session can finish a new conversation turn while its worker waits.
     const conversation = await work.send(work.companionId, 'CHAT_WHILE_WORKER_RUNS');
@@ -198,11 +212,11 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     assert.match(JSON.stringify(completion.messages.findLast(message => message.role === 'user')?.content), /Wrote result.txt through the real Pi tool\./);
     const delivery = work.snapshot().runs.findLast(run => run.source === 'notification')!;
     assert.equal(delivery.result, 'Worker delivery received.');
-    assert.match(companionPrompt, /不必为了拿到正文重复查询/);
+    assert.match(workPrompt!, /完成通知已带回 worker 的最后答复/);
     const user = work.createSession('user', 'cancellation', tmp.dir('independent'));
     const cancelled = work.submit(user.id, 'BLOCK_FIXTURE');
     await until(() => blocking, 10000);
-    assert.doesNotMatch(JSON.stringify(requests.at(-1)?.messages), /MAIN_ONLY_PERSONA_MARKER|## 工作委托|系统提供的私人目录|不是新的用户授权/);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)?.messages), /MAIN_ONLY_PERSONA_MARKER|## 工作|## 陪伴|短任务也一样/);
     assert.ok(!requests.at(-1)?.tools?.some(tool => tool.function.name === 'work_delegate'));
     await work.stop(user.id);
     assert.equal(work.getRun(cancelled.id).status, 'stopped');

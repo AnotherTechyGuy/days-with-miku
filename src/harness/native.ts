@@ -5,14 +5,17 @@ import { VERSION, type InlineExtension, type ProjectTrustContext, type ProjectTr
 export async function piNative() {
   if (VERSION !== '1.5.2') throw new Error(`Pi ${VERSION} 尚未通过 CLI 对照验收；请更新 harness/native.ts 的兼容检查。`);
   const base = import.meta.resolve('@earendil-works/pi-coding-agent');
-  const [http, files, shell, trust, extensions] = await Promise.all([
+  const [http, files, shell, trust, extensions, compaction] = await Promise.all([
     import(new URL('./core/http-dispatcher.js', base).href),
     import(new URL('./cli/file-processor.js', base).href),
     import(new URL('./utils/shell.js', base).href),
     import(new URL('./core/project-trust.js', base).href),
     import(new URL('./extensions/index.js', base).href),
+    import(new URL('./core/compaction/compaction.js', base).href),
   ]);
-  return { http: http as { applyHttpProxySettings(proxy?: string): void; configureHttpDispatcher(timeout?: number): void },
+  return { prepareCompaction: compaction.prepareCompaction as (entries: import('@earendil-works/pi-coding-agent').SessionEntry[],
+      settings: ReturnType<import('@earendil-works/pi-coding-agent').SettingsManager['getCompactionSettings']>) => { firstKeptEntryId: string } | undefined,
+    http: http as { applyHttpProxySettings(proxy?: string): void; configureHttpDispatcher(timeout?: number): void },
     files: files as { processFileArguments(paths: string[], options?: { autoResizeImages?: boolean }): Promise<{
       text: string; images: { type: 'image'; data: string; mimeType: string }[];
     }> },

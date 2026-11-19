@@ -18,7 +18,7 @@ export interface SessionRecord {
   createdAt: string;
   updatedAt?: string;
   attentionSeenAt?: string;
-  memoryProgress?: { through?: string; compactedThrough?: string; ownTimeAt?: number; forget?: string };
+  memoryProgress?: { through?: string; compactedThrough?: string; request?: string; forget?: string };
   companionVisible?: boolean;
 }
 

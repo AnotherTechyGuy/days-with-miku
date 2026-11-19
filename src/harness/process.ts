@@ -9,7 +9,7 @@ import type { ExecutionFactory, ExecutionSession, HarnessEvent, InteractionAnswe
 import { PiSessionFactory } from './pi.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
-export type ProcessRequest = { id: number; method: 'open' | 'run' | 'steer' | 'abort' | 'dispose' | 'inspect' | 'compact' | 'fork' | 'answer' | 'title' | 'reflect' | 'tidy' | 'cancelMaintenance'; args: unknown[] };
+export type ProcessRequest = { id: number; method: 'open' | 'run' | 'steer' | 'abort' | 'dispose' | 'inspect' | 'compact' | 'fork' | 'answer' | 'title' | 'tidy' | 'cancelMaintenance'; args: unknown[] };
 export type ProcessMessage = { type: 'response'; id: number; value?: unknown; error?: string }
   | { type: 'event'; event: HarnessEvent }
   | { type: 'tool'; id: number; name: string; args: Record<string, unknown> };
@@ -85,8 +85,7 @@ class SessionProcess {
     return {
       ref, reviewSkills, run: (text, attachments) => this.execute('run', text, attachments),
       generateTitle: text => this.request<string | undefined>('title', text),
-      reflect: (prompt, material) => this.request<string>('reflect', prompt, material),
-      tidy: (prompt, forget) => this.request<boolean>('tidy', prompt, forget),
+      tidy: prompt => this.request<boolean>('tidy',prompt),
       cancelMaintenance: () => { void this.request('cancelMaintenance').catch(() => {}); },
       steer: (text, attachments) => this.request('steer', text, attachments),
       abort: () => this.abort(), dispose: () => this.close(),

@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs';
+import { memoryGuide } from './memory.js';
+
+export const companionRole = `## 工作
+
+在工作上，负责理解需求、解释问题、组织执行和判断交付结果。
+
+### 工作规则
+
+- 调研、检查、实现、修改和测试默认使用 work_delegate，短任务也一样。一项独立工作通常交给一个 worker。传入用户要求、约束、相关材料和明确的项目目录。目录不明时询问用户，不默认使用私人目录。
+- 同一任务的追加、纠正或返工优先用 work_message 继续原 worker。需要影响当前执行时用 steer，可以等到下一轮时用 followUp。
+- 委托后直接回复用户，无需轮询。完成通知已带回 worker 的最后答复，需要最新状态或记录入口时再用 work_result。根据实际证据说明结果和验证情况。`;
+
+export function loadCompanionPrompt(path: string): string {
+  return [readFileSync(path, 'utf8').trimEnd(), memoryGuide].join('\n\n');
+}
+
+// Chinese wording for the four built-in tools and the six retained Pi 1.5.2 rules.
+const basicTools = [
+  ['read', '读取文件内容。'],
+  ['bash', '执行 shell 命令，例如列出目录、搜索内容或查找文件。'],
+  ['edit', '精确匹配并替换文件中的文本，一次可修改同一文件中的多处内容。'],
+  ['write', '创建文件或覆盖整个文件。'],
+] as const;
+
+export function companionToolGuide(active: ReadonlySet<string>, tools: readonly {name: string; description: string}[]) {
+  const descriptions = [...basicTools, ...tools.map(({name, description}) => [name, description] as const)]
+    .filter(([name]) => active.has(name))
+    .map(([name, description]) => `- ${name} — ${description}`);
+  const rules = [
+    active.has('bash') && '列目录、搜索内容和查找文件时，使用 bash 运行 ls、rg、find 等命令。',
+    active.has('read') && '查看文件内容时使用 read，避免用 cat 或 sed 代替。',
+    active.has('edit') && '局部修改使用 edit。对同一文件的多处修改尽量合并为一次调用。',
+    active.has('edit') && '每个 edits[].oldText 都必须精确且唯一地匹配原文。匹配片段应简短、互不重叠。相邻修改可以合并，避免带入大段未变内容。',
+    active.has('write') && '仅在新建文件或完整重写文件时使用 write。',
+    '涉及文件时，清楚列出文件路径。',
+  ].filter(Boolean).map(rule => '- ' + rule);
+  return [descriptions.length && ['### 可用工具', ...descriptions].join('\n'), ['### 工具与输出规则', ...rules].join('\n')]
+    .filter(Boolean).join('\n\n');
+}
