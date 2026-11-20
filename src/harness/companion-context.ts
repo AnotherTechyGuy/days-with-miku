@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { companionToolGuide } from '../companion/index.js';
+import { companionToolGuide, handoffInput } from '../companion/index.js';
 import type { AppTool } from './index.js';
 import { piNative } from './native.js';
 import { convertToLlm, serializeConversation, type ExtensionFactory, type AgentSession, type ModelRuntime } from '@earendil-works/pi-coding-agent';
@@ -73,18 +73,17 @@ export function companionMaintenance(session: AgentSession, runtime: ModelRuntim
   async function tidy(prompt: string) {
     const usage = session.getContextUsage(), manager = session.sessionManager;
     if (!usage?.tokens || usage.tokens < usage.contextWindow * 0.7) return false;
-    const leaf = manager.getLeafId(), projection = manager.buildSessionProjection();
+    const leaf = manager.getLeafId();
     const prepared = (await piNative()).prepareCompaction(manager.getBranch(), session.settingsManager.getCompactionSettings(session.model));
-    const cut = projection.entries.findIndex(e => e.sourceEntry.id === prepared?.firstKeptEntryId);
-    if (cut <= 0 || leaf !== manager.getLeafId() || session.isStreaming) return false;
-    const before = projection.entries.slice(0, cut);
-    if (!before.some(e => e.sourceEntry.type === 'message')) return false;
-    const serialize = (entries: typeof before) => serializeConversation(convertToLlm(entries.flatMap(e=>e.messages).filter(m=>m.role !== 'system')));
-    const summary = await reflect(prompt, JSON.stringify({ earlier:serialize(before), recent:serialize(projection.entries.slice(cut)) }));
+    if (!prepared || leaf !== manager.getLeafId() || session.isStreaming) return false;
+    const { messagesToSummarize, turnPrefixMessages, previousSummary, firstKeptEntryId } = prepared;
+    const earlier = serializeConversation(convertToLlm([...messagesToSummarize, ...turnPrefixMessages]));
+    if (!earlier.trim()) return false;
+    const summary = await reflect(prompt, handoffInput(earlier, previousSummary));
     if (!summary.trim() || summary.trim() === 'NO_REPLY')
       throw new Error('没有生成可用的工作前情，保留原上下文');
     if (leaf !== manager.getLeafId() || session.isStreaming) return false;
-    manager.appendCompaction(summary, projection.entries[cut]?.sourceEntry.id ?? null, usage?.tokens ?? 0, undefined, true);
+    manager.appendCompaction(summary, firstKeptEntryId, usage.tokens, undefined, true);
     session.refreshContext();
     return true;
   }

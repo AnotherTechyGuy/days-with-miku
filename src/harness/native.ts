@@ -1,4 +1,4 @@
-import { VERSION, type InlineExtension, type ProjectTrustContext, type ProjectTrustStore, type DefaultProjectTrust, type LoadExtensionsResult } from '@earendil-works/pi-coding-agent';
+import { VERSION, type InlineExtension, type ProjectTrustContext, type ProjectTrustStore, type DefaultProjectTrust, type LoadExtensionsResult, type SessionBeforeCompactEvent } from '@earendil-works/pi-coding-agent';
 
 // Pi 1.5.2's CLI bootstrap and file preprocessing are not public SDK exports.
 // Keep this version-bound compatibility seam here; never fork those implementations.
@@ -14,7 +14,7 @@ export async function piNative() {
     import(new URL('./core/compaction/compaction.js', base).href),
   ]);
   return { prepareCompaction: compaction.prepareCompaction as (entries: import('@earendil-works/pi-coding-agent').SessionEntry[],
-      settings: ReturnType<import('@earendil-works/pi-coding-agent').SettingsManager['getCompactionSettings']>) => { firstKeptEntryId: string } | undefined,
+      settings: ReturnType<import('@earendil-works/pi-coding-agent').SettingsManager['getCompactionSettings']>) => SessionBeforeCompactEvent['preparation'] | undefined,
     http: http as { applyHttpProxySettings(proxy?: string): void; configureHttpDispatcher(timeout?: number): void },
     files: files as { processFileArguments(paths: string[], options?: { autoResizeImages?: boolean }): Promise<{
       text: string; images: { type: 'image'; data: string; mimeType: string }[];

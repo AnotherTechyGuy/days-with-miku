@@ -59,14 +59,15 @@ test('background review reads the complete interval and finishes alongside new i
   } finally { await work.close(); tmp.cleanup(); }
 });
 
-test('Pi serves the latest self only to the companion, commits one idle summary and protects an incoming turn', async () => {
+test('Pi compacts only the old prefix, updates the previous summary and protects an incoming turn', async () => {
   let held:ServerResponse|undefined, hold=false, usage=45000;
+  let reply = '收到。';
   const f=await fixture({compaction:{keepRecentTokens:3}},(input,response)=>{
     if(JSON.stringify(input.messages).includes(handoffPrompt.slice(0,15))) {
       if(hold) { held=response; return; }
-      return answer(response,'等用户试听蓝牙。');
+      return answer(response,JSON.stringify(input.messages).includes('<previous-summary>') ? '无待接续事项。' : '等用户试听蓝牙。');
     }
-    answer(response,'收到。',usage);
+    answer(response,reply,usage);
   });
   const factory=new PiFactory(f.config);
   try {
@@ -77,6 +78,10 @@ test('Pi serves the latest self only to the companion, commits one idle summary 
     usage=47000; await main.run('fourth');
     assert.match(JSON.stringify(f.requests.at(-1)?.messages),/SELF_MARKER_ONE/);
     assert.ok(await main.tidy!(handoffPrompt));
+    const first = JSON.stringify(f.requests.at(-1)?.messages);
+    assert.match(first,/为上述记录生成首份上下文摘要/);
+    assert.match(first,/OLD_DONE.*third/s);
+    assert.doesNotMatch(first,/fourth|<previous-summary>|SELF_MARKER/);
     const next=await factory.open({...options,ref:main.ref,personalContext:'SELF_MARKER_TWO'});
     await next.run('第五轮');
     const actual=JSON.stringify(f.requests.at(-1)?.messages);
@@ -85,6 +90,21 @@ test('Pi serves the latest self only to the companion, commits one idle summary 
     assert.equal(actual.match(/SELF_MARKER_TWO/g)?.length,1);
     assert.match(await factory.readHistory(main.ref),/OLD_DONE/);
     assert.doesNotMatch(await factory.readHistory(main.ref),/SELF_MARKER/);
+    // The last assistant reply alone exceeds keepRecentTokens. Its user message is the split-turn prefix.
+    reply = '验收已通过，后续不再需要试听蓝牙。';
+    await next.run('长回合开头');
+    assert.ok(await next.tidy!(handoffPrompt));
+    const update = JSON.stringify(f.requests.at(-1)?.messages);
+    assert.match(update,/用新增记录更新 <previous-summary>/);
+    assert.equal(update.match(/等用户试听蓝牙。/g)?.length,1);
+    assert.match(update,/fourth.*第五轮.*长回合开头/s);
+    assert.doesNotMatch(update,/OLD_DONE|SELF_MARKER|验收已通过/);
+    reply = '收到。';
+    await next.run('另外聊件事');
+    const afterUpdate = JSON.stringify(f.requests.at(-1)?.messages);
+    assert.match(afterUpdate,/无待接续事项。/);
+    assert.equal(afterUpdate.match(/验收已通过/g)?.length,1);
+    assert.doesNotMatch(afterUpdate,/等用户试听蓝牙|长回合开头/);
     hold=true;
     const pending=next.tidy!(handoffPrompt); const rejected=assert.rejects(pending);
     await until(()=>!!held);
@@ -93,7 +113,7 @@ test('Pi serves the latest self only to the companion, commits one idle summary 
     const simple=await factory.open({id:'worker',cwd:f.cwd,onEvent:()=>{}});
     await simple.run('new work');
     assert.doesNotMatch(JSON.stringify(f.requests.at(-1)?.messages),/SELF_MARKER|试听/);
-    assert.equal((await factory.readEntries(main.ref)).filter(e=>e.role==='compaction').length,1);
+    assert.equal((await factory.readEntries(main.ref)).filter(e=>e.role==='compaction').length,2);
   } finally { held?.destroy(); await factory.close(); await f.close(); }
 });
 

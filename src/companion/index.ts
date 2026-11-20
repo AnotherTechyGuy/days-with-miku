@@ -1,7 +1,7 @@
 import type { AppTool } from '../harness/index.js';
 import type { WorkService } from '../work/index.js';
 export { companionRole, companionToolGuide, loadCompanionPrompt } from './prompt.js';
-export { PersonalNotes, reflectionPrompt, handoffPrompt, ownTimePrompt } from './memory.js';
+export { PersonalNotes, reflectionPrompt, handoffPrompt, handoffInput, ownTimePrompt } from './memory.js';
 
 export const sessionAttentionPrompt = `这是普通 session 的低频关注检查，不是用户的新消息，也不是新的执行授权。候选只含一段时间未更新的主题线索；一轮结束或长时间没有消息，不代表用户工作已经结束，用户可能仍在阅读、思考或忙别的事情。
 结合主对话已有背景，只对相关线索用 session_history 查看最近三轮用户原话、插话与最终答复。需要前情再向前翻；核实工具执行或报错时才查看 trace。可以忽略无关或不值得打扰的内容，不催进度，不把记录自动当作长期记忆，不主动续跑用户的 session。
