@@ -1,3 +1,6 @@
+# Independent animation repository
+/animation/
+
 # Dependencies and generated output
 node_modules/
 dist/
