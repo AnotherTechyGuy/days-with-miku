@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#202b32">
+  <title>Fufu · 待机动作</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * {box-sizing:border-box}
+    :root {color-scheme:dark;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#e4e7e5;background:#202b32}
+    body {margin:0;height:100dvh;min-height:300px;display:grid;grid-template-rows:1fr auto}
+    main {position:relative;min-height:0;background:radial-gradient(ellipse at 50% 52%,#465058 0%,#343f48 40%,#222c34 78%,#202932 100%)}
+    canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+    canvas:active {cursor:grabbing}
+    header {position:absolute;top:clamp(12px,3vw,32px);left:clamp(16px,3vw,40px);pointer-events:none}
+    h1 {margin:0;font:600 26px/1.2 "Segoe UI",sans-serif;letter-spacing:-.03em}
+    header p {margin:4px 0;color:#acb7bb;font-size:12px}
+    [role=status] {position:absolute;inset:50% 10% auto;text-align:center}
+    footer {background:#192128;padding:14px clamp(14px,3vw,40px) 10px;border-top:1px solid #46515b}
+    .controls {display:flex;gap:10px;align-items:center;max-width:880px;margin:auto}
+    button {font:inherit;color:inherit;background:#29363f;border:1px solid #4b5b64;border-radius:6px;padding:5px 12px;white-space:nowrap}
+    button:hover,button:focus-visible {border-color:#9bc4c0}
+    button[aria-pressed=true] {background:#344e51;border-color:#7ca5a4}
+    input {flex:1;min-width:48px;accent-color:#8dc9c5}
+    output {font:12px Consolas,monospace;white-space:nowrap;font-variant-numeric:tabular-nums;color:#c4cece}
+    .credit {text-align:center;font-size:11px;color:#a2adb2;margin:9px 0 0}
+    a {color:inherit}
+    @media(max-width:620px){.controls{flex-wrap:wrap;gap:7px}.controls input{width:45%}button{padding:4px 9px}}
+  </style>
+  <script type="importmap">{"imports":{"three":"/three/three.module.js","three/addons/":"/addons/"}}</script>
+</head>
+<body>
+  <main><canvas aria-label="Fufu 三维模型，可拖动旋转和滚轮缩放"></canvas>
+    <header><h1>Fufu</h1><p>待机动作 · 拖动旋转，滚轮缩放</p></header>
+    <p role="status">正在载入玩偶…</p>
+  </main>
+  <footer>
+    <div class="controls">
+      <button id="play" disabled>暂停</button>
+      <input id="time" aria-label="动作进度（秒）" type="range" step="0.01" min="0" max="9" value="0" disabled>
+      <output for="time">0.0 / 9.0 s</output>
+      <button id="size" aria-pressed="false" disabled>房间尺寸</button>
+      <button id="reset" disabled>复位视角</button>
+    </div>
+    <p class="credit">模型 <a href="https://sketchfab.com/3d-models/hatsune-miku-plushie-22e25b5fbd444102a175c088e14eb541">revsworks</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 项目布面与动画改编</p>
+  </footer>
+  <script type="module" src="./fufu-idle.js"></script>
+</body>
+</html>

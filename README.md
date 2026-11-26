@@ -32,6 +32,8 @@
 
 安装依赖后运行 `npm run scene`，打开 [本机预览](http://127.0.0.1:4317)。可切换房间全景和人物近景，也可暂停动作。该预览独立于 Agent 服务。
 
+同一服务的 [Fufu 单物体视口](http://127.0.0.1:4317/previews/fufu-idle.html) 可以旋转检查玩偶、拖动待机时间轴，或按房间里的屏占比看片。动作编辑入口是 [fufu-idle.blend](animation/actions/fufu-idle.blend)。
+
 网页启动时按 [scene-assets.lock.json](scene-assets.lock.json) 校验并加载 `scene-assets/<bundle>/`。在获准使用该资产包的机器上，把对应版本目录放在此处即可预览。原来的 `animation/previews/three/` 保留作对照。改夜景受光去 [night-lighting.js](scene/night-lighting.js)，改打字关键帧打开美术仓库的 [typing.blend](animation/actions/typing.blend)。
 
 前端的 [来信响应参数](scene/message-response.json) 指向三个独立人物反应和一个独立气泡。`scene:check` 对照美术索引实测的三组起播帧，也会检查当前打字制作源是否与网页锁定版本一致。真实聊天触发尚待接入。
