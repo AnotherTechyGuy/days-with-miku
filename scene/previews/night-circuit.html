@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>NIGHT CIRCUIT · 街机待机预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * {box-sizing:border-box}
+    :root {color-scheme:dark; background:#11151c; color:#e3e3dc; font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+    body {margin:0; min-height:100vh; display:grid; place-items:center}
+    main {width:min(720px,100%); padding:36px clamp(16px,4vw,40px)}
+    h1 {margin:0; font:600 clamp(24px,4vw,34px)/1.1 "Barlow Condensed","Arial Narrow",sans-serif; letter-spacing:.035em}
+    .sub {color:#a8aeb5; margin:6px 0 30px}
+    .screens {display:flex; gap:clamp(20px,5vw,68px); align-items:flex-end; flex-wrap:wrap}
+    figure {margin:0; max-width:100%}
+    figcaption {display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-top:8px; color:#ccd1d4}
+    small,output {font:12px/1.5 "Cascadia Mono",Consolas,monospace; color:#9ba5ab}
+    video,canvas {display:block; max-width:100%; height:auto; background:#0c1020; box-shadow:0 0 0 1px #38414b}
+    video {width:320px; image-rendering:pixelated}
+    canvas {width:192px}
+    .controls {display:flex; align-items:center; gap:14px; margin-top:27px; padding-top:18px; border-top:1px solid #313942}
+    button {color:#e0ded5; background:#222a35; border:1px solid #4b5661; border-radius:4px; min-width:62px; padding:6px 10px; cursor:pointer}
+    input {flex:1; min-width:0; accent-color:#e3b785}
+    output {white-space:nowrap}
+    [role=status] {color:#ddae8c}
+  </style>
+</head>
+<body>
+<main>
+  <h1>NIGHT CIRCUIT</h1>
+  <p class="sub">街机投币前的待机演示</p>
+  <div class="screens">
+    <figure><video id="game" width="320" height="240" src="night-circuit.mp4" muted loop playsinline preload="auto" aria-label="夜间赛车待机演示"></video>
+      <figcaption>原尺寸 <small>320 × 240</small></figcaption></figure>
+    <figure><canvas id="small" width="192" height="144" aria-label="同一画面的房间尺寸预览"></canvas>
+      <figcaption>房间内约 <small>192 × 144</small></figcaption></figure>
+  </div>
+  <div class="controls">
+    <button id="play" type="button">播放</button>
+    <input aria-label="播放进度" id="seek" type="range" min="0" max="22" step="0.01" value="0" disabled>
+    <output id="time">0:00 / 0:22</output>
+  </div>
+  <p role="status" hidden></p>
+</main>
+<script>
+  const video = document.querySelector('#game');
+  const miniature = document.querySelector('#small');
+  const ctx = miniature.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  const play = document.querySelector('#play');
+  const seek = document.querySelector('#seek');
+  const time = document.querySelector('#time');
+  let wantsPlayback = true, fallbackFrame = 0;
+
+  function format(seconds) {
+    const whole = Math.floor(seconds);
+    return Math.floor(whole/60) + ':' + String(whole%60).padStart(2,'0');
+  }
+  function update() {
+    if (video.readyState < 2) return;
+    ctx.drawImage(video,0,0,miniature.width,miniature.height);
+    seek.value = video.currentTime;
+    time.textContent = format(video.currentTime)+' / '+format(video.duration);
+  }
+  function frame() {
+    update();
+    video.requestVideoFrameCallback(frame);
+  }
+  function fallback() {
+    update();
+    if (!video.paused) fallbackFrame = requestAnimationFrame(fallback);
+  }
+  async function start() {
+    try { await video.play(); }
+    catch (error) {
+      if (error.name === 'AbortError') return;
+      wantsPlayback = false;
+      play.textContent = '播放';
+    }
+  }
+  function toggle() {
+    wantsPlayback = video.paused;
+    if (wantsPlayback) start(); else video.pause();
+  }
+  video.addEventListener('loadedmetadata',()=>{
+    seek.max = (video.duration-1/30).toString();
+    seek.disabled = false;
+  });
+  video.addEventListener('loadeddata',update);
+  video.addEventListener('seeked',update);
+  video.addEventListener('play',()=>{
+    play.textContent = '暂停';
+    if (!video.requestVideoFrameCallback) fallbackFrame = requestAnimationFrame(fallback);
+  });
+  video.addEventListener('pause',()=>{
+    play.textContent = '播放';
+    cancelAnimationFrame(fallbackFrame);
+  });
+  video.addEventListener('error',()=>{
+    const status = document.querySelector('[role=status]');
+    status.hidden = false;
+    status.textContent = '视频载入失败，请刷新页面或检查本地样片。';
+  });
+  play.addEventListener('click',toggle);
+  seek.addEventListener('input',()=>{video.currentTime = Number(seek.value)});
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) video.pause();
+    else if (wantsPlayback) start();
+  });
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(frame);
+  if (!document.hidden) start();
+</script>
+</body>
+</html>
