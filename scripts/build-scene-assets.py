@@ -1,0 +1,108 @@
+"""Build and check a fresh local Three.js release before switching the application lock."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+ART = ROOT / "animation"
+OUTPUT = ROOT / "scene-assets"
+EXPORTER = ROOT / "scripts/export-three-scene.py"
+SOURCE_FILES = [
+    ART / "scene/dayswithmiku.blend",
+    ART / "characters/miku.blend",
+    ART / "characters/source.json",
+    ART / "actions/typing.blend",
+    ART / "transitions.json",
+    EXPORTER,
+]
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def source_versions():
+    versions = {}
+    for path in SOURCE_FILES:
+        if path.suffix in {".py", ".json"}:
+            # A Git checkout may use CRLF on Windows. Source identity uses LF.
+            sha = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        else:
+            sha = digest(path)
+        versions[path.relative_to(ROOT).as_posix()] = sha
+    return versions
+
+
+def art_revision():
+    if not (ART / ".git").exists() or not shutil.which("git"):
+        return None
+    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=ART)
+    if status.strip():
+        return None
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ART, text=True).strip()
+
+
+def build(blender, archive):
+    inputs = source_versions()
+    revision = art_revision()
+    original = json.loads((ART / "characters/source.json").read_text("utf8"))
+    if digest(archive) != original["sha256"]:
+        raise ValueError("Miku archive differs from animation/characters/source.json")
+    OUTPUT.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
+        work = Path(temp)
+        package = work / "package"
+        package.mkdir()
+        # Extract the chosen costume under staging, retaining its relative texture paths.
+        with ZipFile(archive, metadata_encoding="cp932") as source:
+            model = Path(original["model"])
+            for member in source.infolist():
+                relative = Path(member.filename)
+                if relative.is_relative_to(model.parent) and not member.is_dir():
+                    dest = (work / "original" / relative).resolve()
+                    if not dest.is_relative_to(work / "original"):
+                        raise ValueError("Invalid source package path")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with source.open(member) as src, dest.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+        textures = work / "original" / model.parent
+        for source_file, mode in [(SOURCE_FILES[0], "room"), (ART / "actions/typing.blend", "performer")]:
+            subprocess.run([blender, "-b", "--disable-autoexec", str(source_file), "--python-exit-code",
+                            "19", "-P", str(EXPORTER), "--", mode, str(textures), str(package)], check=True)
+        subprocess.run(["node", str(ROOT / "scripts/check-three-motion.mjs"), str(package / "typing.glb")],
+                       cwd=ROOT, check=True)
+        shutil.copyfile(ART / "transitions.json", package / "transitions.json")
+        room = json.loads((package / "room.json").read_text("utf8"))
+        if room["sha256"] != inputs["animation/scene/dayswithmiku.blend"] or inputs != source_versions():
+            raise RuntimeError("Source files changed during export. Run again with the new sources.")
+        files = {p.relative_to(package).as_posix(): digest(p) for p in sorted(package.rglob("*")) if p.is_file()}
+        bundle = hashlib.sha256(json.dumps(files, sort_keys=True, ensure_ascii=False,
+                                           separators=(",", ":")).encode()).hexdigest()
+        destination = OUTPUT / bundle
+        if destination.exists():
+            if any(digest(destination / name) != sha for name, sha in files.items()):
+                raise RuntimeError(f"Existing local package is damaged: {destination}")
+        else:
+            package.rename(destination)
+        lock = {"format": 1, "bundle": bundle, "artRevision": revision, "sources": inputs, "files": files}
+        # Commit the pointer last. Readers already serving the previous package keep using it.
+        pending = work / "lock.json"
+        pending.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        os.replace(pending, ROOT / "scene-assets.lock.json")
+        print(f"Scene ready: {destination}")
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--blender", required=True, help="Goo Blender 5.2.1 executable")
+    args.add_argument("--archive", required=True, type=Path, help="Original Miku_V4.zip")
+    options = args.parse_args()
+    build(options.blender, options.archive)
+

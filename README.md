@@ -4,6 +4,7 @@
 
 - [开发实施指南](./开发实施指南.md)：开发顺序、边界与当前进度。
 - [产品设计文档](./Days%20with%20Miku%20产品设计文档.md)：产品行为、Three.js 场景方向与参考资料。
+- [Windows 产品架构与资产协作方案](<Windows 产品架构与资产协作方案.md>)：房间、角色、动作、事件和审核的编辑入口。
 
 ## 当前可用
 
@@ -26,6 +27,25 @@
 普通 session 和 worker 的工作都可以进入后台 Skill 复盘。候选由用户启用，长期记忆和图形界面仍待实现。TUI 展示流式预览与工具活动，回合结束后以登记结果为准；纯文本模式在回合结束时显示回复。模型返回记录标为 returned（已返回 · 待核验），不等于成果已经验收。
 
 主 Agent 的行为指令默认将调研、检查、实现、修改和测试等执行任务交给 worker，短任务也适用；对话、需求对齐、调度与结果判断由主 Agent 处理。派发后直接回复，后台完成后把任务标识、状态和最后答复直接通知主 Agent，失败时附错误信息；无需为了拿到正文再调用 work_result。主 Agent 判断并回复，详细记录与文件按需核对；同一工作的后续要求优先继续原 worker。主对话呈现你和 Miku 的交流。F2 可查看任务、原始委托与过程，F5 可查看原始结果。这条工作规则由 companion 加载，不依赖默认人格文件；完整工具能力保留，不做强制工具拦截。更新代码并构建后需重启后台才会加载新规则，仅重新打开 TUI 不会更新后台。
+
+## Three.js 夜间打字预览
+
+安装依赖后运行 `npm run scene`，打开 [本机预览](http://127.0.0.1:4317)。可切换房间全景和人物近景，也可暂停动作。该预览独立于 Agent 服务。
+
+网页启动时按 [scene-assets.lock.json](scene-assets.lock.json) 校验并加载 `scene-assets/<bundle>/`。在获准使用该资产包的机器上，把对应版本目录放在此处即可预览。原来的 `animation/previews/three/` 保留作对照。改夜景受光去 [night-lighting.js](scene/night-lighting.js)，改打字关键帧打开美术仓库的 [typing.blend](animation/actions/typing.blend)。
+
+前端的 [来信响应参数](scene/message-response.json) 指向三个独立人物反应和一个独立气泡。`scene:check` 对照美术索引实测的三组起播帧，也会检查当前打字制作源是否与网页锁定版本一致。真实聊天触发尚待接入。
+
+美术源文件有改动时，从本仓库根目录重建。需要 Python 3.11+、Goo Blender 5.2.1、制作机的 MMD Tools 和 glTF 插件，以及作者的标准 V4 原包。两条本机路径可替换。命令在临时目录重新导出并检查发束、刘海和领带运动，成功后创建版本目录并切换锁文件。已启动的预览服务重启后使用新包。
+
+团队复现时按锁文件里的 `artRevision` 取得对应美术提交。制作中从未提交的美术工作树试构建时，这项留空，锁文件仍记录实际输入的指纹。原作者素材的取得和分发约定见协作方案。
+
+```powershell
+$goo = 'D:/Download/GooBlender-5.2.1/blender-5.2.1-git.0051aee0-windows64/blender.exe'
+npm run scene:build -- --blender $goo --archive 'D:/Download/Miku_V4.zip'
+npm run scene:check
+npm run scene
+```
 
 ## 安装与检查
 

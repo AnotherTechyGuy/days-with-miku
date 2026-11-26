@@ -155,8 +155,8 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const [workPrompt, personal] = system.split('## 陪伴');
     assert.match(workPrompt!, /## 工作[\s\S]*短任务也一样/);
     assert.ok(personal?.includes('MAIN_ONLY_PERSONA_MARKER'));
-    assert.match(personal!, /我可以翻翻月笔记/);
-    assert.doesNotMatch(workPrompt!, /MAIN_ONLY_PERSONA_MARKER|我可以翻翻月笔记/);
+    assert.match(personal!, /## 我的记忆[\s\S]*月笔记/);
+    assert.doesNotMatch(workPrompt!, /MAIN_ONLY_PERSONA_MARKER|## 我的记忆/);
     assert.doesNotMatch(personal!, /work_delegate|工作规则/);
     assert.equal(workPrompt!.match(/^- \w+ — /gm)?.length, 14);
     for (const tool of mainRequest.tools!) assert.ok(workPrompt!.includes('- ' + tool.function.name + ' — '));

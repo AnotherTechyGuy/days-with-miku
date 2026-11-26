@@ -1,5 +1,6 @@
 # Independent animation repository
 /animation/
+/scene-assets/
 
 # Dependencies and generated output
 node_modules/
