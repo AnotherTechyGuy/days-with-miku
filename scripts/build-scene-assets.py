@@ -83,6 +83,8 @@ def build(blender, archive):
         if room["sha256"] != inputs["animation/scene/dayswithmiku.blend"] or inputs != source_versions():
             raise RuntimeError("Source files changed during export. Run again with the new sources.")
         files = {p.relative_to(package).as_posix(): digest(p) for p in sorted(package.rglob("*")) if p.is_file()}
+        if room["chairShadowPlate"] not in files:
+            raise RuntimeError("Missing the chair's dark-band render")
         bundle = hashlib.sha256(json.dumps(files, sort_keys=True, ensure_ascii=False,
                                            separators=(",", ":")).encode()).hexdigest()
         destination = OUTPUT / bundle

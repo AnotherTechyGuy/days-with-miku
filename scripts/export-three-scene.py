@@ -17,6 +17,7 @@ scene = bpy.context.scene
 character = scene.objects["Miku_V4_mesh"]
 armature = character.find_armature()
 scene.frame_set(104)
+CHAIR_SHADOW_PLATE = "chair-dark.png"
 
 
 def three_vector(v):
@@ -36,7 +37,7 @@ def scene_settings():
             lights.append(dict(name=obj.name, kind=obj.data.type, power=obj.data.energy,
                 color=list(obj.data.color), pos=three_vector(obj.matrix_world.translation),
                 toward=three_vector(obj.matrix_world.to_quaternion() @ Vector((0, 0, 1)))))
-    info = dict(source=Path(bpy.data.filepath).name,
+    info = dict(source=Path(bpy.data.filepath).name, chairShadowPlate=CHAIR_SHADOW_PLATE,
         sha256=hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(),
         camera=dict(pos=three_vector(camera.matrix_world.translation),
         forward=three_vector(rotation @ Vector((0, 0, -1))),
@@ -52,6 +53,13 @@ def render_room():
     scene.render.image_settings.color_mode = 'RGB'
     scene.render.resolution_percentage = 100
     scene.render.filepath = str(out / "room-light.png")
+    bpy.ops.render.render(write_still=True)
+    # Keep the camera, local light tint, pigment and stitching identical. Only
+    # the chair's authored band selector changes for this second projection.
+    group = bpy.data.node_groups["联名椅 · 夜景分档受光"]
+    visibility = group.nodes["人物投影 · 分档受光"].inputs[1]
+    visibility.default_value = 0
+    scene.render.filepath = str(out / CHAIR_SHADOW_PLATE)
     bpy.ops.render.render(write_still=True)
 
 

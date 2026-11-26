@@ -19,9 +19,11 @@ async function start() {
   const scene = new T.Scene();
   const textures = new T.TextureLoader();
   const gltf = new GLTFLoader();
-  const [info, specs, room, model, plate] = await Promise.all([
-    json('room.json'), json('materials.json'), gltf.loadAsync(assets + 'room.glb'),
+  const roomInfo = json('room.json');
+  const [info, specs, room, model, plate, shadowPlate] = await Promise.all([
+    roomInfo, json('materials.json'), gltf.loadAsync(assets + 'room.glb'),
     gltf.loadAsync(assets + 'typing.glb'), textures.loadAsync(assets + 'room-light.png'),
+    roomInfo.then(info => info.chairShadowPlate && textures.loadAsync(assets + info.chairShadowPlate)),
   ]);
   const fileNames = new Set(['shading_hint.png']);
   for (const spec of Object.values(specs)) {
@@ -72,9 +74,10 @@ async function start() {
   key.shadow.normalBias = 0.0008;
   scene.add(key, key.target);
   plate.colorSpace = T.SRGBColorSpace;
+  if (shadowPlate) shadowPlate.colorSpace = T.SRGBColorSpace;
   const shadowDepth = key.shadow.camera.far - key.shadow.camera.near;
   const baked = roomMaterial(plate, projector, shadowDepth);
-  const chair = roomMaterial(plate, projector, shadowDepth, true);
+  const chair = roomMaterial(plate, projector, shadowDepth, {chair:true, shadowPlate});
   room.scene.traverse(obj => {
     if (!obj.isMesh) return;
     obj.material = obj.userData.chairShadow ? chair : baked;

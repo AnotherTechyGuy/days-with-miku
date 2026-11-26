@@ -1,20 +1,21 @@
 {
   "format": 1,
-  "bundle": "21e31c1d7bc928658755bf906242db9a433dbd9d0f15661da399ac52dbce228b",
-  "artRevision": "3079bb3e2ef4a429c14947107aa4d22b4d154fc0",
+  "bundle": "5acdcc0c4b12b02600e1930c84d42fb1c33d7b8ec5595bd5c90cdabcd073db92",
+  "artRevision": "39cb569b0b9b90d687c5e68dfdb2868fb28b09cf",
   "sources": {
-    "animation/scene/dayswithmiku.blend": "9f67f95e9ef8330b2d1760c59a32e018dde89ac036863018eb9fa75d12d285ed",
+    "animation/scene/dayswithmiku.blend": "fc91ebd95d341457e7cbdcab2a24c85ce8f5a24741ec407a31eee234e12be90f",
     "animation/characters/miku.blend": "32504aa2bd931c159300c97453f9e7d3bb1d46fc99879f0c8499fc4d5b259102",
     "animation/characters/source.json": "6e5a543be49bb241853f010bd23b150f4bc31b9f78fdbf3ddaf7538c405e0b1d",
     "animation/actions/typing.blend": "503b01f49b24fad91a5f1eabc147781797be6d0f90b0cde47eb06a46b7d5ee0b",
     "animation/transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
-    "scripts/export-three-scene.py": "36e540548e4f70bb52ee3ebfaae38c5888c15cc25dd312389687b91db4940c0f"
+    "scripts/export-three-scene.py": "7b3a201c76ff78ce441952a674ea1a50171a0016e2149a2d27af26af583ba5ea"
   },
   "files": {
+    "chair-dark.png": "ffaeb52eb8fc6bc6fa9696a907a6a99a2f8efcfaa4a4fd75c9f1c9c54c2c3301",
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
-    "room-light.png": "86119aecb34c0ccefe3ab00fca91e53b717103db9c03a580c3961041a0e8dea5",
+    "room-light.png": "d1d32ce9a7502e53a14635aba159d35fdcffbb9baabc2dc14a4d653c1361d99a",
     "room.glb": "f0f0b3ef41422ec315cc056aacbe0f5b2fabbb9c4abff464c09aa876d391d8f8",
-    "room.json": "2a943472911aa68d8e46865b475647570b2b337be614aed4ae59f3576f7fc946",
+    "room.json": "5cf30ef4814d1baebfc205837121043c7a6c99803f4d9560f589edf5f79b7abb",
     "textures/body_sb.png": "ca0b8d657eeb912276e61b652700afd749e558d611647ce87edf04fb93237547",
     "textures/body_shd.png": "f8d76868d1bf28e798e845d50fba8cee866f25a11cb018cb72bc28e2e9fa3f41",
     "textures/cheek.png": "8f11e212ff3a75c780bd1585c72213aab0e6202f477cc46f803f78429277d59a",

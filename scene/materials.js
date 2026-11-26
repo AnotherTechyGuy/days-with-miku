@@ -10,10 +10,11 @@ const vertex = T.ShaderLib.shadow.vertexShader
 const shadowHeader = T.ShaderLib.shadow.fragmentShader.split('void main()')[0];
 const colorOutput = '\n#include <colorspace_fragment>\n}';
 
-export function roomMaterial(image, projector, shadowDepthRange, chair = false) {
+export function roomMaterial(image, projector, shadowDepthRange, {chair = false, shadowPlate} = {}) {
   return new T.ShaderMaterial({
-    defines: chair ? {CHAIR_SHADOW: 1} : {},
+    defines: {...(chair && {CHAIR_SHADOW: 1}), ...(shadowPlate && {CHAIR_DARK_PLATE: 1})},
     uniforms: {...T.UniformsUtils.clone(T.UniformsLib.lights), plate: {value:image},
+      ...(shadowPlate && {shadowPlate: {value:shadowPlate}}),
       projector:{value:projector}, shadowDepthRange:{value:shadowDepthRange}},
     lights:true, side:T.DoubleSide,
     // The merged room has positions only. It receives the performer's shadow
@@ -26,16 +27,18 @@ export function roomMaterial(image, projector, shadowDepthRange, chair = false) 
       varying vec3 worldP;
       uniform mat4 projector;
       uniform sampler2D plate;
+      #ifdef CHAIR_DARK_PLATE
+      uniform sampler2D shadowPlate;
+      #endif
       uniform float shadowDepthRange;
-      // The chair has a single shadow tone. Keep the existing distance falloff
-      // on other surfaces, and the same four-tap edge filtering on both.
+      // Filter coverage at the shadow edge. The material supplies the shadow color.
       #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
       float contactOcclusion(ivec2 texel, float depth) {
         ivec2 edge = ivec2(directionalLightShadows[0].shadowMapSize) - 1;
         float blocker = unpackRGBAToDepth(texelFetch(directionalShadowMap[0], clamp(texel, ivec2(0), edge), 0));
         float gap = (depth - blocker) * shadowDepthRange;
         #ifdef CHAIR_SHADOW
-        return 0.30 * smoothstep(0., 0.002, gap);
+        return smoothstep(0., 0.002, gap);
         #else
         return smoothstep(0., 0.002, gap) * mix(0.64, 0.19, smoothstep(0.035, 0.29, gap));
         #endif
@@ -62,7 +65,16 @@ export function roomMaterial(image, projector, shadowDepthRange, chair = false) 
         vec4 clip = projector * vec4(worldP, 1.);
         vec2 st = clip.xy / clip.w * 0.5 + 0.5;
         vec3 baked = texture2D(plate, st).rgb;
-        gl_FragColor = vec4(baked * roomVisibility(), 1.);` + colorOutput,
+        float visibility = roomVisibility();
+        #ifdef CHAIR_DARK_PLATE
+          vec3 shaded = mix(texture2D(shadowPlate, st).rgb, baked, visibility);
+        #elif defined(CHAIR_SHADOW)
+          // Older published rooms only contain the lit plate.
+          vec3 shaded = baked * mix(0.70, 1., visibility);
+        #else
+          vec3 shaded = baked * visibility;
+        #endif
+        gl_FragColor = vec4(shaded, 1.);` + colorOutput,
   });
 }
 
