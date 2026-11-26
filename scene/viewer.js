@@ -72,9 +72,13 @@ async function start() {
   key.shadow.normalBias = 0.0008;
   scene.add(key, key.target);
   plate.colorSpace = T.SRGBColorSpace;
-  const baked = roomMaterial(plate, projector, key.shadow.camera.far - key.shadow.camera.near);
+  const shadowDepth = key.shadow.camera.far - key.shadow.camera.near;
+  const baked = roomMaterial(plate, projector, shadowDepth);
+  const chair = roomMaterial(plate, projector, shadowDepth, true);
   room.scene.traverse(obj => {
-    if (obj.isMesh) {obj.material = baked; obj.receiveShadow = true;}
+    if (!obj.isMesh) return;
+    obj.material = obj.userData.chairShadow ? chair : baked;
+    obj.receiveShadow = true;
   });
   scene.add(room.scene);
   // Fill the distant sky and lit windows behind the depth-tested furniture.

@@ -43,7 +43,7 @@ Windows 外壳 ── 启动或连接当前用户的常驻后台
 
 若项目要改领带花纹或单个材质参数，建议在第一次有改稿时建立美术仓库的 `characters/miku-overrides/`，注明替换的原图路径或 PMX 材质名，并让导出脚本优先读取这些修订，其余沿用原包。若只是要让领带在台灯下显暖，调 Three.js 夜景受光。网页用的纹理、GLB 和 `materials.json` 都是可重新生成的产物。[当前人物导出脚本](scripts/export-three-scene.py)
 
-椅子的两组夜景色现由房间主文件的面料色带保存。Python 直接渲染这份材质。网页打字动作从 `actions/typing.blend` 导出，`review-scenes/03-typing.blend` 保留为同帧对照。
+在房间主文件里，改椅子原本的青色或莓红，编辑对应面料的「面料固有色」色带。改椅子受光的分档和暖反射，编辑九种面料共用的「联名椅 · 夜景分档受光」节点组。它读取房间台灯、屏光和窗光，随房间一起烘焙进网页底图。Miku 落在椅子上的活动投影强度在 `scene/materials.js` 调整。网页打字动作从 `actions/typing.blend` 导出，`review-scenes/03-typing.blend` 保留为同帧对照。
 
 ### 2.1 改动作本身，打开对应的 Action 源文件
 

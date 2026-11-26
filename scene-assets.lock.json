@@ -1,20 +1,20 @@
 {
   "format": 1,
-  "bundle": "b323bb4d33fa79e22b080d4b5a0e1b98a2ab861ac9d74f45c95edf840fd64f28",
-  "artRevision": "cc00a1bb7bd2de994bfa42079c073a620006a74d",
+  "bundle": "21e31c1d7bc928658755bf906242db9a433dbd9d0f15661da399ac52dbce228b",
+  "artRevision": "3079bb3e2ef4a429c14947107aa4d22b4d154fc0",
   "sources": {
-    "animation/scene/dayswithmiku.blend": "ab8b06010602113031a69d784925a43092392d49a94ac5b0fa72deb663d8e036",
+    "animation/scene/dayswithmiku.blend": "9f67f95e9ef8330b2d1760c59a32e018dde89ac036863018eb9fa75d12d285ed",
     "animation/characters/miku.blend": "32504aa2bd931c159300c97453f9e7d3bb1d46fc99879f0c8499fc4d5b259102",
     "animation/characters/source.json": "6e5a543be49bb241853f010bd23b150f4bc31b9f78fdbf3ddaf7538c405e0b1d",
     "animation/actions/typing.blend": "503b01f49b24fad91a5f1eabc147781797be6d0f90b0cde47eb06a46b7d5ee0b",
     "animation/transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
-    "scripts/export-three-scene.py": "94dc3050836752d867708d861ba15b1fa673dccf08808c8f53f679dbc4acfc11"
+    "scripts/export-three-scene.py": "36e540548e4f70bb52ee3ebfaae38c5888c15cc25dd312389687b91db4940c0f"
   },
   "files": {
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
-    "room-light.png": "c984e157bf95825edb1d26fc5a97f83ff116ff228fa87cbfeaeae1893a958e51",
-    "room.glb": "7615a21ccef673756221e226b7ff2f42c4b96074759279b3ad9529f55f7fb9d4",
-    "room.json": "6c0c7896008c5e8da20d64e5702c3c8edac3408682ff6b849541e0e2e5fad4ff",
+    "room-light.png": "86119aecb34c0ccefe3ab00fca91e53b717103db9c03a580c3961041a0e8dea5",
+    "room.glb": "f0f0b3ef41422ec315cc056aacbe0f5b2fabbb9c4abff464c09aa876d391d8f8",
+    "room.json": "2a943472911aa68d8e46865b475647570b2b337be614aed4ae59f3576f7fc946",
     "textures/body_sb.png": "ca0b8d657eeb912276e61b652700afd749e558d611647ce87edf04fb93237547",
     "textures/body_shd.png": "f8d76868d1bf28e798e845d50fba8cee866f25a11cb018cb72bc28e2e9fa3f41",
     "textures/cheek.png": "8f11e212ff3a75c780bd1585c72213aab0e6202f477cc46f803f78429277d59a",

@@ -10,8 +10,9 @@ const vertex = T.ShaderLib.shadow.vertexShader
 const shadowHeader = T.ShaderLib.shadow.fragmentShader.split('void main()')[0];
 const colorOutput = '\n#include <colorspace_fragment>\n}';
 
-export function roomMaterial(image, projector, shadowDepthRange) {
+export function roomMaterial(image, projector, shadowDepthRange, chair = false) {
   return new T.ShaderMaterial({
+    defines: chair ? {CHAIR_SHADOW: 1} : {},
     uniforms: {...T.UniformsUtils.clone(T.UniformsLib.lights), plate: {value:image},
       projector:{value:projector}, shadowDepthRange:{value:shadowDepthRange}},
     lights:true, side:T.DoubleSide,
@@ -26,14 +27,18 @@ export function roomMaterial(image, projector, shadowDepthRange) {
       uniform mat4 projector;
       uniform sampler2D plate;
       uniform float shadowDepthRange;
-      // The orthographic shadow map stores the moving caster's depth. Measure
-      // the gap in metres so a strand shades nearby upholstery more than a wall.
+      // The chair has a single shadow tone. Keep the existing distance falloff
+      // on other surfaces, and the same four-tap edge filtering on both.
       #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
       float contactOcclusion(ivec2 texel, float depth) {
         ivec2 edge = ivec2(directionalLightShadows[0].shadowMapSize) - 1;
         float blocker = unpackRGBAToDepth(texelFetch(directionalShadowMap[0], clamp(texel, ivec2(0), edge), 0));
         float gap = (depth - blocker) * shadowDepthRange;
+        #ifdef CHAIR_SHADOW
+        return 0.30 * smoothstep(0., 0.002, gap);
+        #else
         return smoothstep(0., 0.002, gap) * mix(0.64, 0.19, smoothstep(0.035, 0.29, gap));
+        #endif
       }
       #endif
       float roomVisibility() {

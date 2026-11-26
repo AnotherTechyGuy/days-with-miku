@@ -155,7 +155,8 @@ def export_room_geometry():
     # sampled projectively from the clean room pass made with this exact camera.
     import numpy as np
     dg = bpy.context.evaluated_depsgraph_get()
-    positions, triangles = [], []
+    positions = []
+    room_triangles, chair_triangles = [], []
     offset = 0
     excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围"}
     sources = []
@@ -184,26 +185,33 @@ def export_room_geometry():
             indices = np.empty((len(mesh.loop_triangles), 3), dtype=np.int32)
             mesh.loop_triangles.foreach_get("vertices", indices.ravel())
             positions.append(vertices)
-            triangles.append(indices + offset)
+            upholstery = any(mat and mat.name.startswith("联名椅面料 · ") for mat in mesh.materials)
+            target = chair_triangles if upholstery else room_triangles
+            target.append(indices + offset)
             offset += len(vertices)
             sources.append(obj.original.name)
         finally:
             obj.to_mesh_clear()
-    # Write a single indexed glTF primitive. Only positions are needed for the
-    # baked room pass, depth testing and receiving shadows.
+    # Both receivers use the same vertex buffer and room plate. Separate index
+    # ranges let the chair soften the moving shadow without changing the desk.
     import struct
     xyz = np.concatenate(positions).astype("<f4")
-    ids = np.concatenate(triangles).astype("<u4")
+    room_indices = np.concatenate(room_triangles)
+    chair_indices = np.concatenate(chair_triangles)
+    ids = np.concatenate((room_indices, chair_indices)).astype("<u4")
     vertex_bytes, index_bytes = xyz.tobytes(), ids.tobytes()
     size = len(vertex_bytes) + len(index_bytes)
-    gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])],
-        nodes=[dict(name="Night room", mesh=0)], meshes=[dict(primitives=[
-            dict(attributes=dict(POSITION=0), indices=1)])], buffers=[dict(byteLength=size)],
+    gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0, 1])],
+        nodes=[dict(name="Night room", mesh=0), dict(name="Chair", mesh=1, extras=dict(chairShadow=True))],
+        meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=i)]) for i in (1, 2)],
+        buffers=[dict(byteLength=size)],
         bufferViews=[dict(buffer=0,byteLength=len(vertex_bytes),target=34962),
             dict(buffer=0,byteOffset=len(vertex_bytes),byteLength=len(index_bytes),target=34963)],
         accessors=[dict(bufferView=0,componentType=5126,count=len(xyz),type="VEC3",
             min=xyz.min(axis=0).tolist(),max=xyz.max(axis=0).tolist()),
-            dict(bufferView=1,componentType=5125,count=ids.size,type="SCALAR")])
+            dict(bufferView=1,componentType=5125,count=room_indices.size,type="SCALAR"),
+            dict(bufferView=1,byteOffset=room_indices.size * 4,componentType=5125,
+                 count=chair_indices.size,type="SCALAR")])
     metadata = json.dumps(gltf,separators=(",",":")).encode()
     metadata += b" " * (-len(metadata) % 4)
     with (out / "room.glb").open("wb") as dest:
