@@ -2,6 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {characterMaterial, edgeMaterial, roomMaterial} from './materials.js';
 import {nightLighting as night} from './night-lighting.js';
+import {createTerminalScreen} from './terminal-screen.js';
 
 const status = document.querySelector('[role=status]');
 const canvas = document.querySelector('canvas');
@@ -84,6 +85,8 @@ async function start() {
     obj.receiveShadow = true;
   });
   scene.add(room.scene);
+  const terminal = info.terminalScreen && createTerminalScreen(info.terminalScreen, powershellRecording, renderer.capabilities);
+  if (terminal) scene.add(terminal.mesh);
   // Fill the distant sky and lit windows behind the depth-tested furniture.
   const far = new T.Mesh(new T.SphereGeometry(20, 16, 12), baked);
   far.position.copy(camera.position);
@@ -155,7 +158,10 @@ async function start() {
   renderer.setAnimationLoop(now => {
     if (document.hidden || (!playing && !dirty)) return;
     if (last && now-last < 1000 / 60 - 1) return;
-    if (playing && last) mixer.update((now-last) / 1000);
+    if (playing && last) {
+      mixer.update((now-last) / 1000);
+      terminal?.advance(now-last);
+    }
     last=now; renderer.render(scene,camera); dirty=false;
   });
 }

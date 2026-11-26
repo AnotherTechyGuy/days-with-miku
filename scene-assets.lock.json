@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "bundle": "5acdcc0c4b12b02600e1930c84d42fb1c33d7b8ec5595bd5c90cdabcd073db92",
+  "bundle": "f902ab5983d31c4d190558a3c796dd8035abe78d3d0fb0e3159535662cdd5788",
   "artRevision": "39cb569b0b9b90d687c5e68dfdb2868fb28b09cf",
   "sources": {
     "animation/scene/dayswithmiku.blend": "fc91ebd95d341457e7cbdcab2a24c85ce8f5a24741ec407a31eee234e12be90f",
@@ -8,14 +8,14 @@
     "animation/characters/source.json": "6e5a543be49bb241853f010bd23b150f4bc31b9f78fdbf3ddaf7538c405e0b1d",
     "animation/actions/typing.blend": "503b01f49b24fad91a5f1eabc147781797be6d0f90b0cde47eb06a46b7d5ee0b",
     "animation/transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
-    "scripts/export-three-scene.py": "7b3a201c76ff78ce441952a674ea1a50171a0016e2149a2d27af26af583ba5ea"
+    "scripts/export-three-scene.py": "bcdde40e0cc1cf00e5ed701ceb8b5e4627c2cf2cf082b51e0358d5523e05070c"
   },
   "files": {
-    "chair-dark.png": "ffaeb52eb8fc6bc6fa9696a907a6a99a2f8efcfaa4a4fd75c9f1c9c54c2c3301",
+    "chair-dark.png": "0768d6af5fe7236738131dcd7780bed2927d27d7c9a6841873b7da17a6806782",
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
-    "room-light.png": "d1d32ce9a7502e53a14635aba159d35fdcffbb9baabc2dc14a4d653c1361d99a",
-    "room.glb": "f0f0b3ef41422ec315cc056aacbe0f5b2fabbb9c4abff464c09aa876d391d8f8",
-    "room.json": "5cf30ef4814d1baebfc205837121043c7a6c99803f4d9560f589edf5f79b7abb",
+    "room-light.png": "88156f99e2007ab047928c283d26d6692d3fc821ace7d0ee4b06ba40e976ee50",
+    "room.glb": "afc351e1287dd89af9bc193ac8b907e13c667656877ebabb30c915a94724a8ee",
+    "room.json": "5c90b2acea36ff0bdc9792563f41dd6b9da4e56dc29ffc429f1605f1ab90f8d8",
     "textures/body_sb.png": "ca0b8d657eeb912276e61b652700afd749e558d611647ce87edf04fb93237547",
     "textures/body_shd.png": "f8d76868d1bf28e798e845d50fba8cee866f25a11cb018cb72bc28e2e9fa3f41",
     "textures/cheek.png": "8f11e212ff3a75c780bd1585c72213aab0e6202f477cc46f803f78429277d59a",
