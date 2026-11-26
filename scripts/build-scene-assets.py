@@ -15,6 +15,8 @@ OUTPUT = ROOT / "scene-assets"
 EXPORTER = ROOT / "scripts/export-three-scene.py"
 SOURCE_FILES = [
     ART / "scene/dayswithmiku.blend",
+    ART / "scene/media/night-circuit.mp4",
+    ART / "scene/media/crt-glass.png",
     ART / "characters/miku.blend",
     ART / "characters/source.json",
     ART / "actions/typing.blend",
@@ -80,6 +82,12 @@ def build(blender, archive):
                        cwd=ROOT, check=True)
         shutil.copyfile(ART / "transitions.json", package / "transitions.json")
         room = json.loads((package / "room.json").read_text("utf8"))
+        for slot in ("video", "glass"):
+            name = room["arcadeScreen"][slot]
+            media = ART / "scene/media" / name
+            if media not in SOURCE_FILES or Path(name).name != name:
+                raise ValueError(f"Unregistered CRT asset: {name}")
+            shutil.copyfile(media, package / name)
         if room["sha256"] != inputs["animation/scene/dayswithmiku.blend"] or inputs != source_versions():
             raise RuntimeError("Source files changed during export. Run again with the new sources.")
         files = {p.relative_to(package).as_posix(): digest(p) for p in sorted(package.rglob("*")) if p.is_file()}

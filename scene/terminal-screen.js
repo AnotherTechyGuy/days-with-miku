@@ -4,7 +4,7 @@ const width = 1280, height = 720, header = 36, bottom = height - 6;
 const colors = {cmd:'#f9f1a5', param:'#aaa', heading:'#82be76', ok:'#61b969', info:'#69b6cc'};
 
 // Rasterize history once. Padding it with the previous cycle makes the wrap a normal scroll.
-export function createTerminalScreen(surface, recording, capabilities) {
+export function createTerminalScreen(geometry, recording, capabilities) {
   const {sessions, events, promptText, commandParts, outputParts, fontSize, lineHeight} = recording;
   const prefixRows = Math.ceil((bottom - header) / lineHeight);
   const atlas = document.createElement('canvas');
@@ -120,9 +120,6 @@ export function createTerminalScreen(surface, recording, capabilities) {
         #include <colorspace_fragment>
       }`,
   });
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute('position', new T.Float32BufferAttribute(surface.positions, 3));
-  geometry.setAttribute('uv', new T.Float32BufferAttribute(surface.uv, 2));
   const mesh = new T.Mesh(geometry, material);
   mesh.name = 'PowerShell display';
   let time = 0, frame = 0;

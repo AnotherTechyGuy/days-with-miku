@@ -19,24 +19,31 @@ armature = character.find_armature()
 scene.frame_set(104)
 CHAIR_SHADOW_PLATE = "chair-dark.png"
 TERMINAL_SCREEN = "直屏 · 27寸平面 · 代码差异"
+ARCADE_SCREEN = "CRT · 凸面玻璃与游戏"
 
 
 def three_vector(v):
     return [v.x, v.z, -v.y]
 
-def terminal_geometry():
-    panel = scene.objects[TERMINAL_SCREEN].evaluated_get(bpy.context.evaluated_depsgraph_get())
+def screen_geometry(name):
+    panel = scene.objects[name].evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = panel.to_mesh()
     try:
         mesh.calc_loop_triangles()
         uv = mesh.uv_layers.active.data
-        positions, texcoords = [], []
+        positions, texcoords, indices = [], [], []
+        vertices = {}
         for triangle in mesh.loop_triangles:
             for loop in triangle.loops:
-                point = mesh.vertices[mesh.loops[loop].vertex_index].co
-                positions.extend(three_vector(panel.matrix_world @ point))
-                texcoords.extend(uv[loop].uv)
-        return dict(positions=positions, uv=texcoords)
+                vertex = mesh.loops[loop].vertex_index
+                coords = tuple(uv[loop].uv)
+                key = (vertex, coords)
+                if key not in vertices:
+                    vertices[key] = len(vertices)
+                    positions.extend(three_vector(panel.matrix_world @ mesh.vertices[vertex].co))
+                    texcoords.extend(coords)
+                indices.append(vertices[key])
+        return dict(positions=positions, uv=texcoords, indices=indices)
     finally:
         panel.to_mesh_clear()
 
@@ -54,8 +61,13 @@ def scene_settings():
             lights.append(dict(name=obj.name, kind=obj.data.type, power=obj.data.energy,
                 color=list(obj.data.color), pos=three_vector(obj.matrix_world.translation),
                 toward=three_vector(obj.matrix_world.to_quaternion() @ Vector((0, 0, 1)))))
+    arcade = screen_geometry(ARCADE_SCREEN)
+    nodes = scene.objects[ARCADE_SCREEN].active_material.node_tree.nodes
+    arcade.update(video=Path(bpy.path.abspath(nodes["投币待机 · NIGHT CIRCUIT"].image.filepath)).name,
+        glass=Path(bpy.path.abspath(nodes["玻璃 · 蜡笔弧光"].image.filepath)).name,
+        intensity=nodes["Emission"].inputs["Strength"].default_value)
     info = dict(source=Path(bpy.data.filepath).name, chairShadowPlate=CHAIR_SHADOW_PLATE,
-        terminalScreen=terminal_geometry(),
+        terminalScreen=screen_geometry(TERMINAL_SCREEN), arcadeScreen=arcade,
         sha256=hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(),
         camera=dict(pos=three_vector(camera.matrix_world.translation),
         forward=three_vector(rotation @ Vector((0, 0, -1))),
@@ -69,11 +81,12 @@ def render_room():
     character.hide_render = True
     # The web player draws the display surface. Keep the bezel and the existing
     # screen light, but clear the old graphic from the projected room plates.
-    panel_material = scene.objects[TERMINAL_SCREEN].active_material
-    color = panel_material.node_tree.nodes["Emission"].inputs["Color"]
-    for link in list(color.links):
-        panel_material.node_tree.links.remove(link)
-    color.default_value = (0.006, 0.008, 0.012, 1)
+    for name in (TERMINAL_SCREEN, ARCADE_SCREEN):
+        tree = scene.objects[name].active_material.node_tree
+        color = tree.nodes["Emission"].inputs["Color"]
+        for link in list(color.links):
+            tree.links.remove(link)
+        color.default_value = (0.006, 0.008, 0.012, 1)
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGB'
     scene.render.resolution_percentage = 100
@@ -191,7 +204,7 @@ def export_room_geometry():
     positions = []
     room_triangles, chair_triangles = [], []
     offset = 0
-    excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围", TERMINAL_SCREEN}
+    excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围", TERMINAL_SCREEN, ARCADE_SCREEN}
     sources = []
     for entry in dg.object_instances:
         obj = entry.object

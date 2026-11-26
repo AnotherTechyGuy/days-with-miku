@@ -3,6 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {characterMaterial, edgeMaterial, roomMaterial} from './materials.js';
 import {nightLighting as night} from './night-lighting.js';
 import {createTerminalScreen} from './terminal-screen.js';
+import {createArcadeScreen} from './arcade-screen.js';
 
 const status = document.querySelector('[role=status]');
 const canvas = document.querySelector('canvas');
@@ -13,6 +14,14 @@ async function json(file) {
   return response.json();
 }
 
+function displayGeometry(surface) {
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(surface.positions, 3));
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(surface.uv, 2));
+  if (surface.indices) geometry.setIndex(surface.indices);
+  return geometry;
+}
+
 async function start() {
   const renderer = new T.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
   renderer.shadowMap.enabled = true;
@@ -21,10 +30,12 @@ async function start() {
   const textures = new T.TextureLoader();
   const gltf = new GLTFLoader();
   const roomInfo = json('room.json');
-  const [info, specs, room, model, plate, shadowPlate] = await Promise.all([
+  const [info, specs, room, model, plate, shadowPlate, arcade] = await Promise.all([
     roomInfo, json('materials.json'), gltf.loadAsync(assets + 'room.glb'),
     gltf.loadAsync(assets + 'typing.glb'), textures.loadAsync(assets + 'room-light.png'),
     roomInfo.then(info => info.chairShadowPlate && textures.loadAsync(assets + info.chairShadowPlate)),
+    roomInfo.then(({arcadeScreen}) => arcadeScreen &&
+      createArcadeScreen(displayGeometry(arcadeScreen), arcadeScreen, assets, textures)),
   ]);
   const fileNames = new Set(['shading_hint.png']);
   for (const spec of Object.values(specs)) {
@@ -85,8 +96,9 @@ async function start() {
     obj.receiveShadow = true;
   });
   scene.add(room.scene);
-  const terminal = info.terminalScreen && createTerminalScreen(info.terminalScreen, powershellRecording, renderer.capabilities);
+  const terminal = info.terminalScreen && createTerminalScreen(displayGeometry(info.terminalScreen), powershellRecording, renderer.capabilities);
   if (terminal) scene.add(terminal.mesh);
+  if (arcade) scene.add(arcade.mesh);
   // Fill the distant sky and lit windows behind the depth-tested furniture.
   const far = new T.Mesh(new T.SphereGeometry(20, 16, 12), baked);
   far.position.copy(camera.position);
@@ -130,6 +142,7 @@ async function start() {
     mixer.clipAction(clip).play();
   }
   let close = false, playing = true, dirty = true, last = 0;
+  const syncArcade = () => arcade?.setPlaying(playing && !document.hidden);
   function resize() {
     const width = Math.max(1, Math.min(innerWidth, innerHeight * 16 / 9));
     const height = Math.round(width * 9 / 16);
@@ -149,9 +162,11 @@ async function start() {
   };
   document.querySelector('#play').onclick = event => {
     playing = !playing; last = 0; dirty = true;
+    syncArcade();
     event.target.textContent = playing ? '暂停' : '继续';
   };
-  document.addEventListener('visibilitychange', () => {last=0; dirty=true;});
+  document.addEventListener('visibilitychange', () => {last=0; dirty=true; syncArcade();});
+  syncArcade();
   mixer.setTime(103 / 30);
   document.querySelector('footer').hidden = false;
   status.hidden = true;
