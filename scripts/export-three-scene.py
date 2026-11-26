@@ -64,7 +64,7 @@ def scene_settings():
     arcade = screen_geometry(ARCADE_SCREEN)
     nodes = scene.objects[ARCADE_SCREEN].active_material.node_tree.nodes
     arcade.update(video=Path(bpy.path.abspath(nodes["投币待机 · NIGHT CIRCUIT"].image.filepath)).name,
-        glass=Path(bpy.path.abspath(nodes["玻璃 · 蜡笔弧光"].image.filepath)).name,
+        glass=Path(bpy.path.abspath(nodes["玻璃 · 表面高光"].image.filepath)).name,
         intensity=nodes["Emission"].inputs["Strength"].default_value)
     info = dict(source=Path(bpy.data.filepath).name, chairShadowPlate=CHAIR_SHADOW_PLATE,
         terminalScreen=screen_geometry(TERMINAL_SCREEN), arcadeScreen=arcade,
