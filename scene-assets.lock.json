@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "bundle": "ec4c5b642919275d0af66ae900e840667960aedb78184310e312494337c19785",
-  "artRevision": "3f45053d293c57e3e377d910755a96b2177aed43",
+  "bundle": "df6119c3c013df88668e70c3aaa6e4dbfc9e3b0cbb795869531012767688d7dd",
+  "artRevision": "fcb3befa07692046a63d70a6e36d5e4ee4ff3593",
   "sources": {
     "animation/scene/dayswithmiku.blend": "ae549bb70a47cc5e1946467ffc4f7d45012d77c0056b16d34187e72345960a27",
     "animation/scene/media/night-circuit.mp4": "263388418ec29066a61f563a7b65566466f6bb27a0d0783522cc36af173264d5",
@@ -9,7 +9,7 @@
     "animation/characters/miku.blend": "32504aa2bd931c159300c97453f9e7d3bb1d46fc99879f0c8499fc4d5b259102",
     "animation/characters/source.json": "6e5a543be49bb241853f010bd23b150f4bc31b9f78fdbf3ddaf7538c405e0b1d",
     "animation/actions/typing.blend": "503b01f49b24fad91a5f1eabc147781797be6d0f90b0cde47eb06a46b7d5ee0b",
-    "animation/actions/fufu-idle.blend": "10724d23ec906ba375e41eca49b0b8b5209d32909ee8f38719e4cccfa58a8847",
+    "animation/actions/fufu-idle.blend": "4d5829ad2c213ea43f9eff8f17e06172507b8ea62d043d10ba65dca94c462d2c",
     "animation/tools/export-fufu-idle.py": "8a3970f06b76b6c565d7a2cabc9380f2a0e5c6b92e812375c1ec3c075c93f46a",
     "animation/transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
     "scripts/export-three-scene.py": "f7452ceb0fc75b529d5f419a28a22b41b3a3f77841ede5389629686a918934f2"
@@ -17,7 +17,7 @@
   "files": {
     "chair-dark.png": "32f982c66653db386e7afe18180bc0020149aab4fd4ec53dde7a0ce663d513bc",
     "crt-glass.png": "fd9e8cd01f4dd806a97cd904eb06e3969e287345e0d565134e476af58c51368a",
-    "fufu-idle.glb": "d5d27db4a14154036a07cccadaff90531047f01038cbec8ece8f5034f6b727fb",
+    "fufu-idle.glb": "479113e14017e3f1b1829f51cb26b87f962348a885077e251f55c730a593b503",
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
     "night-circuit.mp4": "263388418ec29066a61f563a7b65566466f6bb27a0d0783522cc36af173264d5",
     "room-light.png": "e21c1c985d423d3c0a561f5bf8a926e4e16c8c0a6f2a11327a6f46b2691c5d6b",
