@@ -1,6 +1,7 @@
 # Independent animation repository
 /animation/
 /scene-assets/
+Miku_V4.zip
 
 # Dependencies and generated output
 node_modules/
@@ -9,6 +10,7 @@ coverage/
 *.tsbuildinfo
 
 # Local agent state, workspaces and transcripts
+/.codex-attachments/
 .miku/
 /workspaces/
 /transcripts/
