@@ -7,7 +7,7 @@
 | 确认产品范围和交互目标 | [产品设计文档](<docs/Days with Miku 产品设计文档.md>)。早期目标和取舍见[通用 Agent Harness 项目方向](<docs/通用 Agent Harness 项目方向.md>)。 |
 | 修改应用，确定由哪个模块负责、要跑哪些检查 | [开发 Agent 约定](AGENTS.md)和[实施指南的模块表](docs/开发实施指南.md#2-模块与数据归属)。 |
 | 调整 Miku 的人格、记忆或提示 | 在[人格预设](personas/miku.md)修改角色表达。记忆机制见[长期记忆与工作区上下文设计](<docs/Miku 长期记忆与工作区上下文设计.md>)，核对模型看到的内容可查[提示词展开示例](<docs/Miku 记忆提示词全文.md>)。 |
-| 修改房间、动作或网页表现 | 从[美术制作入口](animation/README.md)选工程。跨 Blender 和网页的分工见[Windows 产品架构与资产协作方案](<docs/Windows 产品架构与资产协作方案.md>)。 |
+| 修改房间、动作或网页表现 | 从[美术制作入口](https://github.com/freezinlove/days-with-miku-art#readme)选工程。跨 Blender 和网页的分工见[Windows 产品架构与资产协作方案](<docs/Windows 产品架构与资产协作方案.md>)。 |
 | 查某次验证的条件、结果和遗留项 | 查[开发与验收记录](docs/开发与验收记录.md)。Skill 复盘与 Hermes 的逐项对照见[专题审计](<docs/Skill 自进化对照审计.md>)。 |
 
 ## 当前可用
@@ -34,23 +34,29 @@
 
 ## Three.js 夜间打字预览
 
-已有当前场景包时，在应用根目录运行 `npm run scene`，打开[本机预览](http://127.0.0.1:4317)。可切换房间全景和人物近景，也可暂停动作。该预览独立于 Agent 服务。
+当前场景包随应用仓库提交。预览支持切换房间全景和人物近景、暂停和继续播放，可独立于 Agent 后台启动。
 
 ### 从新检出的项目启动
 
-1. 从维护者取得应用仓库地址并克隆。进入应用根目录，用 Node 24 或更高版本运行 `npm ci`。
-2. 打开 [scene-assets.lock.json](scene-assets.lock.json)，将完整的 `bundle` 编号交给维护者。当前由维护者从制作机的 `scene-assets/<bundle>/` 提供获准交接的整包，保留目录名。若以后通过 GitHub Release 提供获准分发的包，下载并解压同编号的附件即可。需要从源文件构建时，见下方「从美术源文件构建」。
-3. 在**新克隆的应用根目录**运行以下 PowerShell 命令。交接目录中应直接包含以完整编号命名的子目录。预览服务启动时会校验包内文件。
+安装 Node.js 24 或更高版本，运行以下命令，再打开[本机预览](http://127.0.0.1:4317)。预览从 `scene-assets/` 读取模型和贴图，按[锁文件](scene-assets.lock.json)校验内容。
 
 ```powershell
-$bundle = (Get-Content -Raw -LiteralPath ./scene-assets.lock.json | ConvertFrom-Json).bundle
-$handoff = Read-Host '交接目录的路径'
-New-Item -ItemType Directory -Path ./scene-assets -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $handoff $bundle) -Destination ./scene-assets -Recurse -ErrorAction Stop
+git clone https://github.com/freezinlove/days-with-miku.git
+cd days-with-miku
+npm ci
 npm run scene
 ```
 
-只看网页时，有运行包即可。要编辑动作、重烘头发和领带或运行 `npm run scene:check`，先安装 Git LFS，再从维护者取得美术仓库地址，克隆到应用根目录的 `animation/`。要复核网页锁定的美术版本，在新克隆的应用根目录另开终端运行下面的命令。复核结束后，切回自己的制作分支再开始编辑。动作制作和审片入口见[美术 README](animation/README.md)。
+### 美术成员首次设置
+
+需要编辑动作、重烘头发和领带或运行 `npm run scene:check` 的成员，先安装 Git LFS，再从应用根目录运行下面两条命令。[美术仓库](https://github.com/freezinlove/days-with-miku-art)会克隆到工具约定的 `animation/` 位置。应用与美术各自在自己的分支提交和拉取。
+
+```powershell
+git lfs install
+git clone https://github.com/freezinlove/days-with-miku-art.git animation
+```
+
+要核对当前网页使用的制作源，在新克隆的应用根目录运行以下命令。复核结束后，用 `git -C animation switch -` 回到之前的制作分支。日常制作和审片入口见[美术 README](animation/README.md)。
 
 ```powershell
 $revision = (Get-Content -Raw -LiteralPath ./scene-assets.lock.json | ConvertFrom-Json).artRevision
@@ -65,7 +71,7 @@ npm run scene:check
 
 改夜景受光去 [night-lighting.js](scene/night-lighting.js)，改打字关键帧打开美术仓库的 [typing.blend](animation/actions/typing.blend)。
 
-平时在 `scene-assets/` 只保留锁文件指定的包。新包验收通过、预览服务重启并载入新包后，再整理旧包。本机需要回滚的旧包保存在 `../archive/Days with Miku/scene-assets/`。回看旧提交时，按该提交锁文件中的 `bundle` 找到同名目录，复制到该版本的 `scene-assets/` 下，再运行 `npm run scene`。早期的 Three.js 预览导出单独保存在 `../archive/Days with Miku/animation-previews/three/`，可供对照。
+每个应用提交只跟踪一个已验收的场景包。回看已经随 Git 提交的包，检出相应应用版本即可。更早的应用提交仅有锁文件，对应的旧包保存在制作机的 `../archive/Days with Miku/scene-assets/`，按 `bundle` 编号取回即可。早期 Three.js 预览导出位于同一外部归档的 `animation-previews/three/`。
 
 前端的 [来信响应参数](scene/message-response.json) 指向三个独立人物反应和一个独立气泡。`scene:check` 对照美术索引实测的三组起播帧，也会检查当前打字制作源是否与网页锁定版本一致。真实聊天触发尚待接入。
 
@@ -82,6 +88,17 @@ $goo = 'D:/Download/GooBlender-5.2.1/blender-5.2.1-git.0051aee0-windows64/blende
 npm run scene:build -- --blender $goo --archive 'D:/Download/Miku_V4.zip'
 npm run scene:check
 npm run scene
+```
+
+新导出的目录默认被 Git 忽略。验收通过后，在应用根目录把新包和锁文件一起暂存，并从 Git 移除上次提交的旧包。旧包仍留在本机，可在预览切换后移到外部归档。检查暂存内容后一起提交。
+
+```powershell
+$bundle = (Get-Content -Raw -LiteralPath ./scene-assets.lock.json | ConvertFrom-Json).bundle
+$previous = (git show HEAD:scene-assets.lock.json | ConvertFrom-Json).bundle
+git add -f -- "scene-assets/$bundle"
+git add -- scene-assets.lock.json
+if ($previous -ne $bundle) { git rm -r --cached -- "scene-assets/$previous" }
+git diff --cached --stat
 ```
 
 ## 安装与检查

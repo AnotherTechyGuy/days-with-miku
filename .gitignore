@@ -1,7 +1,9 @@
 # Independent animation repository
 /animation/
-/scene-assets/
 Miku_V4.zip
+
+# Unpublished exports stay local. The approved bundle is explicitly added to Git.
+/scene-assets/*
 
 # Dependencies and generated output
 node_modules/
