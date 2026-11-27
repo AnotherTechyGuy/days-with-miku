@@ -1,6 +1,6 @@
 # Days with Miku · Windows 产品架构与资产协作方案
 
-2026-11-26 · 打字试点已落地。现行入口见 [应用 README](README.md) 和 [美术 README](animation/README.md)。Windows 外壳和真实消息驱动的场景交互仍是后续集成工作。
+2026-11-26 · 打字试点已落地。现行入口见 [应用 README](../README.md) 和 [美术 README](../animation/README.md)。Windows 外壳和真实消息驱动的场景交互仍是后续集成工作。
 
 ## 1. 产品怎样运行
 
@@ -33,22 +33,22 @@ Windows 外壳 ── 启动或连接当前用户的常驻后台
 |---|---|---|
 | 房间、桌椅造型、家具材质、原贴图、主相机、灯位与基准光色 | 美术仓库的 `scene/dayswithmiku.blend` 及它引用的源素材。在主场景组织可链接的共享集合。后续若两位美术需要同时编辑不同资产，可把那件资产提取到独立文件，由主场景链接 | 动作工作工程重载房间引用。网页使用重新导出的房间几何、底图和灯光数据。 |
 | Miku 原模型、材质和贴图 | 以作者 ISAO 的 `Miku_V4.zip` 标准 V4 为准。造型、材质分区和材质参数查 `Miku_V4/Miku_V4.pmx`。每个部位用哪套 MME 效果查同目录的 `Miku_V4.emd`，贴图与效果文件按包内引用取用 | 当前人物导出从原包读取外观，从 Blender 取得可变形的网格、项目绑定和动作。工作场景中简化过的贴图和 Goo 材质仅供制作预览。 |
-| Miku 的项目骨架、蒙皮权重和表情控制 | 统一改美术仓库的 [characters/miku.blend](animation/characters/miku.blend)。打字工程已通过相对路径 Link「Miku · 角色绑定」，其余已有动作保留既有制作方式 | 使用共享角色的工程更新到同一美术版本并重载引用，即可使用新绑定。 |
+| Miku 的项目骨架、蒙皮权重和表情控制 | 统一改美术仓库的 [characters/miku.blend](../animation/characters/miku.blend)。打字工程已通过相对路径 Link「Miku · 角色绑定」，其余已有动作保留既有制作方式 | 使用共享角色的工程更新到同一美术版本并重载引用，即可使用新绑定。 |
 | Miku 在夜景里有多暖、发束亮多少、接触阴影多深 | 应用仓库的 Three.js 场景。美术经常调整的值集中到夜景参数文件；高光、描边与阴影的计算留在材质代码 | 用网页实机看结果。改窗边灯位去 Blender，单独调人物对窗光的响应来这里。 |
 | 身体、表情、手指、发束、领带和道具的单段动作 | 打开 `actions/` 下对应的动作源文件，在链接的角色、房间和道具上编辑本地 Action。确认后发布该版本 | 打字等单段表演取指定 Action 和相应槽位。独立发束轨道、键帽或道具通道纳入导出和核对。 |
 | 桌上 CRT 的投币标题画面和玻璃高光 | 标题循环使用美术仓库的 `scene/media/night-circuit.mp4`，投币提示的渐变节奏在 `tools/render-night-circuit.py` 里改。左上角高光在 `scene/media/crt-glass.png`，玻璃弧度、UV 和发光强度在房间主文件的「CRT · 凸面玻璃与游戏」里改 | 重建后，房间播放和独立视频审核页都读取同一发布包。高光固定在房间的玻璃曲面上。 |
 | 掌机拿起→游玩→放回的顺序，来信时先弹气泡、隔多久开始侧目 | 应用仓库的前端场景脚本根据事件和当前活动选择动作、触发时机及需要的融合预设 | Three.js 在运行时触发各个动作。`review-scenes/` 只用于模拟事件、演示和验收。 |
 | 从当前人物动作切入另一个动作时，身体和发束各用多久、按什么曲线融合 | 美术仓库的共享融合预设（§2.2） | Three.js 播放器和 Blender 试播采用同版预设。 |
 
-**Miku 原版外观怎样核对。** 本次核对的整包 SHA-256 为 `92844f2f756bc833867e6d60647e500583da48d159891f5aabe54c1265f7ca68`。原包按原目录结构独立保存，Git 记录来源和版本。包内 readme 注明禁止商用和再分发，团队从作者渠道取得同版，随 Windows 应用分发人物资产前另行确认授权。[原模型与配套效果索引](animation/docs/model-reference.html)
+**Miku 原版外观怎样核对。** 本次核对的整包 SHA-256 为 `92844f2f756bc833867e6d60647e500583da48d159891f5aabe54c1265f7ca68`。原包按原目录结构独立保存，Git 记录来源和版本。包内 readme 注明禁止商用和再分发，团队从作者渠道取得同版，随 Windows 应用分发人物资产前另行确认授权。[原模型与配套效果索引](../animation/docs/model-reference.html)
 
-若项目要改领带花纹或单个材质参数，建议在第一次有改稿时建立美术仓库的 `characters/miku-overrides/`，注明替换的原图路径或 PMX 材质名，并让导出脚本优先读取这些修订，其余沿用原包。若只是要让领带在台灯下显暖，调 Three.js 夜景受光。网页用的纹理、GLB 和 `materials.json` 都是可重新生成的产物。[当前人物导出脚本](scripts/export-three-scene.py)
+若项目要改领带花纹或单个材质参数，建议在第一次有改稿时建立美术仓库的 `characters/miku-overrides/`，注明替换的原图路径或 PMX 材质名，并让导出脚本优先读取这些修订，其余沿用原包。若只是要让领带在台灯下显暖，调 Three.js 夜景受光。网页用的纹理、GLB 和 `materials.json` 都是可重新生成的产物。[当前人物导出脚本](../scripts/export-three-scene.py)
 
 在房间主文件里，改椅子原本的青色或莓红，编辑对应面料的「面料固有色」色带。改椅子受光的分档和暖反射，编辑九种面料共用的「联名椅 · 夜景分档受光」节点组。导出器用同一镜头先渲染正常房间，再把组内「人物投影 · 分档受光」的可见度设为零，渲染同一面料的暗档。改面料后重新构建场景，两张图一起更新。Three.js 在 Miku 实际挡光的位置选取暗档，投影轮廓和边缘过滤由 `scene/materials.js` 控制。网页打字动作从 `actions/typing.blend` 导出，`review-scenes/03-typing.blend` 保留为同帧对照。
 
 ### 2.1 改动作本身，打开对应的 Action 源文件
 
-**共享角色从哪份文件取。** 现有 11 份定稿审核工程中，当前播放的 Miku 都使用相同的 500 骨绑定。在 Blender 的 402 骨基础上，项目为烘焙增加了左右马尾各 37 根、领带 15 根、刘海 9 根。共享角色已从 `review-scenes/03-typing.blend` 的当前场景 `Scene` 提取，保留 `Miku_V4_arm`、它驱动的 `Miku_V4_mesh`、权重、形态键和视线控制。原审核文件保留作对照。其中 `Scene.001` 里的 `Miku_V4_arm.001` 和房间主文件中的人物都是 402 骨版本。新动作引用共享角色集合。[定稿打字工程](animation/review-scenes/03-typing.blend) · [项目发束绑定脚本](animation/tools/isao_rig.py)
+**共享角色从哪份文件取。** 现有 11 份定稿审核工程中，当前播放的 Miku 都使用相同的 500 骨绑定。在 Blender 的 402 骨基础上，项目为烘焙增加了左右马尾各 37 根、领带 15 根、刘海 9 根。共享角色已从 `review-scenes/03-typing.blend` 的当前场景 `Scene` 提取，保留 `Miku_V4_arm`、它驱动的 `Miku_V4_mesh`、权重、形态键和视线控制。原审核文件保留作对照。其中 `Scene.001` 里的 `Miku_V4_arm.001` 和房间主文件中的人物都是 402 骨版本。新动作引用共享角色集合。[定稿打字工程](../animation/review-scenes/03-typing.blend) · [项目发束绑定脚本](../animation/tools/isao_rig.py)
 
 打开 `animation/actions/typing.blend`，可以从主镜头看着 Miku 的手指和键盘调动作。房间布景、活动键帽和共享角色通过相对路径 Link。角色与键帽使用 Library Override，本地「定稿 · 普通打字」有五个槽位，分别驱动骨架、视线目标、人物表情和两组键帽形态键。打字关键帧和发束烘焙保存在动作文件中。
 
@@ -56,7 +56,7 @@ Windows 外壳 ── 启动或连接当前用户的常驻后台
 
 ### 2.2 改“怎么接”，编辑一份共享融合预设
 
-美术仓库根目录的 [transitions.json](animation/transitions.json) 随运行资产发布。`bodyAndAccessories` 分别为身体与发束记录时长（秒）、替换模式和 smoothstep 曲线，进入动作时新动作权重从 0 走到 1。新生成的 Blender 发束审核轨道读取其中的发束设置。
+美术仓库根目录的 [transitions.json](../animation/transitions.json) 随运行资产发布。`bodyAndAccessories` 分别为身体与发束记录时长（秒）、替换模式和 smoothstep 曲线，进入动作时新动作权重从 0 走到 1。新生成的 Blender 发束审核轨道读取其中的发束设置。
 
 以「身体快接，发束慢接」为例。下面是一条预设的两行设置，取自现有打字与扶耳交接的时长。其他动作组合也可以选它。
 
@@ -67,23 +67,23 @@ Windows 外壳 ── 启动或连接当前用户的常驻后台
 
 两段动作在交接期间同时播放。每条轨道分别用自己的时长算进度 `u`（0 到 1），新动作权重为 `u²(3−2u)`。时间走到四分之一、一半和四分之三时，新动作分别占约 16%、50% 和 84%。所以从交接起算 0.2 秒，身体已交给新动作，发束仍在继续融合。资产中已有独立发束烘焙的，按原有骨骼绑定和替换规则接管，避免同一组骨骼重复叠加。
 
-如果几段表演都选了这条预设，把发束时长从 0.5 秒改为 0.4 秒，统一刷新后，每处都按 0.4 秒交接。若只有睡醒需要更慢的收势，就在同一文件新增一条预设，由前端在睡醒时选用。现有发束脚本已经集中定义了 15 帧的时长和权重曲线，但安装时会把脚本复制进各个审核工程。迁移后的统一刷新应从项目里的预设和脚本重新生成受管理的 NLA 权重，并让导出工具检查预览所用的规则版本。[现有播放脚本](animation/tools/playback.py) · [审核工程安装脚本](animation/tools/install_review.py) · [Blender NLA 条带设置](https://docs.blender.org/manual/en/4.5/editors/nla/sidebar.html)
+如果几段表演都选了这条预设，把发束时长从 0.5 秒改为 0.4 秒，统一刷新后，每处都按 0.4 秒交接。若只有睡醒需要更慢的收势，就在同一文件新增一条预设，由前端在睡醒时选用。现有发束脚本已经集中定义了 15 帧的时长和权重曲线，但安装时会把脚本复制进各个审核工程。迁移后的统一刷新应从项目里的预设和脚本重新生成受管理的 NLA 权重，并让导出工具检查预览所用的规则版本。[现有播放脚本](../animation/tools/playback.py) · [审核工程安装脚本](../animation/tools/install_review.py) · [Blender NLA 条带设置](https://docs.blender.org/manual/en/4.5/editors/nla/sidebar.html)
 
 ### 2.3 前端决定什么时候播，审核场景负责演示和验收
 
-**以玩掌机时用户发来一条消息为例。** 前端收到消息事件，立即播放[气泡弹出动作](animation/actions/message-bubble.blend)，Miku 此时继续玩掌机。沿用当前定稿节奏，从同一事件起算 0.45 秒后，前端触发 Miku 的侧目动作。气泡与人物各自播放，可以同时在动。人物从游玩姿势切入侧目时，Three.js 播放器才按所选预设计算身体和发束的融合权重。
+**以玩掌机时用户发来一条消息为例。** 前端收到消息事件，立即播放[气泡弹出动作](../animation/actions/message-bubble.blend)，Miku 此时继续玩掌机。沿用当前定稿节奏，从同一事件起算 0.45 秒后，前端触发 Miku 的侧目动作。气泡与人物各自播放，可以同时在动。人物从游玩姿势切入侧目时，Three.js 播放器才按所选预设计算身体和发束的融合权重。
 
 | 场景 | 改来信专用的反应关键帧 | 在 Blender 看整段效果 |
 |---|---|---|
-| 闲坐来信 | [actions/idle-message.blend](animation/actions/idle-message.blend) | [review-scenes/09-idle-message.blend](animation/review-scenes/09-idle-message.blend) |
-| 掌机来信 | [actions/handheld-message.blend](animation/actions/handheld-message.blend) | [review-scenes/10-handheld-message.blend](animation/review-scenes/10-handheld-message.blend) |
-| 睡醒来信 | [actions/sleep-message.blend](animation/actions/sleep-message.blend) | [review-scenes/11-sleep-message.blend](animation/review-scenes/11-sleep-message.blend) |
+| 闲坐来信 | [actions/idle-message.blend](../animation/actions/idle-message.blend) | [review-scenes/09-idle-message.blend](../animation/review-scenes/09-idle-message.blend) |
+| 掌机来信 | [actions/handheld-message.blend](../animation/actions/handheld-message.blend) | [review-scenes/10-handheld-message.blend](../animation/review-scenes/10-handheld-message.blend) |
+| 睡醒来信 | [actions/sleep-message.blend](../animation/actions/sleep-message.blend) | [review-scenes/11-sleep-message.blend](../animation/review-scenes/11-sleep-message.blend) |
 
-要把侧目的角度调小，在掌机来信 Action 里改关键帧。要让 Miku 晚半拍才注意到消息，在前端 [message-response.json](scene/message-response.json) 改触发延迟。这里按当前活动引用三种独立反应。美术检查从审核场景实测气泡和人物入点，应用的 `npm run scene:check` 对照当前参数。网页目前播放打字，真实聊天事件的接线属于下一阶段。要让侧目开始后发束更快接上，在 §2.2 的共享融合预设里改时长。
+要把侧目的角度调小，在掌机来信 Action 里改关键帧。要让 Miku 晚半拍才注意到消息，在前端 [message-response.json](../scene/message-response.json) 改触发延迟。这里按当前活动引用三种独立反应。美术检查从审核场景实测气泡和人物入点，应用的 `npm run scene:check` 对照当前参数。网页目前播放打字，真实聊天事件的接线属于下一阶段。要让侧目开始后发束更快接上，在 §2.2 的共享融合预设里改时长。
 
 审核场景可以在任意测试帧模拟消息到达，例如在游玩循环快结束时触发一次，观察回绕时的视线和发梢。测试帧只对这次演示有效。若要让 Blender 和网页精确同步，试播工具读取前端同一份响应参数和同版融合预设，再摆放试播条带。实际游玩时由真实消息决定触发时刻。
 
-现有三个来信动作文件也附带完整试播 Scene。迁移时用已审核的画面对照，把反应关键帧保留在各自的 Action，把已认可的触发顺序和延迟写入前端。库内若继续附带完整试播，随发布生成即可。产品运行只需要前端事件逻辑、独立动作和共享预设。[现有动作资产索引](animation/docs/action-index.md) · [审核工程索引](animation/docs/review-index.md)
+现有三个来信动作文件也附带完整试播 Scene。迁移时用已审核的画面对照，把反应关键帧保留在各自的 Action，把已认可的触发顺序和延迟写入前端。库内若继续附带完整试播，随发布生成即可。产品运行只需要前端事件逻辑、独立动作和共享预设。[现有动作资产索引](../animation/docs/action-index.md) · [审核工程索引](../animation/docs/review-index.md)
 
 | 接点 | 怎样制作 | 怎样检查 |
 |---|---|---|
@@ -113,7 +113,7 @@ Windows 外壳 ── 启动或连接当前用户的常驻后台
 
 **一次发布的最小记录。** 在美术仓库选定提交 A，用该版导出工具、指定 Goo Blender 版本及角色源包生成资产包 B。包内记录输入、工具版本和文件摘要。应用仓库的一份 `scene-assets.lock.json` 指定 A、B 的固定下载位置、SHA-256 及资产格式版本。应用提交 C 则确定播放器、人物 Shader、夜景参数和这份清单。Windows 安装包按 C 构建并带上校验过的 B。开发同事只拿 C 和 B 就能打开同一画面，美术同事还能从 A 继续改源文件。
 
-团队美术仓库用 Git LFS 跟踪 Blender 工程，应用仓库用 `scene-assets.lock.json` 记录对应美术提交及运行资产包。同一 Blender 文件安排一人主改，其他成员可并行修改独立动作、贴图或代码。美术仓库的取得方式和本机旧历史位置见[美术 README](animation/README.md)。[Git LFS](https://git-lfs.com/)
+团队美术仓库用 Git LFS 跟踪 Blender 工程，应用仓库用 `scene-assets.lock.json` 记录对应美术提交及运行资产包。同一 Blender 文件安排一人主改，其他成员可并行修改独立动作、贴图或代码。美术仓库的取得方式和本机旧历史位置见[美术 README](../animation/README.md)。[Git LFS](https://git-lfs.com/)
 
 **日常评审围绕可见结果。** 纯材质修改附主镜头同帧对比；动作修改附短循环和关键接触帧。页面的开发信息显示正在使用的资产版本；历史截图带版本标识。打包时核对清单与摘要，避免交付混搭的房间、动作或贴图。更换一版美术，应用侧通常只需更新这份清单。更改纯渲染参数，则提交应用侧参数及对应对照图。
 

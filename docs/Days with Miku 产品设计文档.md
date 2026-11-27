@@ -752,7 +752,7 @@ AI 可参与界面、场景控制、Blender 脚本、资产检查与参数迭代
 
 用普通 Pi SDK 原型验证四件事：两项后台工作期间主对话可用；改向和停止作用于正确 session；关闭前台后任务继续、重连后状态可见；服务重启后能找回记录、识别中断并从现状继续工作。
 
-执行能力、配置行为、异常处理及参数以锁定版本 Pi CLI 为准，排除原生 TUI 和本产品自定义的委托、队列与人格行为。重试、HTTP 空闲超时、工具参数、压缩与资源配置直接沿用 Pi，不另加任务时长、调用次数或工具步数限制。当前为 1.5.2：默认最多三次自动重试、基础间隔 2000 ms；用户修改 Pi 配置时跟随修改。CLI 独有且未公开导出的初始化辅助函数集中在 harness/native.ts，直接使用安装包实现，升级须重新对照。已验证的场景和未覆盖的边界见[开发与验收记录](docs/开发与验收记录.md)。
+执行能力、配置行为、异常处理及参数以锁定版本 Pi CLI 为准，排除原生 TUI 和本产品自定义的委托、队列与人格行为。重试、HTTP 空闲超时、工具参数、压缩与资源配置直接沿用 Pi，不另加任务时长、调用次数或工具步数限制。当前为 1.5.2：默认最多三次自动重试、基础间隔 2000 ms；用户修改 Pi 配置时跟随修改。CLI 独有且未公开导出的初始化辅助函数集中在 harness/native.ts，直接使用安装包实现，升级须重新对照。已验证的场景和未覆盖的边界见[开发与验收记录](开发与验收记录.md)。
 
 ### 12.4 执行器能力约定
 
@@ -774,7 +774,7 @@ Skill、扩展和包优先沿用 Pi 已支持的格式、安装与资源加载�
 
 当前落地使用已锁定的 Pi 1.5.2 原生包管理、DefaultResourceLoader 与 MCP 扩展。资源在 Days with Miku 数据目录的 `pi/` 下安装／配置一次，供主 Agent、worker 与普通 session 加载；各自保留独立执行状态，不因此共享长期记忆。Skill 使用原生按需读取，包支持本地路径、npm 和 Git 来源。MCP 沿用 `mcp.json` 与 Pi CLI 配置入口，不自建 MCP 客户端或连接池；连接和 stdio 子进程跨普通回合保留，后台关闭时释放。共享配置或项目指令变化在下一轮重建相应运行时；直接编辑资源代码后使用 /reload。重载通过统一消息入口处理，不对正在运行的会话强制热切换。
 
-共享配置使用 Miku 数据目录中的 pi/，项目资源按 Pi 的信任设置与 trust.json 加载；需要信任选择时通过已有扩展对话入口询问，不自动确认。原生内置扩展、包、Skill 和模板使用 Pi 服务加载器。损坏扩展使初始化失败，无效 settings 配置按 Pi 警告并回退。选择、确认、输入与编辑已适配；自定义 Pi 终端组件、快捷键、主题与完整交互模式不复刻。harness 处理安装、加载和关闭，前端只传请求。依据为当前安装包的 [packages](./node_modules/@earendil-works/pi-coding-agent/docs/packages.md)、[skills](./node_modules/@earendil-works/pi-coding-agent/docs/skills.md)、[extensions](./node_modules/@earendil-works/pi-coding-agent/docs/extensions.md)、[MCP](./node_modules/@earendil-works/pi-coding-agent/docs/mcp.md) 与 [SDK 示例](./node_modules/@earendil-works/pi-coding-agent/examples/sdk/14-codemode-mcp.ts)。Skill 后台复盘与候选启用已接入上述资源，入口见 [README](README.md)。主 Agent 已接入[本地 Markdown 个人记忆](<Miku 长期记忆与工作区上下文设计.md>)。
+共享配置使用 Miku 数据目录中的 pi/，项目资源按 Pi 的信任设置与 trust.json 加载；需要信任选择时通过已有扩展对话入口询问，不自动确认。原生内置扩展、包、Skill 和模板使用 Pi 服务加载器。损坏扩展使初始化失败，无效 settings 配置按 Pi 警告并回退。选择、确认、输入与编辑已适配；自定义 Pi 终端组件、快捷键、主题与完整交互模式不复刻。harness 处理安装、加载和关闭，前端只传请求。依据为当前安装包的 [packages](../node_modules/@earendil-works/pi-coding-agent/docs/packages.md)、[skills](../node_modules/@earendil-works/pi-coding-agent/docs/skills.md)、[extensions](../node_modules/@earendil-works/pi-coding-agent/docs/extensions.md)、[MCP](../node_modules/@earendil-works/pi-coding-agent/docs/mcp.md) 与 [SDK 示例](../node_modules/@earendil-works/pi-coding-agent/examples/sdk/14-codemode-mcp.ts)。Skill 后台复盘与候选启用已接入上述资源，入口见 [README](../README.md)。主 Agent 已接入[本地 Markdown 个人记忆](<Miku 长期记忆与工作区上下文设计.md>)。
 
 ### 12.6 模块之间怎样协作
 
@@ -1083,7 +1083,7 @@ M2 闭环成立后即可用现有事件试作单场景与工作区切换，按 1
 
 12.7 的依赖检查与相关行为测试随功能持续执行；模块和数据归属说明随实现调整，不单独设立庞大的架构建设阶段。
 
-当前实施已接通常驻后台、委托与会话、Pi TUI、共享实际目录、统一消息入口和全局等待队列；普通 session 低频选择性关注与定时创建 worker 已接入同一后台。新工作不再自动创建副本、快照、目录独占或要求应用；历史副本与记录按需访问，未使用的副本创建流程与接口残留已清理。下一步以真实模型比较直接 Pi 与主 Agent 委托，检查并发协作、消息交接和返工成本。主 Agent 已接入个人记忆和后台回顾，实际验证范围见[开发与验收记录](docs/开发与验收记录.md)。
+当前实施已接通常驻后台、委托与会话、Pi TUI、共享实际目录、统一消息入口和全局等待队列；普通 session 低频选择性关注与定时创建 worker 已接入同一后台。新工作不再自动创建副本、快照、目录独占或要求应用；历史副本与记录按需访问，未使用的副本创建流程与接口残留已清理。下一步以真实模型比较直接 Pi 与主 Agent 委托，检查并发协作、消息交接和返工成本。主 Agent 已接入个人记忆和后台回顾，实际验证范围见[开发与验收记录](开发与验收记录.md)。
 
 ## 17 主要风险与待验证决策
 

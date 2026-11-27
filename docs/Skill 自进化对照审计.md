@@ -15,7 +15,7 @@
 | 中断、并发、历史 | 复盘让位、服务重启、失败后显式继续沿用该次迭代和输入用量；有新交付时手动复盘会纳入新材料。不同模型路由时按 Hermes 的 24 条尾部边界压缩旧历史，实际同模型回退和异模型两个路径都接到受控模型验证。文件变动、抢占、重复启用、并发拒绝、存在依赖的候选和多文件中途退出都有回归。 |
 | 成本与隔离 | 后台累计输入预算沿用 75%、600,000 上限和未知模型 120,000 的设定，迭代上限 16。Pi 按实际报告的用量记账；每项复盘的用量和来源可通过 `/skills` 查询。Miku 的独立 Pi 会话、可见技能范围和持久队列保留，无法保证 Hermes 同模型父会话的前缀缓存命中率。未做长期成本对照。 |
 
-扫描桥在临时目录中复现变更前后的文件及目录结构，不执行候选脚本。独立文件形式的 Pi 技能只扫描该文件。Windows 保留针对物理路径重定向的检查，批准和撤回使用原子替换。扫描和补丁在 Python 3.11.15、3.14.2 上实跑通过。[源码来源与适配](./vendor/hermes-skills/SOURCE.md) · [上游写入检查](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_scan.py)
+扫描桥在临时目录中复现变更前后的文件及目录结构，不执行候选脚本。独立文件形式的 Pi 技能只扫描该文件。Windows 保留针对物理路径重定向的检查，批准和撤回使用原子替换。扫描和补丁在 Python 3.11.15、3.14.2 上实跑通过。[源码来源与适配](../vendor/hermes-skills/SOURCE.md) · [上游写入检查](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_scan.py)
 
 本轮用同一远程模型重跑已有技能的月结场景。从训练数据到启用后的新数据，Miku 和原版 Hermes 四份 CSV 逐行通过。Miku 前台交付和审批前原文件不变，CLI 撤回恢复原文件，纯算术对话的复盘为零候选。额外盲测将 Miku 的候选内容装入新的技能库，重新分配项目，核对工具轨迹只读了已启用技能与新账本，结果为 Sol 11.40、Vale 4.57。Hermes 在此附加盲测的首次模型请求和重试均被服务商以额度不足拒绝，未产生可验证产物。真实模型月结发生在本轮修正过程中，随后收尾的提示文案和扫描适配以最终代码的工程回归验证。此前发布规则样例的结果保留为历史记录。
 
@@ -33,7 +33,7 @@
 | 写入先暂存，由用户启用 | 防止复盘模型把“已提交候选”告诉用户成“正式 Skill 已更新”。 | 待审是产品第 8.5 节的要求。工具与后端已经实施它，提示词只需如实说明工具效果，无须再规定一次审批流程。 |
 | 用用户的语言总结实际改动和依据 | 候选列表直接展示模型最后一段话，我希望中文用户打开列表就能读懂。 | “改了什么、为什么、依据在哪”有设计来源。“跟随用户语言”是我自加的展示偏好，放进学习提示词没有必要。Hermes 会从成功的工具动作生成摘要，Miku 把整段模型回复直接存作理由，容易生出这种额外指令。 |
 
-展开 Hermes 技能专用提示词引用的两个公共文本块后逐行比较，正文有**两处替换、一段追加**。两处替换都涉及 Pi 的技能加载写法或 Miku 没有的 Curator 锁定、后台合并说明。主动学习、优先修改已有技能、读后写、哪些经验不收录、允许零产出的正文保留原文。在实际请求层，Hermes 还会追加可用工具说明与显式关注点优先级；Miku 把复盘正文放到独立系统提示，工具通过 Pi 暴露，关注点只是 JSON 的一个字段。两者发给模型的完整请求不同。[Miku 提示词](./src/skills/prompt.ts) · [上游正文](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L532-L603) · [上游调用](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L1281-L1338) · [上游手动关注点](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L1465-L1475)
+展开 Hermes 技能专用提示词引用的两个公共文本块后逐行比较，正文有**两处替换、一段追加**。两处替换都涉及 Pi 的技能加载写法或 Miku 没有的 Curator 锁定、后台合并说明。主动学习、优先修改已有技能、读后写、哪些经验不收录、允许零产出的正文保留原文。在实际请求层，Hermes 还会追加可用工具说明与显式关注点优先级；Miku 把复盘正文放到独立系统提示，工具通过 Pi 暴露，关注点只是 JSON 的一个字段。两者发给模型的完整请求不同。[Miku 提示词](../src/skills/prompt.ts) · [上游正文](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L532-L603) · [上游调用](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L1281-L1338) · [上游手动关注点](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py#L1465-L1475)
 
 ### 有依据、应保留的部分
 
@@ -45,7 +45,7 @@
 | Pi 资源边界 | 沿用已有 Pi 技能发现、项目信任、共享目录及正常加载。Miku 无需引入第二套 Hermes 运行时、Curator 管理平台、跨任务版本锁或记忆审查。定向 patch、支持文件、候选 diff 都是现有职责。`diff` 和 `yaml` 分别做实际差异与文件头解析。 |
 | 通知和操作 | 复盘可以零产出；普通候选在列表等待查看，主对话不被逐次打断。TUI、CLI 和主 Agent 共用后台操作，与原设计一致。前台仍保有原生文件工具；之前的月结测试确实发生过前台绕开待审去改 Skill，因此提醒前台正常完成工作有依据。如何让前台主动提出候选仍有缺口，见下表。 |
 
-依据见[工作层](./src/work/skill-reviews.ts)、[候选存储](./src/skills/candidates.ts)、[Pi 接入](./src/harness/pi.ts)、[Hermes 触发判断](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/review_signals.py)、[待审写入](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/write_approval.py)和[技能回退](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_ledger.py#L569)。
+依据见[工作层](../src/work/skill-reviews.ts)、[候选存储](../src/skills/candidates.ts)、[Pi 接入](../src/harness/pi.ts)、[Hermes 触发判断](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/review_signals.py)、[待审写入](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/write_approval.py)和[技能回退](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_ledger.py#L569)。
 
 ### 会改变使用结果的差异
 
@@ -66,13 +66,13 @@
 | 恢复与持久化 | 原设计要求前台优先、保存必要进度；Miku 用持久 run、Pi 历史和草稿实现。Hermes 有按场景的取消、对托管本地模型的闲时派发与有界重排；Miku 将被前台抢占的复盘放回现有队列。普通失败保留草稿，显式继续只复用 `interrupted` 会话。 | 保留已有队列和必要恢复状态。不要照搬本项目没有的托管推理服务；也不能把所有中断、失败和重试说成已经等价。 |
 | 反馈、可见性与开销 | Hermes 从工具结果汇总真实操作并向父会话归集复盘用量，可配置通知。Miku 从实际草稿判断有无候选，但理由取模型最后回复；用户可看 diff、来源和检查，复盘用量未按相同方式归到来源工作。调度与候选去重会反复读取全量运行记录或候选正文。 | 默认安静、独立列表与差异可查应保留；展示真实改动可以减少对末尾文案的依赖。全量扫描是实现成本，当前没有长时间、大历史规模的性能测量。 |
 
-实现可核对[触发与选材](./src/work/skill-reviews.ts)、[执行与抢占](./src/work/index.ts)、[模型与预算](./src/harness/pi.ts)、[后台工具](./src/skills/index.ts)、[检查](./src/skills/checks.ts)、[候选启用](./src/skills/candidates.ts)和[配置加载](./src/config.ts)。上游对应[迭代计数](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/turn_iteration_prep.py#L144-L172)、[前台计数重置](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/tool_executor.py#L738-L745)、[手动入口](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/hermes_cli/cli_commands_mixin.py#L1505-L1524)、[定时任务](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/cron/scheduler.py#L2472)、[技能校验与扫描](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_tool.py)、[批量校验与暂存](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_batch.py)、[作用域及预算](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py)和[抢占与调度](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/run_agent.py#L780-L870)。
+实现可核对[触发与选材](../src/work/skill-reviews.ts)、[执行与抢占](../src/work/index.ts)、[模型与预算](../src/harness/pi.ts)、[后台工具](../src/skills/index.ts)、[检查](../src/skills/checks.ts)、[候选启用](../src/skills/candidates.ts)和[配置加载](../src/config.ts)。上游对应[迭代计数](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/turn_iteration_prep.py#L144-L172)、[前台计数重置](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/tool_executor.py#L738-L745)、[手动入口](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/hermes_cli/cli_commands_mixin.py#L1505-L1524)、[定时任务](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/cron/scheduler.py#L2472)、[技能校验与扫描](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_tool.py)、[批量校验与暂存](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/tools/skill_manager_batch.py)、[作用域及预算](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/agent/background_review.py)和[抢占与调度](https://github.com/NousResearch/hermes-agent/blob/f7e2898aaefc8f967dbf7345e3999a65672fe60e/run_agent.py#L780-L870)。
 
 ### 模块与用户入口
 
-现有分工可以保留。工作层持有会话、选材与排队，技能模块持有工具和文件变更，只有 harness 导入 Pi 执行包，前端使用 HTTP/SSE。高耦合最明显的地方是预算由 harness 计、抢占恢复由 work 决定，却没有交接已用预算；另一个是技能模块直到整次复盘结束才发布候选，把这次复盘的所有修改绑定在一起，并用同一段模型回复解释它们。修正这两处无须新建学习平台或第二个调度器。[执行预算](./src/harness/pi.ts) · [任务生命周期](./src/work/index.ts) · [候选发布](./src/skills/index.ts)
+现有分工可以保留。工作层持有会话、选材与排队，技能模块持有工具和文件变更，只有 harness 导入 Pi 执行包，前端使用 HTTP/SSE。高耦合最明显的地方是预算由 harness 计、抢占恢复由 work 决定，却没有交接已用预算；另一个是技能模块直到整次复盘结束才发布候选，把这次复盘的所有修改绑定在一起，并用同一段模型回复解释它们。修正这两处无须新建学习平台或第二个调度器。[执行预算](../src/harness/pi.ts) · [任务生命周期](../src/work/index.ts) · [候选发布](../src/skills/index.ts)
 
-TUI 支持从主对话选择来源、查看差异后返回、启用和撤回；用户身份可回看自己的候选，主 Agent 查询会按来源可见性过滤。普通文本客户端的 `/refine` 总是提交当前选中的会话，从主对话直接输入会被后端拒绝，要先选择工作会话。TUI 选择器过滤单会话排除状态，但没有结合全局关注开关和是否有工作可复盘，列表里能出现随后被后端拒绝的选项。这些属于入口一致性问题。启用后新会话正常发现技能；已有会话沿用 Pi 的加载和显式刷新机制，符合原设计。[终端选择器](./src/terminal/skills.ts) · [纯文本客户端](./src/cli.ts) · [来源权限](./src/work/skill-reviews.ts)
+TUI 支持从主对话选择来源、查看差异后返回、启用和撤回；用户身份可回看自己的候选，主 Agent 查询会按来源可见性过滤。普通文本客户端的 `/refine` 总是提交当前选中的会话，从主对话直接输入会被后端拒绝，要先选择工作会话。TUI 选择器过滤单会话排除状态，但没有结合全局关注开关和是否有工作可复盘，列表里能出现随后被后端拒绝的选项。这些属于入口一致性问题。启用后新会话正常发现技能；已有会话沿用 Pi 的加载和显式刷新机制，符合原设计。[终端选择器](../src/terminal/skills.ts) · [纯文本客户端](../src/cli.ts) · [来源权限](../src/work/skill-reviews.ts)
 
 ### 没有理由原样搬过来的上游设施
 

@@ -1,6 +1,6 @@
 # Development instructions
 
-Before changing behavior, read the [implementation guide](开发实施指南.md) and the relevant section of the [product design](<Days with Miku 产品设计文档.md>). The guide's [module table](开发实施指南.md#2-模块与数据归属) maps changes to their owner and focused checks. For Blender assets and baking, use the [art README](animation/README.md) and the art repository’s own `AGENTS.md` on the branch you are editing.
+Before changing behavior, read the [implementation guide](docs/开发实施指南.md) and the relevant section of the [product design](<docs/Days with Miku 产品设计文档.md>). The guide's [module table](docs/开发实施指南.md#2-模块与数据归属) maps changes to their owner and focused checks. For Blender assets and baking, use the [art README](animation/README.md) and the art repository’s own `AGENTS.md` on the branch you are editing.
 
 - Keep one small TypeScript application. Add modules only for existing responsibilities; no speculative plugin or workflow framework.
 - Only src/harness/ imports Pi execution packages. Only src/terminal/ imports pi-tui for presentation; do not embed Pi InteractiveMode or expose execution SDK objects to the frontend. Product modules use the actual execution contract, not SDK internals.

@@ -1,6 +1,6 @@
 # Miku 记忆与人格提示词全文
 
-本文供核对实际模型请求时查阅，示例按采集时的项目配置和 Pi 1.5.2 的系统消息顺序展开。第 1 节来自普通主对话的实际模型请求，〈…〉代表随运行变化的路径和自述。工作段从当轮可用工具取简表，工具的参数声明另随请求发送。要修改默认人格，编辑[人格预设](personas/miku.md)。工作规则与陪伴段组装见 [companion/prompt.ts](src/companion/prompt.ts)，记忆指引见 [companion/memory.ts](src/companion/memory.ts)。
+本文供核对实际模型请求时查阅，示例按采集时的项目配置和 Pi 1.5.2 的系统消息顺序展开。第 1 节来自普通主对话的实际模型请求，〈…〉代表随运行变化的路径和自述。工作段从当轮可用工具取简表，工具的参数声明另随请求发送。要修改默认人格，编辑[人格预设](../personas/miku.md)。工作规则与陪伴段组装见 [companion/prompt.ts](../src/companion/prompt.ts)，记忆指引见 [companion/memory.ts](../src/companion/memory.ts)。
 
 ## 1. 主 Agent 普通对话的系统提示
 
