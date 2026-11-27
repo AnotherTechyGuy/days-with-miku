@@ -21,7 +21,7 @@ async function start() {
   controls.enablePan = false;
   controls.minZoom = .35;
   controls.maxZoom = 4;
-  const asset = await new GLTFLoader().loadAsync('./fufu-idle.glb');
+  const asset = await new GLTFLoader().loadAsync('/assets/fufu-idle.glb');
   const rig = asset.scene.getObjectByName('Fufu_Idle');
   const surface = asset.scene.getObjectByName('Fufu_Surface');
   const [clip] = asset.animations;

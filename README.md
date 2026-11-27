@@ -32,13 +32,13 @@
 
 安装依赖后运行 `npm run scene`，打开 [本机预览](http://127.0.0.1:4317)。可切换房间全景和人物近景，也可暂停动作。该预览独立于 Agent 服务。
 
-同一服务的 [Fufu 单物体视口](http://127.0.0.1:4317/previews/fufu-idle.html) 可以旋转检查玩偶、拖动待机时间轴，或按房间里的屏占比看片。动作编辑入口是 [fufu-idle.blend](animation/actions/fufu-idle.blend)。
+房间桌上的 Fufu 播放九秒待机，随房间一起暂停和恢复。可在 [单物体视口](http://127.0.0.1:4317/previews/fufu-idle.html) 旋转玩偶、拖动时间轴。两处共用场景包里的同一份模型和动作。改关键帧打开 [fufu-idle.blend](animation/actions/fufu-idle.blend)，改桌面摆位打开 [房间主文件](animation/scene/dayswithmiku.blend)。
 
 网页启动时按 [scene-assets.lock.json](scene-assets.lock.json) 校验并加载 `scene-assets/<bundle>/`。在获准使用该资产包的机器上，把对应版本目录放在此处即可预览。原来的 `animation/previews/three/` 保留作对照。改夜景受光去 [night-lighting.js](scene/night-lighting.js)，改打字关键帧打开美术仓库的 [typing.blend](animation/actions/typing.blend)。
 
 前端的 [来信响应参数](scene/message-response.json) 指向三个独立人物反应和一个独立气泡。`scene:check` 对照美术索引实测的三组起播帧，也会检查当前打字制作源是否与网页锁定版本一致。真实聊天触发尚待接入。
 
-美术源文件有改动时，从本仓库根目录重建。需要 Python 3.11+、Goo Blender 5.2.1、制作机的 MMD Tools 和 glTF 插件，以及作者的标准 V4 原包。两条本机路径可替换。命令在临时目录重新导出并检查发束、刘海和领带运动，成功后创建版本目录并切换锁文件。已启动的预览服务重启后使用新包。
+美术源文件有改动时，从本仓库根目录重建。需要 Python 3.11+、Goo Blender 5.2.1、制作机的 MMD Tools 和 glTF 插件，以及作者的标准 V4 原包。两条本机路径可替换。完整构建会重新导出房间和角色并检查打字时的发束、刘海与领带。仅修改 Fufu 动作文件或其导出脚本时，构建会校验上一版场景包并复用其余资产。成功后创建版本目录并切换锁文件。已启动的预览服务重启后使用新包。
 
 团队复现时按锁文件里的 `artRevision` 取得对应美术提交。制作中从未提交的美术工作树试构建时，这项留空，锁文件仍记录实际输入的指纹。原作者素材的取得和分发约定见协作方案。
 

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 mode, source_arg, output_arg = sys.argv[sys.argv.index("--") + 1:]
 source = Path(source_arg).resolve()
@@ -20,6 +20,7 @@ scene.frame_set(104)
 CHAIR_SHADOW_PLATE = "chair-dark.png"
 TERMINAL_SCREEN = "直屏 · 27寸平面 · 代码差异"
 ARCADE_SCREEN = "CRT · 凸面玻璃与游戏"
+FUFU_ROOT = "Fufu · revsworks"
 
 
 def three_vector(v):
@@ -66,7 +67,11 @@ def scene_settings():
     arcade.update(video=Path(bpy.path.abspath(nodes["投币待机 · NIGHT CIRCUIT"].image.filepath)).name,
         glass=Path(bpy.path.abspath(nodes["玻璃 · 表面高光"].image.filepath)).name,
         intensity=nodes["Emission"].inputs["Strength"].default_value)
+    # Both the desk and the animated prop use glTF's Y-up axes.
+    y_up = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
+    placement = y_up @ scene.objects[FUFU_ROOT].matrix_world @ y_up.transposed()
     info = dict(source=Path(bpy.data.filepath).name, chairShadowPlate=CHAIR_SHADOW_PLATE,
+        fufuMatrix=[list(row) for row in placement],
         terminalScreen=screen_geometry(TERMINAL_SCREEN), arcadeScreen=arcade,
         sha256=hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(),
         camera=dict(pos=three_vector(camera.matrix_world.translation),
@@ -79,6 +84,9 @@ def scene_settings():
 def render_room():
     scene_settings()
     character.hide_render = True
+    # The four contact patches on the desk belong to a separate support object.
+    for piece in scene.objects[FUFU_ROOT].children_recursive:
+        piece.hide_render = True
     # The web player draws the display surface. Keep the bezel and the existing
     # screen light, but clear the old graphic from the projected room plates.
     for name in (TERMINAL_SCREEN, ARCADE_SCREEN):
@@ -205,6 +213,7 @@ def export_room_geometry():
     room_triangles, chair_triangles = [], []
     offset = 0
     excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围", TERMINAL_SCREEN, ARCADE_SCREEN}
+    excluded.update(piece.name for piece in scene.objects[FUFU_ROOT].children_recursive)
     sources = []
     for entry in dg.object_instances:
         obj = entry.object

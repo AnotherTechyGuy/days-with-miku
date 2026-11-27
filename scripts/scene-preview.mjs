@@ -20,8 +20,8 @@ const port = Number(process.env.MIKU_SCENE_PORT || 4317);
 createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
-    const path = url.pathname === '/previews/night-circuit.mp4'
-      ? '/assets/night-circuit.mp4' : decodeURIComponent(url.pathname);
+    const path = ['/previews/night-circuit.mp4', '/previews/fufu-idle.glb'].includes(url.pathname)
+      ? url.pathname.replace('/previews/', '/assets/') : decodeURIComponent(url.pathname);
     const [prefix, dir] = mounts.find(([start]) => path.startsWith(start));
     const base = resolve(root, dir);
     const file = resolve(base, path.slice(prefix.length) || 'index.html');

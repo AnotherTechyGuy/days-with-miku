@@ -30,12 +30,13 @@ async function start() {
   const textures = new T.TextureLoader();
   const gltf = new GLTFLoader();
   const roomInfo = json('room.json');
-  const [info, specs, room, model, plate, shadowPlate, arcade] = await Promise.all([
+  const [info, specs, room, model, plate, shadowPlate, arcade, fufu] = await Promise.all([
     roomInfo, json('materials.json'), gltf.loadAsync(assets + 'room.glb'),
     gltf.loadAsync(assets + 'typing.glb'), textures.loadAsync(assets + 'room-light.png'),
     roomInfo.then(info => info.chairShadowPlate && textures.loadAsync(assets + info.chairShadowPlate)),
     roomInfo.then(({arcadeScreen}) => arcadeScreen &&
       createArcadeScreen(displayGeometry(arcadeScreen), arcadeScreen, assets, textures)),
+    roomInfo.then(({fufuMatrix}) => fufuMatrix && gltf.loadAsync(assets + 'fufu-idle.glb')),
   ]);
   const fileNames = new Set(['shading_hint.png']);
   for (const spec of Object.values(specs)) {
@@ -96,6 +97,22 @@ async function start() {
     obj.receiveShadow = true;
   });
   scene.add(room.scene);
+  let fufuMixer;
+  if (fufu) {
+    const rig = fufu.scene.getObjectByName('Fufu_Idle');
+    const surface = fufu.scene.getObjectByName('Fufu_Surface');
+    const clip = T.AnimationClip.findByName(fufu.animations, 'Fufu · 待机');
+    if (!surface?.isSkinnedMesh || !clip || !(rig?.userData.sourceUnitMeters > 0)) {
+      throw new Error('Fufu 的绑定、制作比例或待机动作缺失');
+    }
+    // The action mesh already includes the author's bind-time scale in meters.
+    const placement = new T.Matrix4().set(...info.fufuMatrix.flat());
+    placement.scale(new T.Vector3().setScalar(1 / rig.userData.sourceUnitMeters));
+    fufu.scene.applyMatrix4(placement);
+    scene.add(fufu.scene);
+    fufuMixer = new T.AnimationMixer(fufu.scene);
+    fufuMixer.clipAction(clip).play();
+  }
   const terminal = info.terminalScreen && createTerminalScreen(displayGeometry(info.terminalScreen), powershellRecording, renderer.capabilities);
   if (terminal) scene.add(terminal.mesh);
   if (arcade) scene.add(arcade.mesh);
@@ -175,6 +192,7 @@ async function start() {
     if (last && now-last < 1000 / 60 - 1) return;
     if (playing && last) {
       mixer.update((now-last) / 1000);
+      fufuMixer?.update((now-last) / 1000);
       terminal?.advance(now-last);
     }
     last=now; renderer.render(scene,camera); dirty=false;

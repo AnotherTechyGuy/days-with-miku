@@ -20,6 +20,8 @@ SOURCE_FILES = [
     ART / "characters/miku.blend",
     ART / "characters/source.json",
     ART / "actions/typing.blend",
+    ART / "actions/fufu-idle.blend",
+    ART / "tools/export-fufu-idle.py",
     ART / "transitions.json",
     EXPORTER,
 ]
@@ -51,6 +53,52 @@ def art_revision():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ART, text=True).strip()
 
 
+def reuse_room_for_fufu(inputs, package):
+    lock_path = ROOT / "scene-assets.lock.json"
+    if not lock_path.exists():
+        return False
+    lock = json.loads(lock_path.read_text("utf8"))
+    previous = lock["sources"]
+    changed = {key for key in inputs.keys() | previous.keys() if inputs.get(key) != previous.get(key)}
+    if not changed or changed - {"animation/actions/fufu-idle.blend", "animation/tools/export-fufu-idle.py"}:
+        return False
+    if "fufu-idle.glb" not in lock["files"] or not (OUTPUT / lock["bundle"]).is_dir():
+        return False
+    # Validate the content-addressed package before carrying its room and performer forward.
+    check = "import {sceneAssets} from './scripts/scene-assets.mjs'; console.log(await sceneAssets());"
+    result = subprocess.run(["node", "--input-type=module", "-e", check], cwd=ROOT,
+                            capture_output=True, text=True)
+    if result.returncode or Path(result.stdout.strip()) != OUTPUT / lock["bundle"]:
+        return False
+    for name in lock["files"]:
+        if name != "fufu-idle.glb":
+            dest = package / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(OUTPUT / lock["bundle"] / name, dest)
+    return True
+
+
+def export_room_and_performer(blender, archive, original, work, package):
+    # Extract the chosen costume under staging, retaining its relative texture paths.
+    with ZipFile(archive, metadata_encoding="cp932") as source:
+        model = Path(original["model"])
+        for member in source.infolist():
+            relative = Path(member.filename)
+            if relative.is_relative_to(model.parent) and not member.is_dir():
+                dest = (work / "original" / relative).resolve()
+                if not dest.is_relative_to(work / "original"):
+                    raise ValueError("Invalid source package path")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with source.open(member) as src, dest.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    textures = work / "original" / model.parent
+    for source_file, mode in [(SOURCE_FILES[0], "room"), (ART / "actions/typing.blend", "performer")]:
+        subprocess.run([blender, "-b", "--disable-autoexec", str(source_file), "--python-exit-code",
+                        "19", "-P", str(EXPORTER), "--", mode, str(textures), str(package)], check=True)
+    subprocess.run(["node", str(ROOT / "scripts/check-three-motion.mjs"), str(package / "typing.glb")],
+                   cwd=ROOT, check=True)
+
+
 def build(blender, archive):
     inputs = source_versions()
     revision = art_revision()
@@ -62,24 +110,11 @@ def build(blender, archive):
         work = Path(temp)
         package = work / "package"
         package.mkdir()
-        # Extract the chosen costume under staging, retaining its relative texture paths.
-        with ZipFile(archive, metadata_encoding="cp932") as source:
-            model = Path(original["model"])
-            for member in source.infolist():
-                relative = Path(member.filename)
-                if relative.is_relative_to(model.parent) and not member.is_dir():
-                    dest = (work / "original" / relative).resolve()
-                    if not dest.is_relative_to(work / "original"):
-                        raise ValueError("Invalid source package path")
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with source.open(member) as src, dest.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-        textures = work / "original" / model.parent
-        for source_file, mode in [(SOURCE_FILES[0], "room"), (ART / "actions/typing.blend", "performer")]:
-            subprocess.run([blender, "-b", "--disable-autoexec", str(source_file), "--python-exit-code",
-                            "19", "-P", str(EXPORTER), "--", mode, str(textures), str(package)], check=True)
-        subprocess.run(["node", str(ROOT / "scripts/check-three-motion.mjs"), str(package / "typing.glb")],
-                       cwd=ROOT, check=True)
+        if not reuse_room_for_fufu(inputs, package):
+            export_room_and_performer(blender, archive, original, work, package)
+        subprocess.run([blender, "-b", "--disable-autoexec", str(ART / "actions/fufu-idle.blend"),
+                        "--python-exit-code", "19", "-P", str(ART / "tools/export-fufu-idle.py"),
+                        "--", str(package / "fufu-idle.glb")], check=True)
         shutil.copyfile(ART / "transitions.json", package / "transitions.json")
         room = json.loads((package / "room.json").read_text("utf8"))
         for slot in ("video", "glass"):

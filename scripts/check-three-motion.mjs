@@ -1,7 +1,7 @@
 // Check the exported skin, since a bone can follow its parent even with a frozen bake.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { sceneAssets } from './scene-assets.mjs';
 import { AnimationMixer, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -22,6 +22,34 @@ if (!process.argv[2]) {
   }
 }
 const input = process.argv[2] ?? join(await sceneAssets({checkSources: true}), 'typing.glb');
+if (!process.argv[2]) {
+  const folder = dirname(input);
+  const room = JSON.parse(await readFile(join(folder, 'room.json'), 'utf8'));
+  if (room.fufuMatrix) {
+    assert.ok(room.fufuMatrix.length === 4 && room.fufuMatrix.every(row =>
+      row.length === 4 && row.every(Number.isFinite)), 'Invalid Fufu room placement');
+    const bytes = await readFile(join(folder, 'fufu-idle.glb'));
+    const fufu = await new GLTFLoader().parseAsync(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+    const rig = fufu.scene.getObjectByName('Fufu_Idle');
+    assert.ok(rig?.userData.sourceUnitMeters > 0, 'Missing Fufu bind scale');
+    assert.ok(fufu.scene.getObjectByName('Fufu_Surface')?.isSkinnedMesh, 'Missing Fufu skin');
+    const clip = fufu.animations.find(item => item.name === 'Fufu · 待机');
+    const chest = rig.getObjectByName('Chest');
+    assert.ok(chest?.isBone && clip?.duration > 0, 'Missing Fufu breathing action');
+    const mixer = new AnimationMixer(fufu.scene);
+    mixer.clipAction(clip).play();
+    mixer.setTime(0);
+    const rest = chest.position.clone();
+    let travel = 0;
+    for (let t = 0; t < clip.duration; t += 1 / 30) {
+      mixer.setTime(t);
+      travel = Math.max(travel, chest.position.distanceTo(rest));
+    }
+    assert.ok(travel > 0.0001, 'Fufu chest stays still while the room plays');
+    console.log('Fufu idle moves in the released room asset.');
+  }
+}
 const bytes = await readFile(input);
 const { scene, animations, parser } = await new GLTFLoader().parseAsync(
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '',
