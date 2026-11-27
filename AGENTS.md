@@ -1,6 +1,6 @@
 # Development instructions
 
-Read 开发实施指南.md and the relevant section of Days with Miku 产品设计文档.md before changing behavior.
+Before changing behavior, read the [implementation guide](开发实施指南.md) and the relevant section of the [product design](<Days with Miku 产品设计文档.md>). The guide's [module table](开发实施指南.md#2-模块与数据归属) maps changes to their owner and focused checks. For Blender assets and baking, use the [art README](animation/README.md) and the art repository’s own `AGENTS.md` on the branch you are editing.
 
 - Keep one small TypeScript application. Add modules only for existing responsibilities; no speculative plugin or workflow framework.
 - Only src/harness/ imports Pi execution packages. Only src/terminal/ imports pi-tui for presentation; do not embed Pi InteractiveMode or expose execution SDK objects to the frontend. Product modules use the actual execution contract, not SDK internals.
@@ -25,4 +25,4 @@ Read 开发实施指南.md and the relevant section of Days with Miku 产品设�
 - Preserve user changes. Do not silently reset repositories, replay interrupted side effects, or claim a returned result is verified.
 - Never commit API keys, .miku state, transcripts or user workspaces. Do not print credentials in diagnostics.
 - Validate meaningful behavior and module boundaries. Report scripted protocol checks separately from real-model task quality.
-- Keep README commands and 开发实施指南.md progress accurate. Do not mark unrun verification complete.
+- Keep README commands and the implementation guide's current status accurate. Record dated results, conditions and remaining gaps in the [verification history](docs/开发与验收记录.md). Do not mark unrun verification complete.
