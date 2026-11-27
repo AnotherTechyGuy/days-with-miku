@@ -26,11 +26,12 @@ export async function legacyWorkspace(dataDir: string, source: string, title = '
 }
 
 export function temporary() {
-  const parent = realpathSync(tmpdir());
+  // Windows runners can supply TEMP as an 8.3 alias. Use the same path as fs.promises.realpath.
+  const parent = realpathSync.native(tmpdir());
   const root = mkdtempSync(join(parent, 'miku-test-'));
   const dir = (name: string) => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path; };
   return { root, dir, cleanup: () => {
-    assert.equal(dirname(realpathSync(root)), parent);
+    assert.equal(dirname(realpathSync.native(root)), parent);
     assert.ok(basename(root).startsWith('miku-test-'));
     rmSync(root, { recursive: true, force: true });
   } };

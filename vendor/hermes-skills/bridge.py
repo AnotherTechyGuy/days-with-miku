@@ -51,7 +51,7 @@ def scan(groups, key_names):
     for group in groups:
         files = group['files']
         with TemporaryDirectory() as directory:
-            skill = Path(directory)
+            skill = Path(directory).resolve()
             aliases = mirror_structure(group.get('directory'), skill)
             for side in ("before", "after"):
                 scope = []
