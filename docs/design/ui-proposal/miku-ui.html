@@ -1,0 +1,584 @@
+<meta charset="utf-8">
+<title>Days with Miku 界面方案</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&family=ZCOOL+XiaoWei&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: 16:9 mocks on the real scene. Chrome follows Chill with You: icon rail on the right, text-only music row on top, no nested pills. Panels follow Claude Code / Linear: one surface, text tabs, rows with separators. */
+:root{
+  --night:#111726; --night-2:#171e31; --ink:#ece5d6; --muted:#a3a9bf; --faint:#727a96;
+  --paper:#f1e8d6; --paper-ink:#3b3327; --paper-soft:#8a7b62; --paper-line:rgba(59,51,39,.12);
+  --teal:#3aa597; --teal-ink:#2c7a6f; --amber:#e0a14a; --rose:#e07a7c;
+  --line:rgba(236,229,214,.1); --line-2:rgba(236,229,214,.18);
+  --f-her:"ZCOOL XiaoWei","LXGW WenKai","Kaiti SC","STKaiti",serif;
+  --f-ui:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{background:var(--night);color:var(--ink)}
+body{font-family:var(--f-ui);font-size:15px;line-height:1.75}
+.page{max-width:1160px;margin:0 auto;padding-block:56px 96px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:72px}
+h1,h2{font-family:var(--f-her);font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,48px);line-height:1.2}
+h2{font-size:clamp(22px,2.6vw,28px);line-height:1.3}
+p{margin:0;max-width:66ch}
+.lede{color:var(--muted);font-size:16px}
+.eyebrow{font-size:12px;letter-spacing:.16em;color:var(--faint)}
+section{display:flex;flex-direction:column;gap:20px}
+.notes{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px 32px}
+.notes li{color:var(--muted);font-size:14.5px;padding-left:16px;position:relative}
+.notes li::before{content:"";position:absolute;left:0;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--paper-soft)}
+.notes b{color:var(--ink);font-weight:500}
+
+/* ---------- frame ---------- */
+.wrap{overflow-x:auto;border-radius:14px}
+.f{position:relative;aspect-ratio:16/9;min-width:760px;container-type:inline-size;border-radius:14px;overflow:hidden;background:#0d1220 center/cover no-repeat;font-size:1.1cqw;line-height:1.55}
+.f.room{background-image:url(room.jpg)}
+.f.close{background-image:url(close.jpg)}
+.f.tri{background-image:url(close.jpg);background-size:125% auto;background-position:-24.75cqw 32%}
+.f.crt{background-image:url(crt.jpg)}
+.f::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:linear-gradient(180deg,rgba(8,11,20,.55),rgba(8,11,20,0) 9cqw),linear-gradient(90deg,rgba(8,11,20,.5),rgba(8,11,20,0) 38cqw)}
+.f.plain::before{background:linear-gradient(180deg,rgba(8,11,20,.55),rgba(8,11,20,0) 9cqw)}
+svg.i{width:1.35cqw;height:1.35cqw;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* music row (no container) */
+.music{position:absolute;right:2.4cqw;top:1.9cqw;z-index:5;display:flex;align-items:center;gap:1.5cqw;color:var(--ink);text-shadow:0 1px 6px rgba(0,0,0,.6)}
+.music .tt{display:flex;align-items:baseline;gap:.7cqw;font-size:1.08cqw}
+.music .tt b{font-weight:500}
+.music .tt span{color:var(--muted);font-size:.95cqw}
+.music .ctl{display:flex;align-items:center;gap:1cqw;color:rgba(236,229,214,.85)}
+.music .ctl svg.i{width:1.25cqw;height:1.25cqw}
+.music .ctl .pp{width:1.5cqw;height:1.5cqw;fill:currentColor;stroke:none}
+.music .bar{position:absolute;left:0;right:0;bottom:-.75cqw;height:.13cqw;background:rgba(236,229,214,.2)}
+.music .bar::after{content:"";position:absolute;left:0;top:0;bottom:0;width:38%;background:var(--paper)}
+
+/* right rail (Chill with You style) */
+.rail{position:absolute;right:2.2cqw;top:5.6cqw;z-index:5;display:flex;flex-direction:column;gap:1cqw;align-items:flex-end}
+.rail.low{top:auto;bottom:2.2cqw}
+.rb{position:relative;width:3.4cqw;height:3.4cqw;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ink);background:rgba(14,18,32,.5);border:1px solid rgba(236,229,214,.42);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.rb svg.i{width:1.55cqw;height:1.55cqw}
+.rb.on{background:var(--paper);color:var(--paper-ink);border-color:var(--paper)}
+.rb.dim{border-color:rgba(236,229,214,.22);color:rgba(236,229,214,.6);background:transparent}
+.rb .bd{position:absolute;top:-.25cqw;right:-.25cqw;min-width:1.45cqw;height:1.45cqw;padding:0 .35cqw;border-radius:.75cqw;background:var(--amber);color:#2a1d08;font-size:.8cqw;font-weight:500;display:flex;align-items:center;justify-content:center}
+.rb .dot{position:absolute;top:.1cqw;right:.1cqw;width:.75cqw;height:.75cqw;border-radius:50%;background:var(--amber)}
+.tip{position:absolute;right:4.2cqw;top:50%;transform:translateY(-50%);white-space:nowrap;font-size:.92cqw;color:var(--ink);background:rgba(14,18,32,.85);padding:.2cqw .7cqw;border-radius:.4cqw}
+
+/* chat */
+.chat{position:absolute;left:2.2cqw;top:5cqw;bottom:2.2cqw;width:34cqw;display:flex;flex-direction:column;gap:1cqw;z-index:3}
+.chat.short{top:auto}
+.stream{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:1.1cqw;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 3cqw);mask-image:linear-gradient(180deg,transparent 0,#000 3cqw);overflow:hidden}
+.m{display:flex;gap:.8cqw;align-items:flex-start}
+.m.me{flex-direction:row-reverse}
+.av{width:2.5cqw;height:2.5cqw;border-radius:50%;flex:none;background:#0d1220 url(avatar.jpg) center/cover;box-shadow:0 0 0 1px var(--line-2)}
+.av.you{background:#2a3352;display:flex;align-items:center;justify-content:center;font-size:.95cqw;color:var(--ink)}
+.bub{max-width:84%;border-radius:1.2cqw;overflow:hidden}
+.her .bub{background:rgba(241,232,214,.96);color:var(--paper-ink);border-top-left-radius:.35cqw}
+.me .bub{background:rgba(30,35,58,.93);color:var(--ink);border-top-right-radius:.35cqw;padding:.7cqw 1.05cqw;font-size:1.1cqw}
+.sec{padding:.75cqw 1.1cqw}
+.sec+.sec{border-top:1px solid var(--paper-line)}
+.say{font-family:var(--f-her);font-size:1.28cqw;line-height:1.6}
+.say u{text-decoration-color:rgba(59,51,39,.35);text-underline-offset:.2cqw}
+.att{display:flex;flex-direction:column;gap:.35cqw;font-size:.98cqw}
+.att .ah{display:flex;align-items:center;gap:.55cqw}
+.att .ah b{font-weight:500;font-size:1.05cqw}
+.att .ah em{font-style:normal;color:var(--paper-soft);font-size:.88cqw;margin-left:auto}
+.att ul{margin:0;padding-left:1.1em;color:#5d5444}
+.acts{display:flex;gap:1.6cqw;font-size:.98cqw;margin-top:.15cqw}
+.acts span{color:var(--teal-ink);font-weight:500}
+.acts span.q{color:var(--paper-soft);font-weight:400}
+.thumb{height:7cqw;background:#fbfaf6;border-radius:.6cqw;padding:.7cqw .9cqw;display:flex;flex-direction:column;gap:.45cqw;box-shadow:0 0 0 1px var(--paper-line)}
+.thumb .t1{width:50%;height:.8cqw;background:#2b2f3a;border-radius:.2cqw}
+.thumb .row{display:flex;gap:.4cqw}
+.thumb .row i{flex:1;height:2.3cqw;background:#e9ecf2;border-radius:.3cqw}
+.thumb .b1{width:22%;height:.9cqw;background:#2fe0c8;border-radius:.2cqw}
+.choice{display:flex;align-items:center;justify-content:space-between;padding:.6cqw 1.1cqw;font-size:1.05cqw;color:var(--paper-ink)}
+.choice+.choice{border-top:1px solid var(--paper-line)}
+.choice::after{content:"›";color:var(--paper-soft)}
+
+/* composer: one container; context row lives inside it */
+.comp{border-radius:1.8cqw;background:rgba(24,29,49,.93);color:var(--faint);font-size:1.08cqw}
+.ctx{display:flex;align-items:center;gap:.6cqw;padding:.75cqw 1.5cqw .55cqw;font-size:.92cqw;color:var(--muted);border-bottom:1px solid var(--line)}
+.ctx b{color:var(--ink);font-weight:500}
+.ctx .mini{width:2.6cqw;height:1.6cqw;border-radius:.25cqw;background:#fbfaf6;position:relative;overflow:hidden}
+.ctx .mini::after{content:"";position:absolute;left:.3cqw;top:.3cqw;width:1.2cqw;height:.7cqw;border:.12cqw solid var(--amber);border-radius:50%}
+.ctx .x{margin-left:auto;color:var(--faint)}
+.row1{display:flex;align-items:center;gap:.9cqw;min-height:3.6cqw;padding:0 .65cqw 0 1.4cqw}
+.row1 .ph{flex:1}
+.row1 .typed{flex:1;color:var(--ink)}
+.send{width:2.3cqw;height:2.3cqw;border-radius:50%;background:var(--paper);color:var(--paper-ink);display:flex;align-items:center;justify-content:center}
+.send svg.i{width:1.1cqw;height:1.1cqw}
+
+/* workspace panel: one surface */
+.ws{position:absolute;left:52cqw;right:7.2cqw;top:5cqw;bottom:2.2cqw;border-radius:.9cqw;background:rgba(24,29,49,.95);box-shadow:0 0 0 1px rgba(241,232,214,.45),inset 0 0 0 .35cqw rgba(24,29,49,.95),inset 0 0 0 calc(.35cqw + 1px) rgba(241,232,214,.12),0 1.4cqw 3cqw -1cqw rgba(0,0,0,.5);display:flex;flex-direction:column;z-index:3;overflow:hidden}
+.wh{display:flex;align-items:center;gap:.9cqw;padding:1.2cqw 1.3cqw 1cqw 1.6cqw;border-bottom:1px dashed rgba(241,232,214,.16)}
+.wh .bk{color:var(--faint);padding-top:.15cqw}
+.wh .tb{flex:1;min-width:0;display:flex;flex-direction:column;gap:.1cqw}
+.wh .tb b{font-size:1.3cqw;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:.7cqw}
+.wh .tb span{font-size:.9cqw;color:var(--muted)}
+.wh .tb span i{font-style:normal}
+.run-t{color:#7fd1c5}
+.wait-t{color:#f0c27e}
+.ibs{display:flex;gap:.2cqw}
+.ib{width:2.3cqw;height:2.3cqw;border-radius:.5cqw;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.ib.txt{width:auto;padding:0 .7cqw;font-size:.92cqw;gap:.35cqw}
+.ib.stop{color:#f0a2a3}
+.tabs{display:flex;gap:1.6cqw;padding:0 1.5cqw;border-bottom:1px solid var(--line);font-size:.98cqw}
+.tabs span{padding:.45cqw 0 .55cqw;color:var(--faint)}
+.tabs span.on{color:var(--ink);box-shadow:inset 0 -.15cqw 0 var(--paper)}
+.wb{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.pad{padding:1.1cqw 1.5cqw}
+
+/* list */
+.gh{display:flex;justify-content:space-between;padding:.9cqw 1.5cqw .35cqw;font-size:.85cqw;color:var(--faint)}
+.li{display:grid;grid-template-columns:1.6cqw 1fr auto;column-gap:1cqw;align-items:center;padding:.75cqw 1.6cqw;border-top:1px dashed rgba(241,232,214,.12)}
+.li.hov{background:rgba(241,232,214,.06)}
+.li .nm{font-size:1.1cqw;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .mt{font-size:.88cqw;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .rt{font-size:.88cqw;color:var(--faint);text-align:right}
+.li.done .nm{color:var(--muted)}
+.si{width:1.5cqw;height:1.5cqw;display:flex;align-items:center;justify-content:center}
+.si.wait::before{content:"";width:.75cqw;height:.75cqw;border-radius:50%;background:var(--amber)}
+.spin{width:1.2cqw;height:1.2cqw;border-radius:50%;border:.18cqw solid rgba(58,165,151,.25);border-top-color:var(--teal);display:inline-block}
+@media (prefers-reduced-motion:no-preference){.spin{animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}}
+
+/* steps (Claude Code style) */
+.steps{display:flex;flex-direction:column;gap:.9cqw;padding:1.2cqw 1.5cqw;font-size:1cqw}
+.st{display:grid;grid-template-columns:1.4cqw 1fr auto;column-gap:.8cqw;align-items:start}
+.st .k{color:var(--teal);display:flex;justify-content:center;padding-top:.2cqw}
+.st .k svg.i{width:1.05cqw;height:1.05cqw}
+.st .lb b{font-weight:500;color:var(--ink)}
+.st .lb span{color:var(--muted);font-family:var(--f-mono);font-size:.9cqw}
+.st .out{grid-column:2/4;margin-top:.35cqw;padding:.1cqw 0 .1cqw .9cqw;border-left:1px solid var(--line-2);font:400 .88cqw/1.65 var(--f-mono);color:var(--muted)}
+.st .out .ad{color:#8fd3a7}
+.st .q{color:var(--faint);font-size:.85cqw;display:flex;align-items:center;gap:.3cqw}
+.st.hov{background:rgba(236,229,214,.05);margin:0 -.8cqw;padding:.3cqw .8cqw;border-radius:.5cqw}
+.st.now .lb b{color:#7fd1c5}
+
+/* result canvas */
+.canvas{position:relative;flex:1;min-height:0;margin:1cqw 1.2cqw 1.2cqw;border-radius:.7cqw;background:#fbfaf6;color:#222;padding:1.6cqw 1.9cqw;display:flex;flex-direction:column;gap:1cqw;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+.canvas .h{font:500 1.55cqw/1.2 var(--f-ui)}
+.canvas .sb{font-size:.88cqw;color:#777}
+.canvas .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.6cqw}
+.canvas .c{background:#eef0f4;border-radius:.5cqw;padding:.55cqw;font-size:.8cqw;color:#667}
+.canvas .c b{display:block;font:500 1.25cqw var(--f-ui);color:#223}
+.canvas .btn{align-self:flex-start;background:#2fe0c8;color:#063;font-size:.9cqw;font-weight:500;padding:.45cqw 1.1cqw;border-radius:.4cqw}
+.ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.canvas .rows{margin-top:1cqw;display:flex;flex-direction:column;font-size:.85cqw;color:#556}
+.canvas .rows div{display:grid;grid-template-columns:1fr 2fr 1fr;padding:.5cqw 0;border-top:1px solid #e6e8ee}
+.pin{position:absolute;width:1.6cqw;height:1.6cqw;border-radius:50%;background:var(--amber);color:#2a1d08;font:500 .85cqw/1.6cqw var(--f-ui);text-align:center}
+.hl{position:absolute;border:.14cqw solid #4d8dff;border-radius:.3cqw;background:rgba(77,141,255,.06)}
+.hl em{position:absolute;left:-.14cqw;top:-1.5cqw;font-style:normal;font-size:.75cqw;background:#4d8dff;color:#fff;padding:0 .4cqw;border-radius:.25cqw .25cqw .25cqw 0;white-space:nowrap}
+.tools{position:absolute;left:50%;bottom:1cqw;transform:translateX(-50%);display:flex;align-items:center;gap:.15cqw;padding:.3cqw;border-radius:.8cqw;background:rgba(20,24,38,.95);box-shadow:0 .6cqw 1.6cqw rgba(0,0,0,.35)}
+.tools .t{width:2.3cqw;height:2.3cqw;border-radius:.5cqw;display:flex;align-items:center;justify-content:center;color:#b9bfd4}
+.tools .t.on{background:rgba(224,161,74,.22);color:var(--amber)}
+.tools .sep{width:1px;height:1.4cqw;background:rgba(236,229,214,.15);margin:0 .25cqw}
+.tools .n{font-size:.85cqw;color:#b9bfd4;padding:0 .6cqw}
+
+/* document */
+.doc{padding:1.2cqw 1.6cqw;font-size:1.02cqw;line-height:1.75;color:#d9d3c4;display:flex;flex-direction:column;gap:.6cqw}
+.doc h4{margin:.3cqw 0 0;font-size:1.15cqw;font-weight:500;color:var(--ink)}
+.doc p{max-width:none}
+.doc ol{margin:0;padding-left:1.3em}
+.doc table{border-collapse:collapse;font-size:.92cqw;width:100%}
+.doc td,.doc th{border-bottom:1px solid var(--line);padding:.3cqw .6cqw .3cqw 0;text-align:left;color:#cfc9ba;font-weight:400}
+.doc th{color:var(--faint)}
+.sel{background:rgba(224,161,74,.3);border-radius:.15cqw}
+.pop{position:absolute;display:flex;align-items:center;border-radius:.6cqw;background:var(--paper);box-shadow:0 .6cqw 1.6cqw rgba(0,0,0,.35);font-size:.9cqw;color:var(--paper-ink);z-index:4;overflow:hidden}
+.pop span{padding:.35cqw .9cqw}
+.pop span+span{border-left:1px solid var(--paper-line)}
+
+/* skill */
+.said{font-family:var(--f-her);font-size:1.25cqw;line-height:1.65;color:var(--paper)}
+.src{font-size:.92cqw;color:var(--muted)}
+.src b{color:var(--ink);font-weight:500}
+.cmp{border-radius:.6cqw;box-shadow:0 0 0 1px var(--line);font-size:.98cqw;line-height:1.7;color:var(--muted);overflow:hidden}
+.cmp .ch{padding:.5cqw 1cqw;font-size:.88cqw;color:var(--faint);border-bottom:1px solid var(--line)}
+.cmp .ln{padding:.2cqw 1cqw}
+.cmp .ln.add{background:rgba(143,211,167,.1);color:#bfe8cd;box-shadow:inset .2cqw 0 0 #6fc596}
+.wf{display:flex;align-items:center;gap:1.2cqw;padding:1cqw 1.5cqw;border-top:1px solid var(--line);margin-top:auto}
+.b1{font-size:1cqw;padding:.45cqw 1.4cqw;border-radius:.5cqw;background:var(--paper);color:var(--paper-ink);font-weight:500}
+.b2{font-size:1cqw;color:var(--muted)}
+
+
+/* inline comments (Codex style) */
+.cm{position:absolute;z-index:4;background:#1b2036;color:var(--ink);border-radius:.6cqw;box-shadow:0 0 0 1px rgba(241,232,214,.4),0 .8cqw 1.6cqw rgba(0,0,0,.35);font-size:.95cqw}
+.cm.saved{display:flex;align-items:center;gap:.5cqw;padding:.35cqw .75cqw .35cqw .4cqw;white-space:nowrap}
+.cm.saved i{font-style:normal;width:1.4cqw;height:1.4cqw;border-radius:50%;background:var(--amber);color:#2a1d08;font-size:.8cqw;display:flex;align-items:center;justify-content:center}
+.cm.open{width:18cqw;padding:.7cqw .8cqw;display:flex;flex-direction:column;gap:.55cqw}
+.cm .ta{background:rgba(241,232,214,.06);border-radius:.4cqw;padding:.5cqw .65cqw;min-height:3.4cqw;line-height:1.55;box-shadow:inset 0 0 0 1px rgba(241,232,214,.22)}
+.cm .ta::after{content:"";display:inline-block;width:1px;height:1em;background:var(--ink);vertical-align:-.15em;margin-left:1px}
+.cm .ft{display:flex;align-items:center;justify-content:flex-end;gap:.9cqw;font-size:.85cqw;color:var(--faint)}
+.cm .add{background:var(--paper);color:var(--paper-ink);padding:.15cqw .85cqw;border-radius:.35cqw;font-weight:500}
+/* skill doc */
+.note-her{font-family:var(--f-her);font-size:1.25cqw;line-height:1.65;color:var(--paper)}
+.from{font-size:.88cqw;color:var(--faint)}
+.sk{margin-top:.6cqw;border-radius:.5cqw;background:rgba(241,232,214,.04);box-shadow:inset 0 0 0 1px rgba(241,232,214,.12);padding:1cqw 1.2cqw;display:flex;flex-direction:column;gap:.45cqw;font-size:1cqw;color:#cfc9ba}
+.sk b{font-weight:500;color:var(--ink);font-size:1.05cqw}
+.sk .nw{color:#bfe8cd;background:linear-gradient(transparent 55%,rgba(143,211,167,.22) 55%)}
+.sk .nw em{font-style:normal;font-size:.8cqw;color:#8fd3a7;margin-right:.4cqw}
+/* paper alternative */
+.ws.paper{background:#ece2cc;box-shadow:0 0 0 1px rgba(59,51,39,.25),inset 0 0 0 .35cqw #ece2cc,inset 0 0 0 calc(.35cqw + 1px) rgba(59,51,39,.14),0 1.4cqw 3cqw -1cqw rgba(0,0,0,.5)}
+.ws.paper .wh{border-bottom-color:rgba(59,51,39,.18)}
+.ws.paper .wh .tb b,.ws.paper .li .nm{color:var(--paper-ink)}
+.ws.paper .li .mt,.ws.paper .ib{color:#7a6f5a}
+.ws.paper .li .rt,.ws.paper .gh{color:#9a8c72}
+.ws.paper .li{border-top-color:rgba(59,51,39,.14)}
+.ws.paper .li.hov{background:rgba(59,51,39,.06)}
+.ws.paper .li.done .nm{color:#7a6f5a}
+
+/* paper panel (default) */
+.ws{background:#ece2cc;box-shadow:0 0 0 1px rgba(59,51,39,.28),inset 0 0 0 .35cqw #ece2cc,inset 0 0 0 calc(.35cqw + 1px) rgba(59,51,39,.14),0 1.4cqw 3cqw -1cqw rgba(0,0,0,.55);color:var(--paper-ink)}
+.ws .wh{border-bottom-color:rgba(59,51,39,.18)}
+.ws .wh .tb b{color:var(--paper-ink)}
+.ws .bk,.ws .ib{color:#7a6f5a}
+.ws .ib.stop{color:#b4484b}
+.ws .gh{color:#9a8c72}
+.ws .li{border-top-color:rgba(59,51,39,.14)}
+.ws .li.hov{background:rgba(59,51,39,.06)}
+.ws .li .nm{color:var(--paper-ink)}
+.ws .li .mt{color:#7a6f5a}
+.ws .li .rt{color:#9a8c72}
+.ws .li.done .nm{color:#6f6450}
+.ws .li.done .si{color:#9a8c72!important}
+.ws .st .k{color:var(--teal-ink)}
+.ws .st .lb{color:#6f6450}
+.ws .st .lb b{color:var(--paper-ink)}
+.ws .st .lb span{color:#7a6f5a}
+.ws .st .out{border-left-color:rgba(59,51,39,.22);color:#6f6450}
+.ws .st .out .ad{color:#2f7d4f}
+.ws .st .q{color:#9a8c72}
+.ws .st.hov{background:rgba(59,51,39,.06)}
+.ws .st.now .lb b{color:var(--teal-ink)}
+.ws .canvas{box-shadow:0 0 0 1px rgba(59,51,39,.2)}
+.ws .doc{color:#4a4133}
+.ws .doc h4{color:var(--paper-ink)}
+.ws .doc td,.ws .doc th{border-bottom-color:rgba(59,51,39,.14);color:#5d5444}
+.ws .doc th{color:#9a8c72}
+.ws .sel{background:rgba(224,161,74,.38)}
+.ws .pop{background:#2a2f45;color:var(--ink)}
+.ws .pop span+span{border-left-color:rgba(236,229,214,.15)}
+.ws .note-her{color:var(--paper-ink)}
+.ws .from{color:#9a8c72}
+.ws .sk{background:rgba(59,51,39,.04);box-shadow:inset 0 0 0 1px rgba(59,51,39,.14);color:#5d5444}
+.ws .sk b{color:var(--paper-ink)}
+.ws .sk .nw{color:#23663f;background:linear-gradient(transparent 55%,rgba(80,170,110,.28) 55%)}
+.ws .sk .nw em{color:#2f7d4f}
+.ws .wf{border-top-color:rgba(59,51,39,.14)}
+.ws .b1{background:var(--paper-ink);color:var(--paper)}
+.ws .b2{color:#7a6f5a}
+/* crt */
+.screen{position:absolute;left:18.3cqw;top:20.6cqw;width:22.6cqw;height:15.4cqw;border-radius:1.2cqw;background:rgba(10,16,40,.88);color:#cfe4ff;font:400 .92cqw/1.45 var(--f-mono);padding:1cqw 1.2cqw;display:flex;flex-direction:column;gap:.35cqw;box-shadow:inset 0 0 2cqw rgba(120,170,255,.18);z-index:3}
+.screen .pl{display:flex;justify-content:space-between;color:#8fb2e8;font-size:.82cqw;letter-spacing:.06em}
+.screen .r{display:flex;gap:.6cqw;opacity:.75}
+.screen .r.now{opacity:1;color:#ffd58a}
+.screen .r span:last-child{margin-left:auto;opacity:.7}
+.screen .hint{margin-top:auto;font-size:.78cqw;color:#7f93c0}
+
+.refs{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.ref{background:var(--night-2);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.ref b{font-weight:500}
+.ref p{color:var(--muted);font-size:14px;line-height:1.65}
+.ref a{color:#8fd3c8;font-size:13px}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="list" viewBox="0 0 16 16"><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle cx="2.8" cy="4" r=".6"/><circle cx="2.8" cy="8" r=".6"/><circle cx="2.8" cy="12" r=".6"/></symbol>
+  <symbol id="book" viewBox="0 0 16 16"><path d="M2.5 3h4.2A1.6 1.6 0 0 1 8 3.7 1.6 1.6 0 0 1 9.3 3h4.2v9.5H9.3A1.6 1.6 0 0 0 8 13.2a1.6 1.6 0 0 0-1.3-.7H2.5z"/><path d="M8 3.7v9.5"/></symbol>
+  <symbol id="eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="gear" viewBox="0 0 16 16"><path d="M6.9 1.5h2.2l.4 1.8 1.3.6 1.6-1 1.6 1.6-1 1.6.6 1.3 1.8.4v2.2l-1.8.4-.6 1.3 1 1.6-1.6 1.6-1.6-1-1.3.6-.4 1.8H6.9l-.4-1.8-1.3-.6-1.6 1-1.6-1.6 1-1.6-.6-1.3-1.8-.4V6.9l1.8-.4.6-1.3-1-1.6 1.6-1.6 1.6 1 1.3-.6z"/><circle cx="8" cy="8" r="2.2"/></symbol>
+  <symbol id="prev" viewBox="0 0 16 16"><path d="M4 3.5v9M12.5 3.5L6.5 8l6 4.5z"/></symbol>
+  <symbol id="next" viewBox="0 0 16 16"><path d="M12 3.5v9M3.5 3.5L9.5 8l-6 4.5z"/></symbol>
+  <symbol id="pause" viewBox="0 0 16 16"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></symbol>
+  <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="mic" viewBox="0 0 16 16"><rect x="5.5" y="2" width="5" height="8" rx="2.5"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V14"/></symbol>
+  <symbol id="send" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></symbol>
+  <symbol id="back" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></symbol>
+  <symbol id="x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="folder" viewBox="0 0 16 16"><path d="M1.5 4.5V12.5H14.5V5.5H7.5L6 4H1.5z"/></symbol>
+  <symbol id="code" viewBox="0 0 16 16"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></symbol>
+  <symbol id="ext" viewBox="0 0 16 16"><path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5"/></symbol>
+  <symbol id="copy" viewBox="0 0 16 16"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3 10.5V3.5A1 1 0 0 1 4 2.5h6.5"/></symbol>
+  <symbol id="file" viewBox="0 0 16 16"><path d="M4 1.5h5.5L12.5 4.5V14.5H4z"/><path d="M9.5 1.5v3h3"/></symbol>
+  <symbol id="term" viewBox="0 0 16 16"><path d="M2.5 4l3.5 4-3.5 4M8 12.5h5.5"/></symbol>
+  <symbol id="edit" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3-8 8H2.5v-3z"/></symbol>
+  <symbol id="cursor" viewBox="0 0 16 16"><path d="M3 2.5l9.5 4.2-4 1.3-1.3 4z"/></symbol>
+  <symbol id="pen" viewBox="0 0 16 16"><path d="M2.5 12.5c2-3 3.5-4 5-3s2.5.5 4-2.5 2-3.5 2-3.5"/></symbol>
+  <symbol id="type" viewBox="0 0 16 16"><path d="M3 4V3h10v1M8 3v10M6 13h4"/></symbol>
+  <symbol id="undo" viewBox="0 0 16 16"><path d="M5 6.5H10a3 3 0 0 1 0 6H6M5 6.5L7.5 4M5 6.5L7.5 9"/></symbol>
+  <symbol id="quote" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h6M3 11.5h8"/></symbol>
+  <symbol id="check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></symbol>
+</svg>
+
+<div class="page">
+
+<section>
+  <span class="eyebrow">DAYS WITH MIKU · 前端方案 · 第六版</span>
+  <h1>像她递给你的一张纸</h1>
+  <p class="lede">面板改成和她消息气泡同一种米色纸面：深色字、细描边加一道内描边，像她递过来的一张清单。输入框回到圆润的胶囊形，不加外描边。右侧图标栏、顶行音乐、附件长在气泡里的聊天保持不变。完成的任务只留成果，批注逐处直接写；做法先列表再详情。</p>
+</section>
+
+<!-- ============ MAIN ============ -->
+<section>
+  <h2>主镜头</h2>
+  <div class="wrap"><div class="f room" role="img" aria-label="主镜头：右上角一行音乐信息和控制，下方有细进度线；右侧一列圆形图标按钮，任务带数字 2，做法带一个小点，鼠标停在任务上显示文字；右下角是隐藏界面和设置；左下角是她最后一句话和输入框。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail">
+      <div class="rb"><svg class="i"><use href="#list"/></svg><span class="bd">2</span><span class="tip">任务</span></div>
+      <div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div>
+    </div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat short">
+      <div class="m her"><div class="av"></div><div class="bub"><div class="sec say">好，我去弄。弄完叫你。</div></div></div>
+      <div class="comp"><div class="row1"><svg class="i"><use href="#plus"/></svg><span class="ph">和 Miku 说点什么</span><svg class="i"><use href="#mic"/></svg><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>音乐占右上角一整行</b>：歌名、歌手、上一首、暂停、下一首，下面一条细进度线。没有底框，靠画面顶部的暗角保证看得清。点歌名，镜头转到 CRT 选歌。</li>
+    <li><b>右侧一列圆形按钮</b>：任务和做法分成两个，常亮，有描边，一眼能看到。任务带数字（等你处理的事），做法有待确认的改进时带一个点。鼠标停上去显示名字。</li>
+    <li><b>右下角两个淡一点的按钮</b>：隐藏界面（只看她）和设置。</li>
+  </ul>
+</section>
+
+<!-- ============ CHAT ============ -->
+<section>
+  <h2>聊天：附件长在气泡里</h2>
+  <div class="wrap"><div class="f close" role="img" aria-label="近景聊天：她的每条消息是一个整体气泡，方案摘要、成果缩略图和选项都是气泡里用分隔线隔开的一段，动作是文字链接。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat">
+      <div class="stream">
+        <div class="m me"><div class="av you">我</div><div class="bub">报表导出想加个按月筛选，你先出个方案我看看</div></div>
+        <div class="m her"><div class="av"></div><div class="bub">
+          <div class="sec say">写好了。我倾向第二种，默认还是导全部。</div>
+          <div class="sec att"><div class="ah"><svg class="i"><use href="#file"/></svg><b>导出按月筛选 · 方案</b><em>3 个文件受影响</em></div>
+            <ul><li>方案一：导出前弹窗选月份</li><li>方案二：列表页加月份筛选，导出跟随</li></ul>
+            <div class="acts"><span>打开 ›</span><span>就按方案二做</span></div></div>
+        </div></div>
+        <div class="m her"><div class="av"></div><div class="bub">
+          <div class="sec say">依赖那个也升好了，改了 <u>package.json</u>，测试都过了。</div>
+          <div class="sec att"><div class="thumb"><span class="t1"></span><span class="row"><i></i><i></i><i></i></span><span class="b1"></span></div>
+            <div class="ah"><b>升级依赖</b><em>3 个文件 · 测试通过</em></div>
+            <div class="acts"><span>看成果 ›</span><span class="q">在浏览器中打开</span></div></div>
+        </div></div>
+        <div class="m her"><div class="av"></div><div class="bub">
+          <div class="sec say">对了，配图做了三张，你挑一张？</div>
+          <div class="choice">第一张</div><div class="choice">第二张</div><div class="choice">都不要</div>
+        </div></div>
+      </div>
+      <div class="comp"><div class="row1"><svg class="i"><use href="#plus"/></svg><span class="ph">和 Miku 说点什么</span><svg class="i"><use href="#mic"/></svg><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>一条消息一个气泡</b>：她说的话、附带的方案或成果、选项，都在同一个气泡里，用细分隔线分段。</li>
+    <li><b>动作是文字</b>：“打开 ›”“就按方案二做”，不再是一个个小胶囊。</li>
+    <li><b>链接写在句子里</b>，下划线即可点；选项是气泡里的几行，像手机上的操作菜单。</li>
+    <li><b>输入框是一个圆角矩形</b>，需要时在里面多一行上下文（见下面）。</li>
+  </ul>
+</section>
+
+<!-- ============ TASK LIST ============ -->
+<section>
+  <h2>任务面板</h2>
+  <div class="wrap"><div class="f tri" role="img" aria-label="任务面板：一个底板，顶部标题和副标题，下面三组列表，每行状态图标、名字、一行说明、右侧时间，行之间用分隔线。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb on"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">好，我去弄。</div></div></div></div><div class="comp"><div class="row1"><span class="ph">和 Miku 说点什么</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><div class="tb"><b>任务</b><span>1 件等你 · 1 件在做 · 今天完成 2 件</span></div><div class="ibs"><span class="ib"><svg class="i"><use href="#x"/></svg></span></div></div>
+      <div class="wb">
+        <div class="gh"><span>等你</span></div>
+        <div class="li hov"><span class="si wait"></span><div><div class="nm">博客配图</div><div class="mt">做了三张，等你挑一张 · blog</div></div><span class="rt">5 分钟前</span></div>
+        <div class="gh"><span>在做</span></div>
+        <div class="li"><span class="si"><span class="spin"></span></span><div><div class="nm">报表按月筛选</div><div class="mt">正在跑测试 · days-with-miku</div></div><span class="rt">4 分钟</span></div>
+        <div class="gh"><span>今天完成</span></div>
+        <div class="li done"><span class="si" style="color:var(--muted)"><svg class="i"><use href="#check"/></svg></span><div><div class="nm">升级依赖</div><div class="mt">3 个文件 · 测试通过 · days-with-miku</div></div><span class="rt">12:40</span></div>
+        <div class="li done"><span class="si" style="color:var(--muted)"><svg class="i"><use href="#check"/></svg></span><div><div class="nm">十一月周报</div><div class="mt">1 篇文档 · blog</div></div><span class="rt">10:15</span></div>
+        <div class="gh" style="margin-top:auto;border-top:1px solid var(--line);padding-block:.8cqw"><span>更早的任务</span><span>›</span></div>
+      </div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>一个底板</b>：顶部标题加一句概况，下面是分组列表。分组名是小字，不加底色和边框。</li>
+    <li><b>每行三列</b>：状态图标、名字加一行说明、右侧时间。行之间只有一条分隔线，鼠标经过时整行变亮。</li>
+    <li><b>状态只用图标表达</b>：小圆点是等你，转圈是在做，打勾是完成。不加状态胶囊。</li>
+    <li><b>做法更新不在这里</b>，它有自己的按钮和面板。</li>
+  </ul>
+</section>
+
+<!-- ============ RUNNING ============ -->
+<section>
+  <h2>进行中的任务：要补充，就在左边说</h2>
+  <div class="wrap"><div class="f tri" role="img" aria-label="进行中的任务：面板顶部只有返回、任务名和转圈图标、停下；下面是带图标的步骤，鼠标停在一步上出现引用；左侧输入框里多了一行关于这件事第 2 步的上下文。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb on"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">在跑测试了，快好。</div></div></div></div>
+      <div class="comp"><div class="ctx"><svg class="i"><use href="#list"/></svg>关于 <b>报表按月筛选</b> · 第 2 步<span class="x"><svg class="i"><use href="#x"/></svg></span></div><div class="row1"><span class="typed">文件名里的月份用两位数</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><span class="bk"><svg class="i"><use href="#back"/></svg></span><div class="tb"><b>报表按月筛选 <span class="spin"></span></b></div><div class="ibs"><span class="ib txt stop">停下</span></div></div>
+      <div class="wb">
+        <div class="steps">
+          <div class="st"><span class="k"><svg class="i"><use href="#file"/></svg></span><span class="lb"><b>读取</b> <span>src/report/export.ts 等 4 个文件</span></span></div>
+          <div class="st hov"><span class="k"><svg class="i"><use href="#edit"/></svg></span><span class="lb"><b>修改</b> <span>src/report/export.ts</span></span><span class="q"><svg class="i"><use href="#quote"/></svg>引用</span>
+            <div class="out"><span class="ad">+ if (month) rows = rows.filter(r =&gt; r.month === month)</span><br><span class="ad">+ const name = `report-${month ?? "all"}.csv`</span></div></div>
+          <div class="st"><span class="k"><svg class="i"><use href="#term"/></svg></span><span class="lb"><b>运行</b> <span>npm test</span> · 14 项通过</span></div>
+          <div class="st"><span class="k"><svg class="i"><use href="#edit"/></svg></span><span class="lb"><b>修改</b> <span>src/report/name.ts</span></span></div>
+          <div class="st now"><span class="k"><span class="spin"></span></span><span class="lb"><b>运行</b> <span>npm test</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>顶部只有名字、转圈和“停下”</b>，不写项目和用时。</li>
+    <li><b>面板里没有输入框</b>。打开一件任务时，左边输入框自动多一行“关于 报表按月筛选”，这时说的话带着这件事发给她；点 × 变回普通聊天。</li>
+    <li><b>想指着某一步说</b>：鼠标停在那一步点“引用”，或选中一段输出。</li>
+    <li><b>步骤学 Claude Code</b>：图标、动词、对象，一行一步；输出缩进在细线后面。</li>
+  </ul>
+</section>
+
+<!-- ============ DONE ============ -->
+<section>
+  <h2>完成的任务：只看成果，每处批注直接写</h2>
+  <div class="wrap"><div class="f tri" role="img" aria-label="完成的任务：面板顶部只有返回、任务名和三个打开图标；下面整块是成果网页。标题被圈出，旁边一条已添加的批注；导出按钮被选中，旁边弹出批注输入框，里面写了一句话，下面是取消和添加；底部是工具栏和批注计数；左侧输入框带着两条批注的上下文。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb on"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">弄好了，文件名也带上月份了。</div></div></div></div>
+      <div class="comp"><div class="ctx"><span class="mini"></span>关于 <b>报表按月筛选</b> · 2 条批注<span class="x"><svg class="i"><use href="#x"/></svg></span></div><div class="row1"><span class="ph">再补一句（可以不写）</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><span class="bk"><svg class="i"><use href="#back"/></svg></span><div class="tb"><b>报表按月筛选</b></div><div class="ibs"><span class="ib"><svg class="i"><use href="#folder"/></svg></span><span class="ib"><svg class="i"><use href="#code"/></svg></span><span class="ib"><svg class="i"><use href="#ext"/></svg></span></div></div>
+      <div class="wb">
+        <div class="canvas">
+          <div><div class="h">十一月 · 导出报表</div><div class="sb">共 1,284 行 · 月份：十一月</div></div>
+          <div class="grid"><div class="c">新增<b>312</b></div><div class="c">完成<b>207</b></div><div class="c">退回<b>18</b></div><div class="c">待审<b>41</b></div></div>
+          <span class="btn" style="position:relative">导出 CSV<span class="hl" style="inset:-.35cqw"><em style="top:auto;bottom:-1.55cqw;border-radius:0 .25cqw .25cqw .25cqw">button.export</em><span class="pin" style="left:auto;right:-2.1cqw;top:-.2cqw">2</span></span></span>
+          <div class="rows"><div><span>11-28</span><span>订单退回</span><span>已处理</span></div><div><span>11-27</span><span>新增客户</span><span>待审</span></div><div><span>11-27</span><span>合同续签</span><span>完成</span></div><div><span>11-26</span><span>发票更正</span><span>完成</span></div></div>
+          <svg class="ink" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M2.5 4 C 10 0.5, 38 0.5, 43 5 C 47 10, 34 14, 20 13.5 C 8 13, 1 11, 2.5 6" fill="none" stroke="#e0a14a" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+          <span class="pin" style="left:42%;top:0%">1</span>
+          <div class="cm saved" style="left:48%;top:1%"><i>1</i>标题和数字之间太挤了</div>
+          <div class="cm open" style="left:31%;top:29%"><div class="ta">按钮换成和顶栏一样的蓝色</div><div class="ft"><span>取消</span><span class="add">添加</span></div></div>
+          <div class="tools"><span class="t on"><svg class="i"><use href="#cursor"/></svg></span><span class="t"><svg class="i"><use href="#pen"/></svg></span><span class="t"><svg class="i"><use href="#type"/></svg></span><span class="sep"></span><span class="t"><svg class="i"><use href="#undo"/></svg></span><span class="n">2 条批注</span></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>只显示成果</b>：顶部只有名字和三个打开方式（文件夹、编辑器、浏览器），没有分页，也没有状态、时间、项目这些字。想核对改动，在编辑器里打开即可。</li>
+    <li><b>批注像 Codex 那样直接写</b>：点选一个元素或圈一处，旁边立刻弹出输入框，写完点“添加”（或 Ctrl Enter），这条批注收起成带编号的一行，挂在原处。</li>
+    <li><b>底部工具栏</b>：选择元素、画笔、改文字、撤销，以及已有几条批注。</li>
+    <li><b>批注写完就交给她</b>：左边输入框自动带上“2 条批注”，可以再补一句，也可以直接发送。</li>
+  </ul>
+</section>
+
+<!-- ============ DOC ============ -->
+<section>
+  <h2>方案和文档</h2>
+  <div class="wrap"><div class="f tri" role="img" aria-label="文档面板：标题和一行说明，右上角复制和在编辑器中打开；正文有标题、表格和列表；一段文字被选中，上方弹出一个整体的小菜单：问 Miku、改这段。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m me"><div class="av you">我</div><div class="bub">你先出个方案我看看</div></div><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">写好了。我倾向第二种。</div></div></div></div><div class="comp"><div class="row1"><span class="ph">和 Miku 说点什么</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><div class="tb"><b>导出按月筛选 · 方案</b></div><div class="ibs"><span class="ib"><svg class="i"><use href="#copy"/></svg></span><span class="ib"><svg class="i"><use href="#code"/></svg></span><span class="ib"><svg class="i"><use href="#x"/></svg></span></div></div>
+      <div class="wb" style="border-top:1px solid var(--line)">
+        <div class="doc">
+          <h4>目标</h4>
+          <p>导出时可以只导某个月，<span class="sel">不选月份时仍然导出全部</span>，保持现有用法不变。</p>
+          <h4>两种做法</h4>
+          <table><thead><tr><th></th><th>方案一</th><th>方案二</th></tr></thead><tbody><tr><td>入口</td><td>导出前弹窗</td><td>列表页筛选</td></tr><tr><td>改动</td><td>2 个文件</td><td>3 个文件</td></tr><tr><td>以后加季度</td><td>要重做</td><td>直接加选项</td></tr></tbody></table>
+          <h4>我的建议</h4>
+          <ol><li>采用方案二，筛选和导出用同一个条件</li><li>文件名带上月份，例如 report-2026-11.csv</li><li>补一条“不选月份时导出全部”的测试</li></ol>
+        </div>
+      </div>
+      <div class="pop" style="left:13.5cqw;top:5.8cqw"><span>问 Miku</span><span>改这段</span></div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>选中一段文字</b>，弹出一个整体的小菜单：“问 Miku”把这段放进输入框的上下文；“改这段”直接请她改。</li>
+    <li>右上角三个图标：复制、在编辑器中打开、关闭。</li>
+  </ul>
+</section>
+
+<!-- ============ SKILL ============ -->
+<section>
+  <h2>做法（Skill 自进化）：先列表，再详情</h2>
+  <div class="wrap"><div class="f tri" role="img" aria-label="做法列表：顶部是做法；等你确认一组里有一条接口修改，带小圆点和一句说明；已启用一组里有三条，每条一句说明和日期。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb on"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">上次导出漏测了旧用法，我在“接口修改”里补了一条，你看看要不要用。</div></div></div></div><div class="comp"><div class="row1"><span class="ph">和 Miku 说点什么</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><div class="tb"><b>做法</b></div><div class="ibs"><span class="ib"><svg class="i"><use href="#x"/></svg></span></div></div>
+      <div class="wb">
+        <div class="gh"><span>等你确认</span></div>
+        <div class="li hov"><span class="si wait"></span><div><div class="nm">接口修改</div><div class="mt">改接口时，先把旧的调用方式跑一遍</div></div><span class="rt">刚刚</span></div>
+        <div class="gh"><span>已启用</span></div>
+        <div class="li done"><span class="si" style="color:var(--muted)"><svg class="i"><use href="#book"/></svg></span><div><div class="nm">导出报表</div><div class="mt">文件名带上日期范围</div></div><span class="rt">11-20</span></div>
+        <div class="li done"><span class="si" style="color:var(--muted)"><svg class="i"><use href="#book"/></svg></span><div><div class="nm">写周报</div><div class="mt">先写结论，再列细节</div></div><span class="rt">11-12</span></div>
+        <div class="li done"><span class="si" style="color:var(--muted)"><svg class="i"><use href="#book"/></svg></span><div><div class="nm">修改样式</div><div class="mt">改之前先截图，改完对比</div></div><span class="rt">11-03</span></div>
+      </div>
+    </div>
+  </div></div>
+  <div class="wrap"><div class="f tri" role="img" aria-label="做法详情：顶部返回和接口修改；她的一段话，下面一行小字来自报表按月筛选；然后是这条做法的正文，新增的一句用绿色底线标出；底部是用这个按钮和先不用。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="rail"><div class="rb"><svg class="i"><use href="#list"/></svg><span class="bd">2</span></div><div class="rb on"><svg class="i"><use href="#book"/></svg><span class="dot"></span></div></div>
+    <div class="rail low"><div class="rb dim"><svg class="i"><use href="#eye"/></svg></div><div class="rb dim"><svg class="i"><use href="#gear"/></svg></div></div>
+    <div class="chat" style="width:28cqw"><div class="stream"><div class="m her"><div class="av"></div><div class="bub"><div class="sec say">上次导出漏测了旧用法，我在“接口修改”里补了一条，你看看要不要用。</div></div></div></div><div class="comp"><div class="row1"><span class="ph">和 Miku 说点什么</span><span class="send"><svg class="i"><use href="#send"/></svg></span></div></div></div>
+    <div class="ws">
+      <div class="wh"><span class="bk"><svg class="i"><use href="#back"/></svg></span><div class="tb"><b>接口修改</b></div><div class="ibs"><span class="ib"><svg class="i"><use href="#x"/></svg></span></div></div>
+      <div class="wb">
+        <div class="pad" style="display:flex;flex-direction:column;gap:.5cqw">
+          <p class="note-her">上次改导出接口，我只测了新参数，旧的调用方式差点坏掉。以后改接口，先把旧用法跑一遍。</p>
+          <p class="from">来自 报表按月筛选 ›</p>
+          <div class="sk"><b>改完接口后怎么验证</b>
+            <span>1. 运行和改动相关的测试</span>
+            <span>2. 检查新参数的边界情况</span>
+            <span class="nw"><em>新增</em>3. 不带新参数，按旧的调用方式再跑一遍，结果要和改动前一致</span>
+            <span>4. 汇报时写明测了什么、没测什么</span></div>
+        </div>
+        <div class="wf"><span class="b1">用这个</span><span class="b2">先不用</span></div>
+      </div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>列表</b>：等你确认的在上，已启用的在下。每行是做法的名字、一句它管什么、日期。</li>
+    <li><b>详情</b>：先是她为什么改，下面一行小字是来自哪次工作；然后是这条做法的正文，新增的那一句用绿色底线标出来。</li>
+    <li><b>底部</b>：“用这个”和“先不用”。已启用的做法打开后，这里换成“恢复原来的”。</li>
+  </ul>
+</section>
+
+<!-- ============ MUSIC ============ -->
+<section>
+  <h2>CRT 选歌</h2>
+  <div class="wrap"><div class="f crt plain" role="img" aria-label="CRT 近景：屏幕上是歌单，当前播放的一首高亮；右上角仍是那一行音乐信息。">
+    <div class="music"><span class="tt"><b>月门夜行</b><span>K/R</span></span><span class="ctl"><svg class="i"><use href="#prev"/></svg><svg class="pp"><use href="#pause"/></svg><svg class="i"><use href="#next"/></svg></span><span class="bar"></span></div>
+    <div class="screen">
+      <div class="pl"><span>◀ 今晚</span><span>雨天 ▶</span></div>
+      <div class="r now"><span>▶</span><span>月门夜行</span><span>K/R</span></div>
+      <div class="r"><span>02</span><span>夜班电车</span><span>K/R</span></div>
+      <div class="r"><span>03</span><span>Course 03</span><span>Moongate</span></div>
+      <div class="r"><span>04</span><span>空调外机</span><span>本地文件</span></div>
+      <div class="hint">点歌播放 · 左右切换歌单 · Esc 返回</div>
+    </div>
+  </div></div>
+  <ul class="notes">
+    <li><b>右上角负责高频</b>：看在放什么、暂停、切歌，不用转镜头。</li>
+    <li><b>CRT 负责低频</b>：选歌、换歌单。点歌名或点 CRT，镜头推过去，按 Esc 回来。</li>
+  </ul>
+</section>
+
+<!-- ============ REFS ============ -->
+<section>
+  <h2>参考来源</h2>
+  <div class="refs">
+    <div class="ref"><b>Chill with You 官方截图</b><p>右侧竖排圆形图标按钮；音乐只有歌名、歌手和控制图标，不套框；对话选项是半透明的横条。</p><a href="https://www.nestopi.co.jp/chillwithyou/">nestopi.co.jp/chillwithyou</a></div>
+    <div class="ref"><b>Lovable 预览工具栏</b><p>预览底部居中的模式工具栏：选择元素、改字、画标注；选中的元素附在聊天消息里一起发。</p><a href="https://docs.lovable.dev/features/visual-edit">docs.lovable.dev/features/visual-edit</a></div>
+    <div class="ref"><b>Blurt</b><p>拖动画自由线、Shift 画框，停顿后自动拉直；一张截图配一句话，图和话一起交给 agent。</p><a href="https://github.com/AGIHunt/blurt/blob/main/docs/guide.md">github.com/AGIHunt/blurt</a></div>
+    <div class="ref"><b>Agentation</b><p>点选界面元素写反馈，每处自动编号，输出里带元素位置和源码位置。</p><a href="https://www.agentation.com/">agentation.com</a></div>
+  </div>
+</section>
+
+</div>

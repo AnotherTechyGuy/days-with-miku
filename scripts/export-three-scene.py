@@ -23,6 +23,12 @@ ARCADE_SCREEN = "CRT · 凸面玻璃与游戏"
 FUFU_ROOT = "Fufu · revsworks"
 
 
+def uses_arcade_video():
+    nodes = scene.objects[ARCADE_SCREEN].active_material.node_tree.nodes
+    selector = nodes.get("CRT · 游戏与电台信号源")
+    return selector is None or selector.inputs[0].default_value < 0.5
+
+
 def three_vector(v):
     return [v.x, v.z, -v.y]
 
@@ -59,14 +65,20 @@ def scene_settings():
     lights = []
     for obj in scene.objects:
         if obj.type == "LIGHT" and obj.data.energy > 0 and not obj.hide_render:
+            # The five numbered area lights illuminate the character in Three.js.
+            # Local cabinet and board lights are already in the room plate.
+            if obj.data.type == "AREA" and not re.match(r"^0[1-5] ", obj.name):
+                continue
             lights.append(dict(name=obj.name, kind=obj.data.type, power=obj.data.energy,
                 color=list(obj.data.color), pos=three_vector(obj.matrix_world.translation),
                 toward=three_vector(obj.matrix_world.to_quaternion() @ Vector((0, 0, 1)))))
-    arcade = screen_geometry(ARCADE_SCREEN)
-    nodes = scene.objects[ARCADE_SCREEN].active_material.node_tree.nodes
-    arcade.update(video=Path(bpy.path.abspath(nodes["投币待机 · NIGHT CIRCUIT"].image.filepath)).name,
-        glass=Path(bpy.path.abspath(nodes["玻璃 · 表面高光"].image.filepath)).name,
-        intensity=nodes["Emission"].inputs["Strength"].default_value)
+    arcade = None
+    if uses_arcade_video():
+        arcade = screen_geometry(ARCADE_SCREEN)
+        nodes = scene.objects[ARCADE_SCREEN].active_material.node_tree.nodes
+        arcade.update(video=Path(bpy.path.abspath(nodes["投币待机 · NIGHT CIRCUIT"].image.filepath)).name,
+            glass=Path(bpy.path.abspath(nodes["玻璃 · 表面高光"].image.filepath)).name,
+            intensity=nodes["Emission"].inputs["Strength"].default_value)
     # Both the desk and the animated prop use glTF's Y-up axes.
     y_up = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
     placement = y_up @ scene.objects[FUFU_ROOT].matrix_world @ y_up.transposed()
@@ -89,7 +101,7 @@ def render_room():
         piece.hide_render = True
     # The web player draws the display surface. Keep the bezel and the existing
     # screen light, but clear the old graphic from the projected room plates.
-    for name in (TERMINAL_SCREEN, ARCADE_SCREEN):
+    for name in ([TERMINAL_SCREEN, ARCADE_SCREEN] if uses_arcade_video() else [TERMINAL_SCREEN]):
         tree = scene.objects[name].active_material.node_tree
         color = tree.nodes["Emission"].inputs["Color"]
         for link in list(color.links):
@@ -212,7 +224,9 @@ def export_room_geometry():
     positions = []
     room_triangles, chair_triangles = [], []
     offset = 0
-    excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围", TERMINAL_SCREEN, ARCADE_SCREEN}
+    excluded = {"Miku_V4_mesh", "键帽组", "键帽 · 移印字母", "缓存背景 · 可见范围", TERMINAL_SCREEN}
+    if uses_arcade_video():
+        excluded.add(ARCADE_SCREEN)
     excluded.update(piece.name for piece in scene.objects[FUFU_ROOT].children_recursive)
     sources = []
     for entry in dg.object_instances:

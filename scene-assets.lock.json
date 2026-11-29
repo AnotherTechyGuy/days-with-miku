@@ -1,28 +1,28 @@
 {
   "format": 1,
-  "bundle": "df6119c3c013df88668e70c3aaa6e4dbfc9e3b0cbb795869531012767688d7dd",
-  "artRevision": "6d4d48a938576be1dc2759ae8b0f5541876b8831",
+  "bundle": "4f938a8bbc6d6e18118ab1c58ae7e326f74032eace0fdf9ce45b5fdb59c3427b",
+  "artRevision": "120a18dbfcc2c0e3be0adcc2b0a02875c4d8eb2a",
   "sources": {
-    "animation/scene/dayswithmiku.blend": "ae549bb70a47cc5e1946467ffc4f7d45012d77c0056b16d34187e72345960a27",
+    "animation/scene/dayswithmiku.blend": "c6b4a499d002bf471ad8ad3ee62b3908b9a4c9a7ff8b59bfc1fadea26b5afd94",
     "animation/scene/media/night-circuit.mp4": "263388418ec29066a61f563a7b65566466f6bb27a0d0783522cc36af173264d5",
     "animation/scene/media/crt-glass.png": "fd9e8cd01f4dd806a97cd904eb06e3969e287345e0d565134e476af58c51368a",
     "animation/characters/miku.blend": "32504aa2bd931c159300c97453f9e7d3bb1d46fc99879f0c8499fc4d5b259102",
     "animation/characters/source.json": "6e5a543be49bb241853f010bd23b150f4bc31b9f78fdbf3ddaf7538c405e0b1d",
-    "animation/actions/typing.blend": "503b01f49b24fad91a5f1eabc147781797be6d0f90b0cde47eb06a46b7d5ee0b",
+    "animation/actions/typing.blend": "0eb9a1ae64ff6999ed4e099488f3f555dec00c8a7c19dd102051315977c41bc6",
     "animation/actions/fufu-idle.blend": "4d5829ad2c213ea43f9eff8f17e06172507b8ea62d043d10ba65dca94c462d2c",
     "animation/tools/export-fufu-idle.py": "8a3970f06b76b6c565d7a2cabc9380f2a0e5c6b92e812375c1ec3c075c93f46a",
     "animation/transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
-    "scripts/export-three-scene.py": "f7452ceb0fc75b529d5f419a28a22b41b3a3f77841ede5389629686a918934f2"
+    "scripts/export-three-scene.py": "63a3e9d16d266740b5d53f97834ba9642d5a7b2d2246f7cabd6345e70d82aec5"
   },
   "files": {
-    "chair-dark.png": "32f982c66653db386e7afe18180bc0020149aab4fd4ec53dde7a0ce663d513bc",
+    "chair-dark.png": "5651a3229eb40ec7d87a656ea5daf5a356714dc186154e78c0c27da617444d5a",
     "crt-glass.png": "fd9e8cd01f4dd806a97cd904eb06e3969e287345e0d565134e476af58c51368a",
     "fufu-idle.glb": "479113e14017e3f1b1829f51cb26b87f962348a885077e251f55c730a593b503",
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
     "night-circuit.mp4": "263388418ec29066a61f563a7b65566466f6bb27a0d0783522cc36af173264d5",
-    "room-light.png": "e21c1c985d423d3c0a561f5bf8a926e4e16c8c0a6f2a11327a6f46b2691c5d6b",
-    "room.glb": "6215fbcbb39086487aacd6d8cdf20a597387f6c838bb454bc7353165f18fc129",
-    "room.json": "aeec7df55a8d7b68bb13d79b5733f941e280b763321e2f7146e45c66dbf2fcba",
+    "room-light.png": "3c17a3a1490f93fd8128e24c6c791a27c2583e497c4a26ff8f0817181573a4f2",
+    "room.glb": "b5ff153c9768dcf3a38ba7395232e460224b515eb774b33ceb3cb451f4f881ac",
+    "room.json": "175b7bab7cf95a4d16699724c41c3ba6c7582aa463b98bbe13bbee50d58c6f66",
     "textures/body_sb.png": "ca0b8d657eeb912276e61b652700afd749e558d611647ce87edf04fb93237547",
     "textures/body_shd.png": "f8d76868d1bf28e798e845d50fba8cee866f25a11cb018cb72bc28e2e9fa3f41",
     "textures/cheek.png": "8f11e212ff3a75c780bd1585c72213aab0e6202f477cc46f803f78429277d59a",
@@ -50,6 +50,6 @@
     "textures/v4_hair1.png": "ba7b7bda45031c1e7a155c0a4348c86b8feb3e71676efa70b4d0309a06d14ea5",
     "textures/v4_tr.png": "94bfc2c21898bf9e381c7524703e1c764223399713e58f612ab2f4f91fd6f2bb",
     "transitions.json": "5f470b2c45e1541597e04b757b348fcc10d81929aef52544dd6ad6b2bf58494a",
-    "typing.glb": "3af8a4a49e0ded2b5bc165644cb7612abb9664a8169327f030d69fdb947f9716"
+    "typing.glb": "299ca7b5b85e353a3c7ed0b607b42737f54c7abf3adce5dc6c451dc437042c23"
   }
 }

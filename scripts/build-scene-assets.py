@@ -117,8 +117,9 @@ def build(blender, archive):
                         "--", str(package / "fufu-idle.glb")], check=True)
         shutil.copyfile(ART / "transitions.json", package / "transitions.json")
         room = json.loads((package / "room.json").read_text("utf8"))
-        for slot in ("video", "glass"):
-            name = room["arcadeScreen"][slot]
+        arcade = room["arcadeScreen"]
+        media_names = (arcade["video"], arcade["glass"]) if arcade else ("night-circuit.mp4", "crt-glass.png")
+        for name in media_names:
             media = ART / "scene/media" / name
             if media not in SOURCE_FILES or Path(name).name != name:
                 raise ValueError(f"Unregistered CRT asset: {name}")
