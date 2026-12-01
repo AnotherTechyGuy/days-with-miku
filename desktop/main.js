@@ -26,7 +26,7 @@ function savePrefs(value) {
   writeFileSync(prefsPath(), JSON.stringify(next, null, 2));
   return next;
 }
-const musicFolder = () => prefs().musicFolder || app.getPath('music');
+const musicFolder = () => prefs().musicFolder || join(root, 'music');
 
 // The backend outlives the window. Join a running one, otherwise start it detached.
 async function ensureBackend() {

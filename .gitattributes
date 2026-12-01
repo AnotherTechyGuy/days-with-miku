@@ -1,2 +1,3 @@
 vendor/hermes-skills/tools/*.py text eol=lf
 scene-assets/** -text
+music/*.mp3 binary

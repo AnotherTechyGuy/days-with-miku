@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { app } from 'electron';
 import { request } from '../dist/client.js';
@@ -25,9 +26,14 @@ app.once('browser-window-created', async (_event, window) => {
     }
     const ready = await page.executeJavaScript("window.miku.request('/health')");
     assert.equal(ready.status, 'ready');
+    const music = await page.executeJavaScript("window.miku.music.list()");
+    assert.equal(music.folder, fileURLToPath(new URL('../music', import.meta.url)));
+    assert.ok(music.files.length > 0, 'The bundled playlist is empty');
+    const trackUrl = '/music/' + encodeURIComponent(music.files[0]);
+    assert.equal(await page.executeJavaScript(`fetch(${JSON.stringify(trackUrl)}).then(r => r.ok)`), true);
     await page.executeJavaScript("document.querySelector('[data-open=tasks]').click()");
     assert.match(await page.executeJavaScript("document.querySelector('#ws').textContent"), /还没有交给她的事/);
-    console.log('Desktop ready: room, preload, local backend and empty task list');
+    console.log('Desktop ready: room, preload, bundled music, local backend and empty task list');
     code = 0;
   } catch (error) { console.error(error); }
   finally {

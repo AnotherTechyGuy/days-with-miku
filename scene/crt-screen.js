@@ -63,7 +63,6 @@ export function createCrtScreen(stage) {
   function list() {
     chrome('PLAYLIST');
     const tracks = state.tracks;
-    if (state.index >= 0) scroll = Math.min(Math.max(scroll, state.index - ROWS + 1), state.index);
     scroll = Math.max(0, Math.min(scroll, Math.max(0, tracks.length - ROWS)));
     g.font = font(12);
     for (let r = 0; r < ROWS; r++) {
@@ -96,7 +95,15 @@ export function createCrtScreen(stage) {
     return index >= 0 && index < ROWS && scroll + index < state.tracks.length ? scroll + index : -1;
   }
   return {
-    update(next) { state = { ...state, ...next }; draw(); },
+    update(next) {
+      const previous = state;
+      state = { ...state, ...next };
+      if (state.mode === 'list' && state.index >= 0 &&
+          (previous.mode !== state.mode || previous.index !== state.index || previous.tracks !== state.tracks)) {
+        scroll = Math.min(Math.max(scroll, state.index - ROWS + 1), state.index);
+      }
+      draw();
+    },
     /** Row index under the pointer: a track, -1 for the glass, null off the screen. */
     hit: row,
     hover(index) { if (index !== hover) { hover = index ?? -1; if (state.mode === 'list') draw(); } },
