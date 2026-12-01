@@ -401,14 +401,15 @@ export class WorkService {
     return ref && this.options.factory.readSteps ? this.options.factory.readSteps(ref) : { steps: [], changes: [] };
   }
 
-  /** A task-panel message belongs to its original worker, including its quoted step and screenshot. */
-  currentTaskInput(workerId: string) {
+  /** Attach only the current user input. Task-panel material is scoped to its original worker. */
+  companionInputFor(workerId?: string) {
     const run = this.active.get(this.companionId)?.record;
     if (!run) return;
     const index = run.directives.length;
+    if (!index && run.source !== 'user') return;
     const message = run.taskMessages?.[index];
-    if (!message || !this.store.tasks().some(task => task.id === message.taskId && task.sessionId === workerId)) return;
-    return { prompt: index === 0 ? run.input : run.directives[index - 1]!, attachments: message.attachments };
+    if (message && !this.store.tasks().some(task => task.id === message.taskId && task.sessionId === workerId)) return;
+    return { prompt: index === 0 ? run.input : run.directives[index - 1]!, attachments: message?.attachments };
   }
 
   listTasks() {

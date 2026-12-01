@@ -94,7 +94,7 @@ test('desktop routes: task steps, message context, notification task ids and the
     assert.match(delivered.input, /保留留白/);
     assert.match(delivered.input, /用户原话：用户原话：保持不变$/);
     const unrelated = app.work.delegate('另一件事', '检查', tmp.dir('other'));
-    assert.equal(app.work.currentTaskInput(unrelated.sessionId), undefined);
+    assert.equal(app.work.companionInputFor(unrelated.sessionId), undefined);
 
     const original = await request<{ text: string; custom: boolean }>(config.dataDir, '/persona');
     assert.equal(original.custom, false);

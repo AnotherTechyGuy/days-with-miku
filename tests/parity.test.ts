@@ -165,10 +165,12 @@ test('companion forwards selected images on delegation and on a message to the s
     workerId = task.sessionId;
     await work.wait(task.sessionId);
     assert.deepEqual(work.taskResult(task.id).run.attachments, [second]);
+    assert.match(work.taskResult(task.id).run.input, /DELEGATE_SECOND/);
     await work.send(work.companionId, 'NOW_USE_FIRST');
     await work.wait(work.companionId); await work.wait(task.sessionId);
     assert.equal(work.listTasks().length, 1);
     assert.deepEqual(work.taskResult(task.id).run.attachments, [first]);
+    assert.match(work.taskResult(task.id).run.input, /NOW_USE_FIRST/);
     const workerInputs = f.requests.filter(input => !input.tools?.some((tool: Packet) => tool.function.name === 'work_delegate'))
       .map(input => input.messages.at(-1).content);
     assert.deepEqual(workerInputs.map(content => content.filter((part: Packet) => part.type === 'image_url').map((part: Packet) => part.image_url.url)),

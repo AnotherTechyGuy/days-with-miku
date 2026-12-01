@@ -113,7 +113,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
         reply(response, 'Worker delivery received.');
       } else if (message.includes('SCHEDULE_FIXTURE')) {
         reply(response, toolAnswered ? 'Scheduled.' : { name: 'work_schedule', args: { action: 'create', title: 'scheduled fixture', goal: 'WRITE_FIXTURE', cwd: workspace, when: 'in 1s' } });
-      } else if (message.includes('DELEGATE_FIXTURE')) {
+      } else if (message.includes('DELEGATE_FIXTURE') && input.tools?.some(tool => tool.function.name === 'work_delegate')) {
         reply(response, toolAnswered ? 'Delegated; conversation is available.' : { name: 'work_delegate', args: { title: 'fixture task', goal: 'WRITE_FIXTURE', cwd: workspace } });
       } else if (message.includes('WRITE_FIXTURE')) {
         if (!toolAnswered) { workerWaiting = true; await gate; }

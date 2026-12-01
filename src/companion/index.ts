@@ -29,13 +29,20 @@ function schema(properties: Record<string, unknown>, required: string[] = Object
 }
 
 export function companionTools(work: WorkService): AppTool[] {
+  function workerInput(instruction: string, selected: string[] | undefined, workerId?: string) {
+    const input = work.companionInputFor(workerId);
+    const text = input && !instruction.includes(input.prompt) ? instruction + '\n\n用户原始输入：\n' + input.prompt : instruction;
+    const attachments = input?.attachments?.length ? [...new Set([...(selected ?? []), ...input.attachments])] : selected;
+    return { text, attachments };
+  }
   return [
     {
       name: 'work_delegate',
       description: '在指定目录启动 worker，传入任务要求和相关材料。',
-      parameters: schema({ title: text, goal: { ...text, description: '用户原话，加上本次委托的执行背景。' }, cwd: directory, attachments }, ['title', 'goal', 'cwd']),
+      parameters: schema({ title: text, goal: text, cwd: directory, attachments }, ['title', 'goal', 'cwd']),
       execute: async args => {
-        const { id, sessionId } = work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd'), { attachments: args.attachments as string[] | undefined });
+        const input = workerInput(string(args, 'goal'), args.attachments as string[] | undefined);
+        const { id, sessionId } = work.delegate(string(args, 'title'), input.text, string(args, 'cwd'), { attachments: input.attachments });
         return { id, sessionId };
       },
     },
@@ -55,14 +62,8 @@ export function companionTools(work: WorkService): AppTool[] {
         if (id === work.companionId) throw new Error('此工具用于工作会话，主对话直接回复用户');
         const mode = args.mode;
         if (mode !== undefined && mode !== 'steer' && mode !== 'followUp') throw new Error('未知消息模式');
-        let message = string(args, 'message');
-        let files = args.attachments as string[] | undefined;
-        const input = work.currentTaskInput(id);
-        if (input) {
-          if (!message.includes(input.prompt)) message += '\n\n' + input.prompt;
-          if (input.attachments?.length) files = [...new Set([...(files ?? []), ...input.attachments])];
-        }
-        return work.send(id, message, mode ?? 'steer', 'delegation', files);
+        const input = workerInput(string(args, 'message'), args.attachments as string[] | undefined, id);
+        return work.send(id, input.text, mode ?? 'steer', 'delegation', input.attachments);
       },
     },
     {
