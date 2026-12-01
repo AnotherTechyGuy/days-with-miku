@@ -3,8 +3,8 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { loadConfig } from '../dist/config.js';
@@ -26,7 +26,8 @@ function savePrefs(value) {
   writeFileSync(prefsPath(), JSON.stringify(next, null, 2));
   return next;
 }
-const musicFolder = () => prefs().musicFolder || join(root, 'music');
+const bundledMusic = join(root, 'music');
+const musicFolder = () => prefs().musicFolder || bundledMusic;
 
 // The backend outlives the window. Join a running one, otherwise start it detached.
 async function ensureBackend() {
@@ -103,6 +104,12 @@ handle('music:list', async () => {
   try {
     const names = (await readdir(folder, { withFileTypes: true }))
       .filter(entry => entry.isFile() && audio.has(extname(entry.name).toLowerCase())).map(entry => entry.name).sort();
+    if (relative(bundledMusic, folder) === '') {
+      const playlist = await readFile(join(bundledMusic, 'playlist.m3u8'), 'utf8').catch(() => '');
+      const remaining = new Set(names);
+      const ordered = playlist.split(/\r?\n/).filter(name => remaining.delete(name));
+      return { folder, files: [...ordered, ...remaining] };
+    }
     return { folder, files: names };
   } catch { return { folder, files: [] }; }
 });

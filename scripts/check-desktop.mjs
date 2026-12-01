@@ -1,6 +1,6 @@
 // Launch the production Electron entry with a fresh local profile and no model calls.
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,8 @@ app.once('browser-window-created', async (_event, window) => {
     const music = await page.executeJavaScript("window.miku.music.list()");
     assert.equal(music.folder, fileURLToPath(new URL('../music', import.meta.url)));
     assert.ok(music.files.length > 0, 'The bundled playlist is empty');
+    const playlist = readFileSync(new URL('../music/playlist.m3u8', import.meta.url), 'utf8').trimEnd().split(/\r?\n/);
+    assert.deepEqual(music.files.slice(0, playlist.length), playlist);
     const trackUrl = '/music/' + encodeURIComponent(music.files[0]);
     assert.equal(await page.executeJavaScript(`fetch(${JSON.stringify(trackUrl)}).then(r => r.ok)`), true);
     await page.executeJavaScript("document.querySelector('[data-open=tasks]').click()");
