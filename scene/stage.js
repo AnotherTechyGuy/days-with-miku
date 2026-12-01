@@ -23,12 +23,21 @@ function displayGeometry(surface) {
  * @param {{assets?:string, fit?:'contain'|'cover', start?:string, maxFps?:number}} options
  */
 export async function createStage(canvas, {assets='/assets/', fit='contain', start='startup-greeting', maxFps=60}={}) {
+  const renderer = new T.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
+  try {
+    return await assembleStage(renderer, canvas, assets, fit, start, maxFps);
+  } catch (error) {
+    renderer.dispose(); renderer.forceContextLoss();
+    throw error;
+  }
+}
+
+async function assembleStage(renderer, canvas, assets, fit, start, maxFps) {
   const json = async file => {
     const response = await fetch(assets + file);
     if (!response.ok) throw new Error(file + ' 载入失败');
     return response.json();
   };
-  const renderer = new T.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   const scene = new T.Scene();
@@ -174,9 +183,11 @@ export async function createStage(canvas, {assets='/assets/', fit='contain', sta
     renderer.setSize(width, height);
     dirty = true;
   }
-  new ResizeObserver(resize).observe(area);
+  const observer = new ResizeObserver(resize);
+  observer.observe(area);
   resize();
-  document.addEventListener('visibilitychange', () => {last=0; dirty=true;});
+  const visibility = () => {last=0; dirty=true;};
+  document.addEventListener('visibilitychange', visibility);
   const draw = () => renderer.render(scene, camera);
   let frameBudget = 1000 / maxFps - 1;
   renderer.setAnimationLoop(now => {
@@ -193,6 +204,11 @@ export async function createStage(canvas, {assets='/assets/', fit='contain', sta
   });
 
   return {
+    dispose() {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', visibility);
+      renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss();
+    },
     renderer, scene, camera, crt:room.crt, radio:room.radio,
     /** Exits available from the current loop. */
     routes: () => actionRoutes[player.state().action] || [],

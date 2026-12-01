@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import {
   createAgentSessionFromServices, createAgentSessionServices, hasTrustRequiringProjectResources, ProjectTrustStore,
@@ -57,20 +58,27 @@ export class PiSessionFactory implements ExecutionFactory {
   private modelsConfig?: string;
   private interactions = new Map<string, (value: InteractionAnswer) => void>();
   private readonly sessions = new Map<string, {
-    stamp: string; handle: ExecutionSession;
+    stamp: string; runtime: ModelRuntime; handle: ExecutionSession;
     activate(options: OpenOptions, model: ReturnType<ModelRuntime['getModel']>): Promise<void>;
   }>();
 
-  constructor(private readonly config: AppConfig) { configurePiDirectory(config.dataDir); }
+  constructor(private config: AppConfig, private apiKey = readApiKey(config)) { configurePiDirectory(config.dataDir); }
+
+  setModelConnection(model: AppConfig['model'], key: string | undefined) {
+    if (isDeepStrictEqual(this.config.model, model) && this.apiKey === key) return;
+    this.config = { ...this.config, model };
+    this.apiKey = key;
+    this.runtime = undefined;
+  }
 
   private getRuntime(): Promise<ModelRuntime> {
     const modelsConfig = fileContent(resolve(this.config.dataDir, 'pi', 'models.json'));
     if (modelsConfig !== this.modelsConfig) { this.modelsConfig = modelsConfig; this.runtime = undefined; }
-    this.runtime ??= this.createRuntime().catch(error => { this.runtime = undefined; throw error; });
+    this.runtime ??= this.createRuntime(this.config, this.apiKey).catch(error => { this.runtime = undefined; throw error; });
     return this.runtime;
   }
 
-  private async createRuntime(config: AppConfig = this.config): Promise<ModelRuntime> {
+  private async createRuntime(config: AppConfig, key?: string): Promise<ModelRuntime> {
     const dir = resolve(config.dataDir, 'pi');
     mkdirSync(dir, { recursive: true });
     const settings = SettingsManager.create(resolve(config.dataDir, 'companion-workspace'), dir, { projectTrusted: false });
@@ -81,7 +89,6 @@ export class PiSessionFactory implements ExecutionFactory {
       authPath: resolve(dir, 'auth.json'), modelsPath: resolve(dir, 'models.json'),
       modelsStorePath: existsSync(resolve(dir, 'model-catalog.json')) ? resolve(dir, 'model-catalog.json') : undefined,
     });
-    const key = readApiKey(config);
     configureModel(runtime, config.model);
     if (key) await runtime.setRuntimeApiKey(config.model.provider, key);
     return runtime;
@@ -145,7 +152,7 @@ export class PiSessionFactory implements ExecutionFactory {
     let current = options;
     let outreachPrompt: string | undefined;
     const emit = (event: Parameters<OpenOptions['onEvent']>[0]) => current.onEvent(event);
-    const notice = (text: string, level: 'info' | 'warning' | 'error' = 'info') => emit({ type: 'notice', text: redactError(text, this.config), level });
+    const notice = (text: string, level: 'info' | 'warning' | 'error' = 'info') => emit({ type: 'notice', text: redactError(text, this.config, this.apiKey), level });
     const interactions = this.interactions;
     const ask = (kind: 'input' | 'editor' | 'confirm' | 'select', title: string, extra: Record<string, unknown> = {}, signal?: AbortSignal, timeout?: number): Promise<InteractionAnswer> => {
       if (signal?.aborted) return Promise.resolve(undefined);
@@ -189,7 +196,7 @@ export class PiSessionFactory implements ExecutionFactory {
     const stamp = JSON.stringify([routedReview, options.personalContext !== undefined, options.tools?.map(t => t.name), options.skillReview, options.rolePrompt, options.cwd, options.appendPrompt, projectFiles(),
       ...['settings.json', 'mcp.json', 'models.json', 'trust.json'].map(name => fileContent(resolve(agentDir, name))), fileContent(resolve(options.cwd, '.pi/settings.json'))]);
     const cached = this.sessions.get(options.id);
-    if (cached?.stamp === stamp && (!options.ref || options.ref === cached.handle.ref)) {
+    if (cached?.stamp === stamp && cached.runtime === runtime && (!options.ref || options.ref === cached.handle.ref)) {
       const model = selected && runtime.getModel(selected.provider, selected.id);
       await cached.activate(options, model);
       return cached.handle;
@@ -451,7 +458,7 @@ export class PiSessionFactory implements ExecutionFactory {
         return { ref: forkRef };
       },
     };
-    this.sessions.set(options.id, { stamp, handle, activate: async (next, nextModel) => {
+    this.sessions.set(options.id, { stamp, runtime, handle, activate: async (next, nextModel) => {
       if (running) throw new Error('该 Pi 会话仍在运行');
       current = next;
       // work has already persisted any unconsumed steering as a subsequent message.

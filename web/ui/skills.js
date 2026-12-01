@@ -23,14 +23,23 @@ export function skillsPanel({ api, onChanged }) {
   };
 }
 
-// Show the change as the skill text with added lines marked, the way she would hand it over.
+// Display each file and its changes from the candidate's unified diff.
 function changeHtml(diff) {
   const lines = [];
+  let inHunk = false, oldFile = '';
   for (const line of diff.split('\n')) {
-    if (/^(Index:|===|---|\+\+\+|@@|\\ No newline)/.test(line)) continue;
-    if (line.startsWith('+')) lines.push(`<span class="nw"><em>新增</em>${esc(line.slice(1))}</span>`);
-    else if (line.startsWith('-')) continue;
-    else if (line.trim()) lines.push(`<span>${esc(line.slice(1))}</span>`);
+    if (line.startsWith('Index:') || /^={3,}$/.test(line)) { inHunk = false; continue; }
+    if (!inHunk && line.startsWith('--- ')) { oldFile = line.slice(4).split('\t')[0]; continue; }
+    if (!inHunk && line.startsWith('+++ ')) {
+      const file = line.slice(4).split('\t')[0];
+      lines.push('<strong>' + esc(file === '/dev/null' ? oldFile : file) + '</strong>');
+      continue;
+    }
+    if (line.startsWith('@@')) { inHunk = true; continue; }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) lines.push('<span class="nw"><em>新增</em>' + esc(line.slice(1)) + '</span>');
+    else if (line.startsWith('-')) lines.push('<span class="removed"><em>删除</em>' + esc(line.slice(1)) + '</span>');
+    else if (line.startsWith(' ')) lines.push('<span>' + esc(line.slice(1)) + '</span>');
   }
   return lines.join('');
 }

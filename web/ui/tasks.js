@@ -3,7 +3,7 @@
 import { escapeHtml as esc, markdown } from './markdown.js';
 import { header, icon } from './panel.js';
 
-const live = new Set(['queued', 'steered', 'running']);
+const live = new Set(['queued', 'running']);
 const verbs = { read: '读取', write: '写入', edit: '修改', bash: '运行', powershell: '运行', grep: '搜索', find: '查找', ls: '列出' };
 const stepIcon = { read: 'file', write: 'edit', edit: 'edit', bash: 'term', powershell: 'term', grep: 'search', find: 'search', ls: 'folder' };
 const clock = iso => new Date(iso).toTimeString().slice(0, 5);
@@ -22,7 +22,11 @@ export function rowHtml(task, preview) {
     : status === 'returned' ? `<span class="si">${icon('check')}</span>` : `<span class="si stopped">${icon('stop')}</span>`;
   const detail = running ? (status === 'queued' ? '排队中' : preview?.tool ? `${verbs[preview.tool] || preview.tool} ${preview.toolDetail || ''}` : '在想')
     : status === 'returned' ? '完成' : status === 'failed' ? '没有完成' : status === 'stopped' ? '停下了' : '中断了';
-  const time = running ? `${Math.max(1, Math.round((Date.now() - Date.parse(task.run.startedAt)) / 60e3))} 分钟` : clock(task.run.endedAt || task.run.startedAt);
+  let time = '';
+  const minutes = Math.floor((Date.now() - Date.parse(task.run.startedAt)) / 60e3);
+  const end = task.run.endedAt || task.run.startedAt;
+  if (status === 'running' && Number.isFinite(minutes)) time = minutes > 0 ? minutes + ' 分钟' : '刚刚';
+  if (!running && Number.isFinite(Date.parse(end))) time = clock(end);
   return `<button class="li ${running ? '' : 'done'}" data-task="${esc(task.id)}">${si}<div><div class="nm">${esc(task.title)}</div><div class="mt">${esc(detail.trim())}</div></div><span class="rt">${esc(time)}</span></button>`;
 }
 
@@ -32,14 +36,16 @@ export function tasksPanel({ store }) {
     render(el, _params, nav) {
       const draw = () => {
         const tasks = store.tasks();
-        const running = tasks.filter(t => live.has(t.run.status));
+        const active = tasks.filter(t => live.has(t.run.status));
+        const queued = active.filter(t => t.run.status === 'queued').length;
+        const running = active.length - queued;
         const done = tasks.filter(t => !live.has(t.run.status) && today(t.run.endedAt || t.run.startedAt));
         const earlier = tasks.filter(t => !live.has(t.run.status) && !today(t.run.endedAt || t.run.startedAt));
-        const sub = [running.length && `${running.length} 件在做`, done.length && `今天完成 ${done.length} 件`].filter(Boolean).join(' · ') || '手上没事';
+        const sub = [running && `${running} 件在做`, queued && `${queued} 件排队`, done.length && `今天结束 ${done.length} 件`].filter(Boolean).join(' · ') || '手上没事';
         const rows = list => list.map(t => rowHtml(t, store.preview(t.runId))).join('');
         el.innerHTML = header({ title: '任务', sub }) + `<div class="wb">
-          ${running.length ? `<div class="gh"><span>在做</span></div>${rows(running)}` : ''}
-          ${done.length ? `<div class="gh"><span>今天完成</span></div>${rows(done)}` : ''}
+          ${active.length ? `<div class="gh"><span>手上的事</span></div>${rows(active)}` : ''}
+          ${done.length ? `<div class="gh"><span>今天结束</span></div>${rows(done)}` : ''}
           ${older && earlier.length ? `<div class="gh"><span>更早</span></div>${rows(earlier)}` : ''}
           ${!tasks.length ? '<div class="empty">还没有交给她的事</div>' : ''}
           ${earlier.length ? `<button class="more" data-older><span>${older ? '收起更早的任务' : '更早的任务'}</span><span>${older ? '‹' : '›'}</span></button>` : ''}</div>`;
@@ -61,8 +67,18 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
   return {
     child: true,
     render(el, { id }, nav) {
-      let steps = { steps: [], changes: [] }, signal = -1, loaded = false, mode = null;
-      const fetchSteps = () => api(`/tasks/${encodeURIComponent(id)}/steps`).then(value => { steps = value; loaded = true; draw(); }, () => { loaded = true; draw(); });
+      let steps = { steps: [], changes: [] }, signal = -1, loaded = false, mode = null, selectedPath, expanded = false, closed = false, request = 0;
+      let detachAnnotation;
+      const fetchSteps = async () => {
+        const current = ++request;
+        try {
+          const value = await api(`/tasks/${encodeURIComponent(id)}/steps`);
+          if (closed || current !== request) return;
+          steps = value; loaded = true; draw();
+        } catch (error) {
+          if (!closed && current === request) chat.system(error.message);
+        }
+      };
       const quoted = () => { const c = chat.context(); return c?.taskId === id ? c.step : undefined; };
       function stepRow(step, i, now) {
         const verb = verbs[step.tool] || step.tool;
@@ -77,6 +93,7 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
         const status = task.run.status, running = live.has(status);
         const session = store.state.sessions.get(task.sessionId);
         if (running) {
+          detachAnnotation?.(); detachAnnotation = null;
           const preview = store.preview(task.runId);
           const now = preview?.tool ? stepRow({ tool: preview.tool, detail: preview.toolDetail || '' }, steps.steps.length, true) : '';
           const scroller = el.querySelector('.wb'), atEnd = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
@@ -87,36 +104,56 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
         }
         if (mode === 'result' && el.querySelector('[data-result]')) return;
         mode = 'result';
-        const openers = `<button class="ib" data-open="folder" data-tip="打开文件夹">${icon('folder')}</button>`;
+        detachAnnotation?.(); detachAnnotation = null;
+        const openers = `<button class="ib" data-file-open="folder" data-tip="打开文件夹">${icon('folder')}</button>`;
         if (!loaded) { el.innerHTML = header({ title: task.title, back: true, right: openers }) + '<div class="wb"><div class="empty">正在读取成果…</div></div>'; return; }
         const files = steps.changes.map(change => ({ ...change, abs: absolute(session?.cwd || '', change.path) }));
-        const lead = files.find(f => isPage(f.path)) || files.find(f => isImage(f.path)) || files.find(f => isDoc(f.path) && f.kind === 'write');
-        const right = (lead ? `<button class="ib" data-open="lead" data-tip="用系统程序打开">${icon('ext')}</button>` : '') + openers;
+        const lead = files.find(f => f.path === selectedPath) || files.find(f => isPage(f.path)) || files.find(f => isImage(f.path)) || files.find(f => isDoc(f.path) && f.kind === 'write') || files[0];
+        selectedPath = lead?.path;
+        const picker = files.length > 1 ? '<select data-result-file aria-label="选择成果文件">' + files.map(f =>
+          '<option value="' + esc(f.path) + '"' + (f === lead ? ' selected' : '') + '>' + esc(f.path) + '</option>').join('') + '</select>' : '';
+        const right = (lead ? `<button class="ib" data-file-open="lead" data-tip="用系统程序打开">${icon('ext')}</button>` : '') + openers;
         let body = '';
         if (lead && (isPage(lead.path) || isImage(lead.path))) body = `<div class="canvas" data-result>${isPage(lead.path)
           ? `<iframe class="page-frame" data-src="${localUrl(lead.abs)}"></iframe>` : `<img class="page-img" data-src="${localUrl(lead.abs)}" alt="">`}</div>`;
-        else if (lead) body = `<div class="wb" data-result><div class="doc">${markdown(lead.content || '')}</div></div>`;
-        else body = `<div class="wb" data-result>${task.run.result ? `<div class="doc">${markdown(task.run.result)}</div>` : ''}${diffHtml(files)}${status !== 'returned' ? `<p class="stopped-note">${esc(task.run.error || '这件事停在了这里。要接着做，跟她说一声。')}</p>` : ''}</div>`;
-        el.innerHTML = header({ title: task.title, back: true, right }) + body;
+        else if (lead && isDoc(lead.path) && lead.kind === 'write') body = `<div class="wb" data-result><div class="doc">${markdown(lead.content || '')}</div></div>`;
+        else body = `<div class="wb" data-result>${task.run.result ? `<div class="doc">${markdown(task.run.result)}</div>` : ''}${lead ? diffHtml(lead) : ''}${status !== 'returned' ? `<p class="stopped-note">${esc(task.run.error || '这件事停在了这里。要接着做，跟她说一声。')}</p>` : ''}</div>`;
+        el.innerHTML = header({ title: task.title, back: true, right }) + picker + body;
         const canvas = el.querySelector('.canvas');
         if (canvas) {
-          annotate(canvas, task);
+          detachAnnotation = annotate(canvas, task, lead.path);
           const media = canvas.querySelector('[data-src]');
           desktop.preview.allow([lead.abs]).then(() => { media.src = media.dataset.src; });
         }
         el.lead = lead; el.cwd = session?.cwd;
       }
-      function diffHtml(files) {
-        const code = files.filter(f => !isPage(f.path) && !isImage(f.path));
-        if (!code.length) return '';
-        return `<div class="files">${code.map(f => {
-          const lines = f.kind === 'write' ? f.content.split('\n').slice(0, 400).map(l => ['ad', '+ ' + l])
-            : f.edits.flatMap(e => [...e.oldText.split('\n').map(l => ['rm', '- ' + l]), ...e.newText.split('\n').map(l => ['ad', '+ ' + l]), ['ct', '…']]);
-          const add = lines.filter(l => l[0] === 'ad').length, rm = lines.filter(l => l[0] === 'rm').length;
-          return `<div class="fd"><div class="fh">${icon('file')}${esc(f.path)}<em><span class="a">+${add}</span> <span class="r">−${rm}</span></em></div><pre>${lines.map(([c, l]) => `<span class="${c}">${esc(l)}</span>`).join('')}</pre></div>`;
-        }).join('')}</div>`;
+      function diffHtml(file) {
+        const split = text => text ? text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : [];
+        let lines, summary, more = '';
+        if (file.kind === 'write') {
+          const all = split(file.content);
+          const visible = expanded ? all : all.slice(0, 400);
+          lines = visible.map(line => ['ct', line]);
+          summary = '写入 ' + all.length + ' 行';
+          if (visible.length < all.length) {
+            summary += ' · 已显示 ' + visible.length + ' 行';
+            more = '<button class="more" data-expand>展开剩余 ' + (all.length - visible.length) + ' 行</button>';
+          }
+        } else {
+          lines = file.edits.flatMap(e => [...split(e.oldText).map(l => ['rm', '− ' + l]), ...split(e.newText).map(l => ['ad', '+ ' + l])]);
+          summary = '+' + lines.filter(l => l[0] === 'ad').length + ' −' + lines.filter(l => l[0] === 'rm').length;
+        }
+        return '<div class="files"><div class="fd"><div class="fh">' + icon('file') + esc(file.path) + '<em>' + summary +
+          '</em></div><pre>' + lines.map(([c, l]) => '<span class="' + c + '">' + esc(l) + '</span>').join('') + '</pre>' + more + '</div></div>';
       }
+      el.onchange = event => {
+        if (!event.target.matches('[data-result-file]')) return;
+        selectedPath = event.target.value; expanded = false;
+        chat.setContext({ ...chat.context(), taskId: id, annotation: undefined, quote: undefined });
+        mode = null; draw();
+      };
       el.onclick = async event => {
+        if (event.target.closest('[data-expand]')) { expanded = true; mode = null; draw(); return; }
         const quote = event.target.closest('[data-quote]');
         if (quote) { chat.setContext({ ...(chat.context()?.taskId === id ? chat.context() : {}), taskId: id, step: +quote.dataset.quote }); chat.focus(); mode = null; draw(); return; }
         if (event.target.closest('[data-stop]')) {
@@ -124,7 +161,7 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
           await api(`/sessions/${encodeURIComponent(task.sessionId)}/stop`, {}).catch(error => chat.system(error.message));
           return;
         }
-        const open = event.target.closest('[data-open]')?.dataset.open;
+        const open = event.target.closest('[data-file-open]')?.dataset.fileOpen;
         if (open === 'folder' && el.cwd) desktop.shell.open(el.cwd);
         if (open === 'lead' && el.lead) desktop.shell.open(el.lead.abs);
       };
@@ -141,6 +178,7 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
         pop.onclick = () => { pop.remove(); getSelection().removeAllRanges(); chat.setContext({ taskId: id, quote: text }); chat.focus(); };
         el.append(pop);
       }, 0);
+      chat.viewTask(id);
       if (!chat.context() || chat.context().taskId !== id) chat.setContext({ taskId: id });
       draw();
       fetchSteps();
@@ -148,10 +186,12 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
         const task = store.task(id);
         const count = store.state.tools.get(task?.sessionId)?.length ?? 0;
         const finished = task && !live.has(task.run.status);
-        if (count !== signal || (finished && mode === 'running')) { signal = count; fetchSteps(); }
+        const ended = finished && mode === 'running';
+        if (ended) { loaded = false; draw(); }
+        if (ended || count !== signal) { signal = count; void fetchSteps(); }
         else if (mode === 'running') draw();
       });
-      return () => { stop(); el.onclick = el.onmouseup = null; if (chat.context()?.taskId === id && !chat.context().notes?.length) chat.setContext(null); };
+      return () => { closed = true; detachAnnotation?.(); chat.viewTask(null); stop(); el.onclick = el.onmouseup = el.onchange = null; if (chat.context()?.taskId === id && !chat.context().annotation?.notes.length) chat.setContext(null); };
     },
   };
 }

@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeModel, loadConfig, modelFromSettings, redactError, saveModelConfig, type AppConfig, type ModelSettings } from './config.js';
+import { describeModel, loadConfig, modelFromSettings, readApiKey, redactError, saveModelConfig, type AppConfig, type ModelSettings } from './config.js';
 import { companionTools, contextMessage, loadCompanionPrompt, sessionAttentionPrompt, type MessageContext } from './companion/index.js';
 import { PiAccounts, PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
@@ -49,7 +50,9 @@ function acquireLock(path: string): void {
 }
 
 export async function startServer(config: AppConfig, factory: ExecutionFactory = new PiFactory(config)) {
-  const accounts = new PiAccounts(factory, error => redactError(error, config));
+  let activeKey = readApiKey(config);
+  const formatError = (error: unknown) => redactError(error, config, activeKey);
+  const accounts = new PiAccounts(factory, formatError);
   const lockPath = resolve(config.dataDir, 'server.lock');
   const connectionPath = resolve(config.dataDir, 'server.json');
   acquireLock(lockPath);
@@ -61,7 +64,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
       attentionPrompt: sessionAttentionPrompt, skillInterval: config.skills?.creation_nudge_interval,
       automaticSkillReviews: config.auxiliary?.background_review.enabled, skillKeyEnv: config.model.apiKeyEnv,
-      formatError: error => redactError(error, config),
+      formatError,
     });
     work.setCompanionTools(companionTools(work));
   } catch (error) { unlinkSync(lockPath); throw error; }
@@ -69,9 +72,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   const resources = new PiResources(config);
   const streams = new Set<ServerResponse>();
   let closed = false;
+  let modelSave = Promise.resolve();
   const server = createServer((request, response) => {
     void handle(request, response).catch(error => {
-      if (!response.headersSent) json(response, 400, { error: redactError(error, config) });
+      if (!response.headersSent) json(response, 400, { error: formatError(error) });
       else response.destroy();
     });
   });
@@ -208,15 +212,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'resume') return json(response, 202, await work.resume(parts[1]));
       if (url.pathname === '/model-config') {
-        // The running backend keeps its connection; the saved one applies after a restart.
-        const settings = input as unknown as ModelSettings;
-        if (!['preset', 'openai-compatible', 'anthropic-compatible'].includes(settings.kind)) throw new Error('未知的服务商类型');
-        if (settings.apiKey !== undefined && typeof settings.apiKey !== 'string') throw new Error('apiKey 必须为文本');
-        const saved = loadConfig(config.dataDir).model;
-        const model = modelFromSettings(saved, { ...settings, model: text(input, 'model') }, config.dataDir);
-        await factory.checkModel?.(model);
-        saveModelConfig(config.dataDir, model, settings.apiKey);
-        return json(response, 200, { ...(await modelSettings()), restartRequired: true });
+        const save = modelSave.then(() => updateModel(input as unknown as ModelSettings));
+        modelSave = save.catch(() => {});
+        await save;
+        return json(response, 200, await modelSettings());
       }
       if (url.pathname === '/persona') {
         const custom = resolve(config.dataDir, 'persona.md');
@@ -233,10 +232,41 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     json(response, 404, { error: '接口不存在' });
   }
 
+  async function updateModel(settings: ModelSettings) {
+    if (!['preset', 'openai-compatible', 'anthropic-compatible'].includes(settings.kind)) throw new Error('未知的服务商类型');
+    if (typeof settings.model !== 'string' || !settings.model.trim()) throw new Error('请填写模型名');
+    if (settings.apiKey !== undefined && typeof settings.apiKey !== 'string') throw new Error('API Key 必须为文本');
+    settings = { ...settings, apiKey: settings.apiKey?.trim() || undefined };
+    const saved = loadConfig(config.dataDir);
+    const savedKey = readApiKey(saved);
+    const key = settings.apiKey ?? savedKey;
+    let next = modelFromSettings(saved.model, settings, config.dataDir);
+    const previous = describeModel(saved.model);
+    const sameConnection = previous.kind === settings.kind && previous.model === next.model && (settings.kind === 'preset'
+      ? previous.provider === next.provider : previous.baseUrl === settings.baseUrl?.trim() || previous.baseUrl === next.baseUrl);
+    if (sameConnection) {
+      if (key === savedKey) return;
+      // The desktop form exposes only a subset of a custom connection.
+      next = { ...saved.model, apiKeyFile: next.apiKeyFile };
+      delete next.apiKeyEnv;
+    }
+    await factory.checkModel?.(next);
+    saveModelConfig(config.dataDir, next, settings.apiKey);
+    if (isDeepStrictEqual(next, config.model) && key === activeKey) {
+      work.setModelWhenIdle(undefined);
+      return;
+    }
+    work.setModelWhenIdle(() => {
+      factory.setModelConnection?.(next, key);
+      config.model = next;
+      activeKey = key;
+    });
+  }
+
   async function modelSettings() {
     const saved = loadConfig(config.dataDir).model;
     const key = Boolean(saved.apiKeyEnv && process.env[saved.apiKeyEnv]) || Boolean(saved.apiKeyFile && existsSync(resolve(config.dataDir, saved.apiKeyFile)));
-    return { current: { ...describeModel(saved), hasKey: key }, running: describeModel(config.model), presets: await factory.getModelPresets?.() ?? [] };
+    return { pending: work.modelChangePending, current: { ...describeModel(saved), hasKey: key }, running: describeModel(config.model), presets: await factory.getModelPresets?.() ?? [] };
   }
 
   // The running companion keeps the persona it started with; an edit applies from the next backend start.

@@ -7,6 +7,7 @@ import type { ProcessMessage, ProcessRequest } from './process.js';
 
 let factory: PiSessionFactory | undefined, session: ExecutionSession | undefined, config: AppConfig | undefined;
 let toolId = 0;
+let activeKey: string | undefined;
 let opening = Promise.resolve();
 const toolCalls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
 const send = (message: ProcessMessage) => { if (process.connected) process.send?.(message, () => {}); };
@@ -21,13 +22,16 @@ process.on('message', message => {
   const result = input.method === 'open' ? opening.then(() => dispatch(input)) : dispatch(input);
   if (input.method === 'open') opening = result.then(() => {}, () => {});
   void result.then(value => send({ type: 'response', id: input.id, value }),
-    error => send({ type: 'response', id: input.id, error: config ? redactError(error, config) : String(error) }));
+    error => send({ type: 'response', id: input.id, error: config ? redactError(error, config, activeKey) : String(error) }));
 });
 
 async function dispatch(input: ProcessRequest): Promise<unknown> {
   const [first, second] = input.args;
   if (input.method === 'open') {
-    config = first as AppConfig; factory ??= new PiSessionFactory(config);
+    config = first as AppConfig;
+    activeKey = typeof input.args[2] === 'string' ? input.args[2] : undefined;
+    factory ??= new PiSessionFactory(config, activeKey);
+    factory.setModelConnection(config.model, activeKey);
     const options = second as Parameters<ExecutionFactory['open']>[0];
     session = await factory.open({ ...options,
       onEvent: event => send({ type: 'event', event }),

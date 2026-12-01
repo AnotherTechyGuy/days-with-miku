@@ -83,9 +83,12 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
       if (previous ? previous.nextSibling !== el : stream.firstChild !== el) (previous ? previous.after(el) : stream.prepend(el));
       previous = el;
     }
-    stream.querySelectorAll('.last').forEach(el => el.classList.remove('last'));
-    [...stream.children].filter(el => el.matches('.m.her, .sys')).at(-1)?.classList.add('last');
+    markLast();
     if (pinned) stream.scrollTop = stream.scrollHeight;
+  }
+  function markLast() {
+    stream.querySelector('.last')?.classList.remove('last');
+    [...stream.children].findLast(el => el.matches('.m.her, .sys'))?.classList.add('last');
   }
   let pinned = true;
   stream.addEventListener('scroll', () => { pinned = stream.scrollHeight - stream.scrollTop - stream.clientHeight <= 1; });
@@ -129,19 +132,20 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
   function statusLabel(status) {
     return { queued: '排队中', steered: '在做', running: '在做', returned: '完成', failed: '没有完成', stopped: '停下了', interrupted: '中断了' }[status] || status;
   }
+  let openTask, attachments = [];
   function renderContext() {
-    ctxRow.hidden = !context;
-    if (!context) { input.placeholder = '和 Miku 说点什么'; return; }
+    ctxRow.hidden = !context && !attachments.length;
+    if (ctxRow.hidden) { input.placeholder = '和 Miku 说点什么'; return; }
     let label = '', mark = 'list';
-    if (context.taskId) {
+    if (context?.taskId) {
       const task = store.task(context.taskId);
-      label = `关于 <b>${esc(task?.title ?? '任务')}</b>` + (context.step !== undefined ? ` · 第 ${context.step + 1} 步` : '') + (context.notes?.length ? ` · ${context.notes.length} 条批注` : '');
+      label = `关于 <b>${esc(task?.title ?? '任务')}</b>` + (context.step !== undefined ? ` · 第 ${context.step + 1} 步` : '') + (context.annotation?.notes.length ? ` · ${context.annotation.notes.length} 条批注` : '');
     }
-    if (context.quote) { mark = 'quote'; label = (label ? label + ' · ' : '') + `引用 <b>${esc(context.quote.slice(0, 22))}${context.quote.length > 22 ? '…' : ''}</b>`; }
-    if (context.files?.length) { mark = context.taskId ? mark : 'file'; label = (label ? label + ' · ' : '') + `附件 <b>${esc(context.files.map(f => f.split(/[\\/]/).pop()).join('、'))}</b>`; }
+    if (context?.quote) { mark = 'quote'; label = (label ? label + ' · ' : '') + `引用 <b>${esc(context.quote.slice(0, 22))}${context.quote.length > 22 ? '…' : ''}</b>`; }
+    if (attachments.length) { mark = context?.taskId ? mark : 'file'; label = (label ? label + ' · ' : '') + `附件 <b>${esc(attachments.map(f => f.path.split(/[\\/]/).pop()).join('、'))}</b>`; }
     ctxRow.innerHTML = `${icon(mark)}<span class="tx">${label}</span><button class="x" title="不带这件事">${icon('x')}</button>`;
-    ctxRow.querySelector('.x').onclick = () => setContext(null);
-    input.placeholder = context.notes?.length ? '再补一句（可以不写）' : '和 Miku 说点什么';
+    ctxRow.querySelector('.x').onclick = () => { attachments = []; context?.annotation?.consume([...context.annotation.notes]); setContext(null); };
+    input.placeholder = context?.annotation?.notes.length ? '再补一句（可以不写）' : '和 Miku 说点什么';
   }
   function setContext(next) { context = next; renderContext(); }
   function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * .2) + 'px'; }
@@ -152,23 +156,41 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
   document.getElementById('send-btn').onclick = () => void send();
   document.getElementById('attach-btn').onclick = async () => {
     const files = await desktop.files.pick();
-    if (files.length) setContext({ ...(context || {}), files: [...(context?.files || []), ...files] });
+    attachments.push(...files.map(path => ({ path })));
+    renderContext();
   };
 
   async function send() {
     if (sending) return;
-    let text = input.value.trim();
+    const original = input.value;
+    let text = original.trim();
     const ctx = context;
     if (ctx?.quote) text = `「${ctx.quote}」\n${text}`;
-    if (!text && !ctx?.notes?.length && !ctx?.files?.length) return;
+    const annotation = ctx?.annotation, marks = [...(annotation?.notes || [])];
+    const submitted = attachments.slice();
+    const files = submitted.map(file => file.path);
+    if (!text && !marks.length && !files.length) return;
     sending = true;
     try {
-      const body = { text: text || '看一下这些附件', attachments: [...(ctx?.files || []), ...(ctx?.shots || [])] };
+      const shot = marks.length ? await annotation.shot : null;
+      if (marks.length && !shot) throw new Error('未能截取批注画面，请打开成果后重试。');
+      const notes = marks.map(n => annotation.file + (n.sel ? ' [' + n.sel + ']' : '') + '：' + (n.text || '见截图'));
+      const body = { text: text || '看一下这些附件', attachments: shot ? [...files, shot] : files };
       if (!body.attachments.length) delete body.attachments;
-      if (ctx?.taskId) body.context = { taskId: ctx.taskId, step: ctx.step, notes: ctx.notes };
+      if (ctx?.taskId) body.context = { taskId: ctx.taskId, step: ctx.step, notes };
       if (ctx?.taskId) body.text = text;
       await api('/messages', body);
-      input.value = ''; autosize();
+      if (input.value.startsWith(original)) { input.value = input.value.slice(original.length); autosize(); }
+      attachments = attachments.filter(file => !submitted.includes(file));
+      if (marks.length) annotation.consume(marks);
+      if (context && context.taskId === ctx?.taskId) {
+        const next = { ...context };
+        if (next.quote === ctx?.quote) delete next.quote;
+        if (next.step === ctx?.step) delete next.step;
+        if (!next.annotation?.notes.length) delete next.annotation;
+        if (next.taskId !== openTask && !next.annotation) delete next.taskId;
+        setContext(next.taskId || next.quote ? next : null);
+      } else renderContext();
       onSent(ctx);
     } catch (error) { system(error.message); }
     finally { sending = false; }
@@ -178,14 +200,14 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
   function system(text) {
     const el = document.createElement('div');
     el.className = 'sys'; el.textContent = text;
-    stream.append(el);
+    stream.append(el); markLast();
     if (pinned) stream.scrollTop = stream.scrollHeight;
-    setTimeout(() => el.remove(), 8000);
+    setTimeout(() => { el.remove(); markLast(); }, 8000);
   }
 
   return {
     setFull(value) { full = value; if (value) expanded = false; layout(); },
-    setContext, context: () => context, system,
+    setContext, context: () => context, viewTask(id) { openTask = id; }, system,
     busy: () => !!input.value.trim(),
     focus: () => input.focus(),
     setEnabled(on, placeholder) {

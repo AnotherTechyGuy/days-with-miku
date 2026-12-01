@@ -91,7 +91,7 @@ export interface AttentionState { id: 'ordinary-sessions'; enabled: boolean; nex
 
 export interface WorkEvent {
   seq: number;
-  type: 'session' | 'run' | 'task' | HarnessEvent['type'];
+  type: 'session' | 'run' | 'task' | 'model-config' | HarnessEvent['type'];
   sessionId: string;
   runId?: string;
   text?: string;

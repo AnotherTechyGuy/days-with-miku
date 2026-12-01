@@ -63,6 +63,7 @@ export class WorkService {
   readonly skills: WorkSkillReviews;
   private files?: WorkspaceManager;
   private readonly fileJobs = new Set<Promise<unknown>>();
+  private pendingModelChange?: () => void;
   private readonly active = new Map<string, ActiveRun>();
   private readonly listeners = new Set<(event: WorkEvent) => void>();
   private companionTools: AppTool[] = [];
@@ -282,6 +283,20 @@ export class WorkService {
     return working.length < (this.options.maxWorkers ?? 4);
   }
 
+  get modelChangePending() { return !!this.pendingModelChange; }
+
+  setModelWhenIdle(change: (() => void) | undefined) {
+    this.pendingModelChange = change;
+    this.applyPendingModel();
+  }
+
+  private applyPendingModel() {
+    if (!this.pendingModelChange || this.closing || this.active.size || this.store.runs().some(r => r.status === 'queued')) return;
+    this.pendingModelChange();
+    this.pendingModelChange = undefined;
+    this.emit({ type: 'model-config', sessionId: this.companionId });
+  }
+
   private pumpQueue(): void {
     if (this.closing || this.pumping || this.storageError) return;
     this.pumping = true;
@@ -304,6 +319,7 @@ export class WorkService {
         if (this.hasCapacity(session)) this.startRun(session, run);
       }
     } finally { this.pumping = false; }
+    this.applyPendingModel();
   }
 
   submit(sessionId: string, text: string, source: RunRecord['source'] = 'user'): RunRecord {
@@ -531,7 +547,7 @@ export class WorkService {
     if (this.storageError) { await this.options.factory.stop?.(sessionId); return; }
     this.endQueued(sessionId, 'stopped', '排队消息未执行；已随本次停止取消，可按需重新发送。');
     const active = this.active.get(sessionId);
-    if (!active) return;
+    if (!active) { this.applyPendingModel(); return; }
     active.record.stopRequested = true;
     this.store.saveRun(active.record);
     this.emit({ type: 'run', sessionId, runId: active.record.id });

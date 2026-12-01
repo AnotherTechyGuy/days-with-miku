@@ -68,6 +68,7 @@ export interface ExecutionFactory {
   getModels?(): Promise<ModelCatalog>;
   getLoginProviders?(): Promise<LoginProvider[]>;
   getModelPresets?(): Promise<{ id: string; name: string; models: { id: string; name: string }[] }[]>;
+  setModelConnection?(model: import('../config.js').ModelConfig, key: string | undefined): void;
   checkModel?(model: import('../config.js').ModelConfig): Promise<void>;
   login?(provider: string, method: 'api_key' | 'oauth', interaction: {
     ask(request: Omit<Interaction, 'id'>, signal?: AbortSignal): Promise<InteractionAnswer>;

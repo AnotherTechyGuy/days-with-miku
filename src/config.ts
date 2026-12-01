@@ -102,11 +102,11 @@ export function readApiKey(config: AppConfig): string | undefined {
   return undefined;
 }
 
-export function redactError(error: unknown, config: AppConfig): string {
+export function redactError(error: unknown, config: AppConfig, activeKey?: string): string {
   let text = error instanceof Error ? error.message : String(error);
   let key: string | undefined;
   try { key = readApiKey(config); } catch { /* A missing/unreadable credential must not mask the original error. */ }
-  if (key) text = text.split(key).join('[redacted]');
+  for (const secret of [key, activeKey]) if (secret) text = text.split(secret).join('[redacted]');
   return text.replace(/(Bearer\s+)\S+/gi, '$1[redacted]');
 }
 

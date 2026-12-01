@@ -317,7 +317,13 @@ body.panel-open .chat{width:28rem}
 .back-scene:hover{color:#fff}
 
 #loading{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:var(--night);color:var(--muted);font-size:1.1rem;transition:opacity .6s}
-#loading.gone{opacity:0;pointer-events:none}
+#loading.room-status{inset:auto auto 1rem 50%;transform:translateX(-50%);border-radius:.5rem;padding:.35rem .8rem;gap:.7rem;font-size:.95rem}
+#retry-room{text-decoration:underline}
+#retry-room:disabled{opacity:.5}
+[data-result-file]{margin:0 1.2rem .5rem;max-width:calc(100% - 2.4rem);color:var(--paper-ink);background:var(--paper);font:inherit}
+.sk .removed{color:var(--rose)}
+.sk .removed em{margin-right:.5em}
+.sk strong{overflow-wrap:anywhere}
 
 @media (prefers-reduced-motion:reduce){.spin,.dots i{animation:none}.m,.ws,.st{animation:none}}
 

@@ -4,7 +4,7 @@ import { header } from './panel.js';
 
 const pages = [['model', '模型'], ['ext', '扩展'], ['persona', '人格'], ['sound', '声音'], ['data', '数据'], ['about', '关于']];
 
-export function settingsPanel({ api, store, desktop, music, onModelReady }) {
+export function settingsPanel({ api, desktop, music, onModelReady }) {
   return {
     render(el, params) {
       let page = params.page || 'model';
@@ -18,8 +18,7 @@ export function settingsPanel({ api, store, desktop, music, onModelReady }) {
       };
       const views = {
         async model() {
-          const { current, running, presets } = await api('/model-config');
-          const same = JSON.stringify(current) === JSON.stringify({ ...running, hasKey: current.hasKey });
+          const { current, pending, presets } = await api('/model-config');
           pg.innerHTML = `
             <div class="fld"><label>服务商</label><select data-kind>
               <option value="openai-compatible">OpenAI 兼容</option><option value="anthropic-compatible">Anthropic 兼容</option>
@@ -29,9 +28,9 @@ export function settingsPanel({ api, store, desktop, music, onModelReady }) {
             <div class="fld"><label>模型</label><select data-model-pick hidden></select><input data-model-name value="${esc(current.model || '')}" placeholder="填写模型名，例如 claude-sonnet-5-5"></div>
             <div class="fld"><label>API Key</label><input data-key type="password" placeholder="${current.hasKey ? '已保存，留空则不改' : '粘贴你的 API Key'}"><small>只保存在本机数据目录</small></div>
             <div class="row" style="display:flex;gap:1.2rem;align-items:center"><button class="b1" data-save-model>保存</button><span data-note></span></div>
-            ${same ? '' : '<p class="from">已保存的设置和正在使用的不同，重启后台后生效。</p>'}`;
+            ${pending ? '<p class="from" data-pending>已保存，当前工作结束后自动切换。</p>' : ''}`;
           const kind = pg.querySelector('[data-kind]');
-          kind.value = current.kind === 'preset' ? 'preset:' + current.provider : current.kind;
+          kind.value = current.kind === 'preset' ? (current.provider ? 'preset:' + current.provider : 'openai-compatible') : current.kind;
           const pick = pg.querySelector('[data-model-pick]'), name = pg.querySelector('[data-model-name]');
           // A Pi provider lists its known models; "other" or a compatible endpoint takes a typed name.
           const sync = () => {
@@ -89,12 +88,17 @@ export function settingsPanel({ api, store, desktop, music, onModelReady }) {
             const key = pg.querySelector('[data-key]').value.trim();
             if (key) body.apiKey = key;
             note('正在保存…');
-            await api('/model-config', body);
-            if (store.activeWorkers()) { note('已保存。后台还有工作在跑，做完后重启生效。'); return; }
-            note('已保存，正在重启后台…');
-            await desktop.app.restartBackend();
-            onModelReady();
-            return show('model');
+            t.disabled = true;
+            try {
+              const saved = await api('/model-config', body);
+              if (page !== 'model' || !t.isConnected) return;
+              pg.querySelector('[data-key]').value = '';
+              pg.querySelector('[data-key]').placeholder = saved.current.hasKey ? '已保存，留空则不改' : '粘贴你的 API Key';
+              pg.querySelector('[data-pending]')?.remove();
+              note(saved.pending ? '已保存，当前工作结束后自动切换。' : '设置已生效。');
+              if (!saved.pending) onModelReady();
+            } finally { t.disabled = false; }
+            return;
           }
           if (t.hasAttribute('data-install')) {
             note('正在安装…');
@@ -116,8 +120,14 @@ export function settingsPanel({ api, store, desktop, music, onModelReady }) {
           music.setVolume(value);
         }
       };
+      const unsubscribe = desktop.onEvent(event => {
+        if (event.type !== 'model-config' || page !== 'model') return;
+        pg.querySelector('[data-pending]')?.remove();
+        const note = pg.querySelector('[data-note]');
+        if (note) note.textContent = '设置已生效。';
+      });
       void show(page);
-      return () => { el.onclick = el.oninput = null; };
+      return () => { unsubscribe(); el.onclick = el.oninput = null; };
     },
   };
 }

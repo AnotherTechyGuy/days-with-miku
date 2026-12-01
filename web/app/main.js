@@ -1,6 +1,4 @@
 // Desktop entry: wires the live room, backend facts, the director and the interface together.
-import { createStage } from '../../scene/stage.js';
-import { createCrtScreen } from '../../scene/crt-screen.js';
 import { Director } from '../director/director.js';
 import { createStore } from './store.js';
 import { createChat } from '../ui/chat.js';
@@ -22,23 +20,24 @@ async function start() {
   desktop.onConnection(connected => store.setConnected(connected));
   store.apply({ type: 'snapshot', ...(await api('/snapshot')) });
 
-  const stage = await createStage(document.querySelector('#stage canvas'), { assets: '/assets/', fit: 'cover' });
-  const crt = createCrtScreen(stage);
+  let stage, crt;
   const chat = createChat({
     store, api, desktop,
     onOpenTask: id => nav.open('task', { id }, { replace: true }),
     onSent: () => { userSendAt = Date.now(); },
     onLink: href => desktop.shell.open(href).catch(error => chat.system(error.message)),
   });
-  const music = createMusic({ desktop, onChange: state => crt.update(state), onOpenCrt: () => openCrt() });
+  chat.setEnabled(false, '正在读取模型设置…');
+  desktop.onEvent(event => { if (event.type === 'model-config') chat.setEnabled(true); });
+  const music = createMusic({ desktop, onChange: state => crt?.update(state), onOpenCrt: () => openCrt() });
   const annotate = createAnnotator({ chat, desktop });
   const nav = createPanel({
     panels: {
       tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate }),
       skills: skillsPanel({ api, onChanged: refreshSkills }), skill: skillPanel({ api, onChanged: refreshSkills }),
-      settings: settingsPanel({ api, store, desktop, music, onModelReady: () => chat.setEnabled(true) }),
+      settings: settingsPanel({ api, desktop, music, onModelReady: () => chat.setEnabled(true) }),
     },
-    onChange: () => { renderRail(); stage.setMaxFps(nav.current() ? 30 : 60); },
+    onChange: () => { renderRail(); stage?.setMaxFps(nav.current() ? 30 : 60); chat.setFull(shot === 'phone' || !!nav.current()); },
   });
 
   // ---- right rail ----
@@ -67,8 +66,8 @@ async function start() {
 
   // ---- shots ----
   let shot = 'main';
-  function openCrt() { nav.close(); stage.shot('crt'); }
-  function leaveCrt() { stage.shot('main'); }
+  function openCrt() { if (crt) { nav.close(); stage.shot('crt'); } }
+  function leaveCrt() { stage?.shot('main'); }
   $('back-scene').onclick = leaveCrt;
   function syncShot() {
     const target = stage.state().camera.target;
@@ -80,9 +79,9 @@ async function start() {
   }
 
   // ---- pointer on the room: the CRT opens song choice; in the CRT shot rows pick songs ----
-  const canvas = stage.renderer.domElement, hint = $('hint');
+  const canvas = $('stage'), hint = $('hint');
   canvas.addEventListener('pointermove', event => {
-    const row = crt.hit(event.clientX, event.clientY);
+    const row = crt?.hit(event.clientX, event.clientY) ?? null;
     canvas.style.cursor = row !== null ? 'pointer' : 'default';
     if (shot === 'crt') crt.hover(row);
     hint.hidden = !(shot === 'main' && row !== null);
@@ -90,7 +89,7 @@ async function start() {
   });
   canvas.addEventListener('pointerleave', () => { hint.hidden = true; });
   canvas.addEventListener('click', event => {
-    const row = crt.hit(event.clientX, event.clientY);
+    const row = crt?.hit(event.clientX, event.clientY) ?? null;
     if (row === null) return;
     if (shot === 'main') openCrt();
     else if (shot === 'crt' && row >= 0) void music.play(row);
@@ -113,6 +112,7 @@ async function start() {
   // ---- director: product facts → performer and camera ----
   const director = new Director();
   setInterval(() => {
+    if (!stage) return;
     const run = store.companionRun();
     const scene = stage.state();
     const out = director.step({
@@ -134,13 +134,37 @@ async function start() {
   renderRail();
   void refreshSkills();
   setInterval(refreshSkills, 5 * 60_000);
+  const loading = $('loading'), retry = $('retry-room');
+  async function loadRoom() {
+    retry.disabled = true;
+    loading.querySelector('span').textContent = '正在载入房间…';
+    try {
+      const [{ createStage }, { createCrtScreen }] = await Promise.all([import('../../scene/stage.js'), import('../../scene/crt-screen.js')]);
+      const canvas = document.querySelector('#stage canvas').cloneNode(false);
+      $('stage').replaceChildren(canvas);
+      stage = await createStage(canvas, { assets: '/assets/', fit: 'cover' });
+      crt = createCrtScreen(stage);
+      crt.update(music.state());
+      stage.setMaxFps(nav.current() ? 30 : 60);
+      loading.hidden = true;
+    } catch (error) {
+      stage?.dispose(); stage = crt = undefined;
+      loading.querySelector('span').textContent = '房间加载失败';
+      retry.hidden = false; retry.disabled = false;
+      console.error(error);
+    }
+  }
+  loading.classList.add('room-status');
+  retry.onclick = loadRoom;
+  void loadRoom();
   await music.reload();
   const catalog = await api(`/sessions/${encodeURIComponent(store.state.companionId)}/models`).catch(() => ({ models: [] }));
-  if (!catalog.models.length) {
+  if (catalog.models.length) chat.setEnabled(true);
+  else {
     chat.setEnabled(false, '先在设置里接上模型');
     nav.open('settings', { page: 'model' });
   }
-  $('loading').classList.add('gone');
+
 }
 
 start().catch(error => {

@@ -4,9 +4,24 @@ import { escapeHtml as esc } from './markdown.js';
 import { icon } from './panel.js';
 
 export function createAnnotator({ chat, desktop }) {
-  return function annotate(canvas, task) {
+  const drafts = new Map();
+  function newDraft(key, file) {
+    return {
+      file, notes: [], shot: null, refresh: null,
+      consume(sent) {
+        this.notes = this.notes.filter(note => !sent.includes(note));
+        if (!this.notes.length) {
+          this.shot = null;
+          if (!this.editor && drafts.get(key) === this) drafts.delete(key);
+        }
+        this.refresh?.();
+      },
+    };
+  }
+  return function annotate(canvas, task, file) {
+    const key = JSON.stringify([task.id, file]);
+    const draft = drafts.get(key) || newDraft(key, file);
     const frame = canvas.querySelector('iframe'), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const notes = [];
     let tool = 'select', editor = null, hl = null;
     canvas.insertAdjacentHTML('beforeend', `<svg class="ink"></svg><div class="tools">
       ${frame ? `<button class="t on" data-tool="select" data-tip="选择元素">${icon('cursor')}</button>` : ''}
@@ -18,21 +33,23 @@ export function createAnnotator({ chat, desktop }) {
     const ink = canvas.querySelector('.ink');
     const offset = () => { const c = canvas.getBoundingClientRect(), f = frame?.getBoundingClientRect() ?? c; return { x: f.left - c.left, y: f.top - c.top }; };
 
-    async function sync() {
-      canvas.querySelector('.n').textContent = `${notes.length} 条批注`;
-      const ctx = chat.context()?.taskId === task.id ? chat.context() : { taskId: task.id };
-      if (!notes.length) { chat.setContext({ ...ctx, notes: undefined, shots: undefined }); return; }
-      const texts = notes.map(n => (n.sel ? `[${n.sel}] ` : '') + (n.text || ''));
-      chat.setContext({ ...ctx, notes: texts });
-      // One snapshot with the numbered marks, attached to the message.
+    function capture() {
       const r = canvas.getBoundingClientRect();
-      const shot = await desktop.files.capture({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }).catch(() => null);
-      if (shot && chat.context()?.taskId === task.id) chat.setContext({ ...chat.context(), shots: [shot] });
+      return desktop.files.capture({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }).catch(() => null);
     }
+    function sync(changed = true) {
+      canvas.querySelector('.n').textContent = `${draft.notes.length} 条批注`;
+      if (changed) draft.shot = draft.notes.length ? capture() : null;
+      if (draft.notes.length || draft.editor) drafts.set(key, draft); else drafts.delete(key);
+      if (!canvas.isConnected) return;
+      const ctx = chat.context();
+      chat.setContext({ ...(ctx?.taskId === task.id ? ctx : {}), taskId: task.id, annotation: draft });
+    }
+    draft.refresh = () => { restoreText(); draw(); sync(); };
     function draw() {
       canvas.querySelectorAll('.mark,.pin,.cm.saved').forEach(e => e.remove());
       ink.innerHTML = '';
-      [...notes, ...(editor?.fresh ? [editor.note] : [])].forEach((n, i) => {
+      [...draft.notes, ...(editor?.fresh ? [editor.note] : [])].forEach((n, i) => {
         if (n.path) ink.insertAdjacentHTML('beforeend', `<path d="${n.path}" fill="none" stroke="#e0a14a" stroke-width="2.5" stroke-linecap="round"/>`);
         else canvas.insertAdjacentHTML('beforeend', `<div class="mark" style="left:${n.r.x - 3}px;top:${n.r.y - 3}px;width:${n.r.w + 6}px;height:${n.r.h + 6}px"></div>`);
         const px = Math.min(n.r.x + n.r.w + 4, canvas.clientWidth - 26), py = Math.max(n.r.y - 10, 4);
@@ -52,17 +69,20 @@ export function createAnnotator({ chat, desktop }) {
       editor = { el, note, fresh };
       const ta = el.querySelector('textarea'); ta.focus();
       const close = () => { el.remove(); editor = null; draw(); };
-      const save = () => { note.text = ta.value.trim(); if (fresh) notes.push(note); close(); void sync(); };
+      const save = () => {
+        const saved = { ...note, text: ta.value.trim() }, index = draft.notes.indexOf(note);
+        if (index < 0) draft.notes.push(saved); else draft.notes[index] = saved;
+        close(); sync();
+      };
       el.querySelector('.add').onclick = save;
       el.querySelector('.cancel').onclick = close;
-      el.querySelector('.del')?.addEventListener('click', () => { notes.splice(notes.indexOf(note), 1); close(); void sync(); });
+      el.querySelector('.del')?.addEventListener('click', () => { draft.notes = draft.notes.filter(item => item !== note); restoreText(); close(); sync(); });
       ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); if (e.key === 'Escape') { e.stopPropagation(); close(); } });
       draw();
     }
     function setTool(next) {
       if (next === 'undo') {
-        const n = notes.pop();
-        if (n?.restore) n.restore();
+        draft.notes.pop(); restoreText();
         editor?.el.remove(); editor = null; draw(); void sync(); return;
       }
       canvas.classList.remove('mode-' + tool); tool = next; canvas.classList.add('mode-' + tool);
@@ -70,7 +90,7 @@ export function createAnnotator({ chat, desktop }) {
       hl?.remove(); hl = null;
     }
     canvas.querySelector('.tools').addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (b) setTool(b.dataset.tool); });
-    canvas.addEventListener('click', e => { const s = e.target.closest('.cm.saved'); if (s) openEditor(notes[+s.dataset.note], false); });
+    canvas.addEventListener('click', e => { const s = e.target.closest('.cm.saved'); if (s) openEditor(draft.notes[+s.dataset.note], false); });
 
     // Elements inside the result page (same origin through the desktop protocol).
     const selector = el => {
@@ -78,7 +98,22 @@ export function createAnnotator({ chat, desktop }) {
       return el.id ? `${name}#${el.id}` : el.classList.length ? `${name}.${[...el.classList].slice(0, 2).join('.')}` : name;
     };
     const rectOf = el => { const r = el.getBoundingClientRect(), o = offset(); return { x: r.left + o.x, y: r.top + o.y, w: r.width, h: r.height }; };
+    // Keep DOM nodes local to this view. Text edits in a draft can be reapplied after reopening.
+    const originals = new Map();
+    function restoreText() {
+      const doc = frame?.contentDocument;
+      if (!doc) return;
+      for (const [selector, text] of originals) {
+        const node = doc.querySelector(selector);
+        if (node) node.textContent = text;
+      }
+      for (const note of draft.notes) if (note.target) {
+        const node = doc.querySelector(note.target);
+        if (node) { if (!originals.has(note.target)) originals.set(note.target, node.textContent); node.textContent = note.to; }
+      }
+    }
     frame?.addEventListener('load', () => {
+      originals.clear(); restoreText();
       const doc = frame.contentDocument;
       if (!doc) return;
       doc.addEventListener('mousemove', e => {
@@ -97,11 +132,16 @@ export function createAnnotator({ chat, desktop }) {
           const el = e.target; if (el.isContentEditable) return;
           e.preventDefault();
           const from = el.textContent;
+          const chain = [];
+          for (let n = el; n && n !== doc.documentElement; n = n.parentElement) {
+            chain.unshift(':nth-child(' + ([...n.parentElement.children].indexOf(n) + 1) + ')');
+          }
+          const target = ['html', ...chain].join(' > ');
           el.contentEditable = 'true'; el.focus();
           el.addEventListener('blur', () => {
             el.contentEditable = 'false';
             const to = el.textContent.trim();
-            if (to && to !== from) { notes.push({ sel: selector(el), r: rectOf(el), text: `把「${from.trim().slice(0, 40)}」改成「${to}」`, restore: () => { el.textContent = from; } }); draw(); void sync(); }
+            if (to && to !== from) { if (!originals.has(target)) originals.set(target, from); draft.notes.push({ sel: selector(el), r: rectOf(el), text: `把「${from.trim().slice(0, 40)}」改成「${to}」`, target, to }); draw(); void sync(); }
             else el.textContent = from;
           }, { once: true });
         }
@@ -133,6 +173,22 @@ export function createAnnotator({ chat, desktop }) {
       if (r.w + r.h < 8) { path.remove(); return; }
       openEditor({ path: d, r, text: '' }, true);
     });
-    draw(); void sync();
+    draw(); sync(false);
+    (frame || canvas.querySelector('img'))?.addEventListener('load', () => {
+      if (draft.notes.length && canvas.isConnected) draft.shot = capture();
+    });
+    if (draft.editor) {
+      const { note, text } = draft.editor;
+      openEditor(note, !draft.notes.includes(note));
+      editor.el.querySelector('textarea').value = text;
+      delete draft.editor;
+    }
+    return () => {
+      draft.refresh = null;
+      if (editor) {
+        draft.editor = { note: editor.note, text: editor.el.querySelector('textarea').value };
+        drafts.set(key, draft);
+      } else if (!draft.notes.length) drafts.delete(key);
+    };
   };
 }

@@ -15,6 +15,6 @@ contextBridge.exposeInMainWorld('miku', {
   files: { pick: () => ipcRenderer.invoke('files:pick'), capture: rect => ipcRenderer.invoke('files:capture', rect) },
   preview: { allow: paths => ipcRenderer.invoke('preview:allow', paths) },
   shell: { open: target => ipcRenderer.invoke('shell:open', target), show: target => ipcRenderer.invoke('shell:show', target) },
-  app: { info: () => ipcRenderer.invoke('app:info'), restartBackend: () => ipcRenderer.invoke('backend:restart') },
+  app: { info: () => ipcRenderer.invoke('app:info') },
   prefs: { get: () => ipcRenderer.invoke('prefs:get'), set: value => ipcRenderer.invoke('prefs:set', value) },
 });

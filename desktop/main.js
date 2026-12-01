@@ -121,15 +121,6 @@ ipcMain.handle('shell:open', async (_event, target) => {
   throw new Error('找不到 ' + target);
 });
 ipcMain.handle('shell:show', async (_event, target) => { if (typeof target === 'string' && existsSync(target)) shell.showItemInFolder(target); });
-// A saved model connection applies when the backend starts again.
-ipcMain.handle('backend:restart', async () => {
-  await request(config.dataDir, '/shutdown', {}).catch(() => {});
-  for (let i = 0; i < 100; i++) {
-    await wait(100);
-    try { await request(config.dataDir, '/health', undefined, 500); } catch { break; }
-  }
-  await ensureBackend();
-});
 ipcMain.handle('app:info', async () => ({ dataDir: config.dataDir, version: app.getVersion() }));
 ipcMain.handle('prefs:get', async () => prefs());
 ipcMain.handle('prefs:set', async (_event, value) => savePrefs(value && typeof value === 'object' ? value : {}));

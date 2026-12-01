@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AppConfig } from '../config.js';
-import { redactError } from '../config.js';
+import { readApiKey, redactError } from '../config.js';
 import type { ExecutionFactory, ExecutionSession, HarnessEvent, InteractionAnswer, SessionDetails } from './index.js';
 import { PiSessionFactory } from './pi.js';
 
@@ -23,6 +23,7 @@ class SessionProcess {
   private failure?: Error;
   private aborting = false;
   private opened = false;
+  private apiKey?: string;
   private options: OpenOptions;
 
   constructor(private config: AppConfig, options: OpenOptions) {
@@ -41,7 +42,7 @@ class SessionProcess {
     this.child.once('error', error => this.fail(error));
     // Extensions may write to stdio. IPC carries data, so logs cannot corrupt it.
     this.child.stdout?.resume();
-    this.child.stderr?.on('data', data => this.options.onEvent({ type: 'notice', level: 'warning', text: redactError(String(data), config) }));
+    this.child.stderr?.on('data', data => this.options.onEvent({ type: 'notice', level: 'warning', text: redactError(String(data), this.config, this.apiKey) }));
     this.child.on('message', message => { void this.receive(message as ProcessMessage).catch(error => this.fail(error)); });
   }
 
@@ -60,7 +61,7 @@ class SessionProcess {
       const tool = this.options.tools?.find(tool => tool.name === message.name);
       let value: unknown, error: string | undefined;
       try { if (!tool) throw new Error('当前会话没有此产品工具'); value = await tool.execute(message.args); }
-      catch (e) { error = redactError(e, this.config); }
+      catch (e) { error = redactError(e, this.config, this.apiKey); }
       if (this.child.connected) this.child.send({ type: 'tool-result', id: message.id, value, error }, () => {});
     }
   }
@@ -76,11 +77,13 @@ class SessionProcess {
     });
   }
 
-  async open(options: OpenOptions): Promise<ExecutionSession> {
+  async open(options: OpenOptions, config: AppConfig, key?: string): Promise<ExecutionSession> {
+    this.config = config;
+    this.apiKey = key;
     this.options = options;
     const { onEvent: _onEvent, tools, ...rest } = options;
-    const { ref, reviewSkills } = await this.request<Pick<ExecutionSession, 'ref' | 'reviewSkills'>>('open', this.config, { ...rest,
-      tools: tools?.map(({ execute: _execute, ...tool }) => tool) });
+    const { ref, reviewSkills } = await this.request<Pick<ExecutionSession, 'ref' | 'reviewSkills'>>('open', config, { ...rest,
+      tools: tools?.map(({ execute: _execute, ...tool }) => tool) }, key);
     this.opened = true;
     return {
       ref, reviewSkills, run: (text, attachments) => this.execute('run', text, attachments),
@@ -132,7 +135,16 @@ class SessionProcess {
 export class PiFactory implements ExecutionFactory {
   private readonly sessions = new Map<string, SessionProcess>();
   private readonly catalog: PiSessionFactory;
-  constructor(private config: AppConfig) { this.catalog = new PiSessionFactory(config); }
+  private apiKey: string | undefined;
+  constructor(private config: AppConfig) {
+    this.apiKey = readApiKey(config);
+    this.catalog = new PiSessionFactory(config, this.apiKey);
+  }
+  setModelConnection(model: AppConfig['model'], key: string | undefined) {
+    this.catalog.setModelConnection(model, key);
+    this.config = { ...this.config, model };
+    this.apiKey = key;
+  }
   getModels() { return this.catalog.getModels(); }
   getLoginProviders() { return this.catalog.getLoginProviders(); }
   login(...args: Parameters<PiSessionFactory['login']>) { return this.catalog.login(...args); }
@@ -144,7 +156,7 @@ export class PiFactory implements ExecutionFactory {
       const created = child;
       void child.exited.then(() => { if (this.sessions.get(options.id) === created) this.sessions.delete(options.id); });
     }
-    try { return await child.open(options); }
+    try { return await child.open(options, this.config, this.apiKey); }
     catch (error) { await child.close(); this.sessions.delete(options.id); throw error; }
   }
   async stop(id: string) { await this.sessions.get(id)?.abort(); }

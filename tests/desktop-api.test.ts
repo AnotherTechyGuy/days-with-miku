@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/config.js';
+import { describeModel, loadConfig, modelFromSettings, saveModelConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import { contextMessage } from '../src/companion/index.js';
@@ -76,7 +76,6 @@ test('desktop routes: task steps, message context, notification task ids and the
 });
 
 test('model settings: compatible endpoints and Pi presets write one config section; keys stay unless replaced', async () => {
-  const { describeModel, modelFromSettings, saveModelConfig } = await import('../src/config.js');
   const tmp = temporary(), dir = tmp.dir('state');
   try {
     const previous = { provider: 'yoshub', model: 'claude-opus-5-5', baseUrl: 'https://api.example.com/v1', api: 'openai-completions' as const, apiKeyFile: 'X:/key.txt' };
@@ -90,4 +89,41 @@ test('model settings: compatible endpoints and Pi presets write one config secti
     assert.equal(readFileSync(resolve(dir, 'model-key'), 'utf8').trim(), 'sk-test');
     assert.deepEqual(loadConfig(dir).model, { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKeyFile: resolve(dir, 'model-key') });
   } finally { tmp.cleanup(); }
+});
+
+test('model saves preserve running turns and apply the last connection once the worker queue drains', async () => {
+  const tmp = temporary(), applied: string[] = [];
+  const factory = Object.assign(new ControlledFactory(), {
+    setModelConnection(model: { model: string }, key?: string) { applied.push([model.model, key].join('/')); },
+  });
+  const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 };
+  const original = { provider: 'private', model: 'a', baseUrl: 'http://localhost/v1/', api: 'openai-responses' as const, maxTokens: 6000 };
+  saveModelConfig(config.dataDir, original);
+  config.model = original;
+  const app = await startServer(config, factory);
+  const save = (model: string, apiKey?: string) => request<{ pending: boolean }>(config.dataDir, '/model-config',
+    { kind: 'openai-compatible', baseUrl: original.baseUrl, model, apiKey });
+  try {
+    const unchanged = { kind: 'openai-compatible', model: 'a', baseUrl: original.baseUrl };
+    await request(config.dataDir, '/model-config', unchanged);
+    assert.deepEqual(applied, []);
+    await request(config.dataDir, '/model-config', { ...unchanged, apiKey: 'fixture-1' });
+    assert.equal(loadConfig(config.dataDir).model.api, 'openai-responses');
+    const one = app.work.delegate('one', 'first', tmp.dir('project'));
+    const two = app.work.delegate('two', 'queued', tmp.dir('project'));
+    await app.work.send(app.work.companionId, 'in progress');
+    await until(() => factory.pending.has(one.sessionId) && factory.pending.has(app.work.companionId));
+    assert.equal((await save('a')).pending, false);
+    assert.equal((await save('b')).pending, true);
+    assert.equal((await save('a', 'fixture-2')).pending, true);
+    factory.finish(app.work.companionId);
+    factory.finish(one.sessionId);
+    await until(() => factory.pending.has(two.sessionId));
+    assert.deepEqual(applied, ['a/fixture-1']);
+    factory.finish(two.sessionId);
+    await until(() => applied.length === 2);
+    assert.deepEqual(applied, ['a/fixture-1', 'a/fixture-2']);
+    assert.equal((await save('a')).pending, false);
+    assert.equal(applied.length, 2);
+  } finally { await app.close(); tmp.cleanup(); }
 });
