@@ -1,14 +1,14 @@
 import { resolve } from 'node:path';
 import { request } from '../client.js';
-import type { ScheduleRecord, TaskRecord } from '../protocol.js';
+import type { ScheduleRecord } from '../protocol.js';
 import type { TerminalView } from './view.js';
 
 // Presentation only: time parsing, persistence and execution stay in work.
-export async function showSchedules(dataDir: string, view: TerminalView, select: (id: string) => void,
+export async function showSchedules(dataDir: string, view: TerminalView, result: (id: string) => void,
   report: (error: unknown) => void, message: (text: string) => void): Promise<void> {
   const jobs = await request<ScheduleRecord[]>(dataDir, '/schedules');
   const invoke = (action: () => Promise<void>) => { void action().catch(report); };
-  const refresh = () => showSchedules(dataDir, view, select, report, message);
+  const refresh = () => showSchedules(dataDir, view, result, report, message);
   async function edit(job?: ScheduleRecord) {
     const title = await view.prompt('定时工作名称', job?.title);
     if (!title) return;
@@ -35,15 +35,12 @@ export async function showSchedules(dataDir: string, view: TerminalView, select:
       { value: 'details', label: '查看要求与目录', description: '更新不改变已经创建的 Worker' },
       { value: 'edit', label: '修改安排', description: job.enabled ? '保存后继续启用' : '保存后仍暂停，可手动恢复' },
       { value: job.enabled ? 'pause' : 'resume', label: job.enabled ? '暂停安排' : '恢复安排', description: '暂停会取消尚未启动的工作；运行中的 Worker 单独停止' },
-      ...(job.lastTaskId ? [{ value: 'open', label: '进入最近一次 Worker', description: '查看结果，或在同一会话继续修改' }] : []),
+      ...(job.lastTaskId ? [{ value: 'open', label: '最近一次结果', description: '查看这项定时工作的返回内容' }] : []),
       { value: 'remove', label: '删除安排', description: '取消尚未启动的工作，保留已有工作记录' },
     ], action => invoke(async () => {
       if (action === 'details') { view.show(job.title, `${job.goal}\n\n目录：${job.cwd}\n\n时间：${job.when} · ${job.timezone}`); return; }
       if (action === 'edit') { await edit(job); return; }
-      if (action === 'open') {
-        const { task } = await request<{ task: TaskRecord }>(dataDir, `/tasks/${job.lastTaskId}`);
-        select(task.sessionId); return;
-      }
+      if (action === 'open' && job.lastTaskId) { result(job.lastTaskId); return; }
       await request(dataDir, `/schedules/${job.id}/${action}`, {});
       await refresh();
     }));

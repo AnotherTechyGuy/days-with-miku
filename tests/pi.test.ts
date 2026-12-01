@@ -158,7 +158,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     assert.match(personal!, /## 我的记忆[\s\S]*月笔记/);
     assert.doesNotMatch(workPrompt!, /MAIN_ONLY_PERSONA_MARKER|## 我的记忆/);
     assert.doesNotMatch(personal!, /work_delegate|工作规则/);
-    assert.equal(workPrompt!.match(/^- \w+ — /gm)?.length, 14);
+    assert.equal(workPrompt!.match(/^- \w+ — /gm)?.length, mainRequest.tools!.length);
     for (const tool of mainRequest.tools!) assert.ok(workPrompt!.includes('- ' + tool.function.name + ' — '));
     assert.equal(workPrompt!.match(/### 工具与输出规则\n((?:- [^\n]+\n?)+)/)?.[1]?.trim().split('\n').length, 6);
     assert.doesNotMatch(system, /PI_\*|回复要简洁|Be concise in your responses/);

@@ -12,7 +12,7 @@ import { WorkService } from '../src/work/index.js';
 import { companionTools } from '../src/companion/index.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
-import type { MessageReceipt, SessionRecord } from '../src/protocol.js';
+import type { MessageReceipt } from '../src/protocol.js';
 import { until } from './helpers.js';
 
 // Same installed version, real CLI process vs our real SDK process. Scripted local
@@ -395,16 +395,16 @@ test('actual backend termination closes an in-flight Pi child; restart preserves
   writeFileSync(join(f.tmp.dir('state/pi/extensions'), 'pid.ts'), `import {writeFileSync} from 'node:fs'; export default pi => pi.on('session_start',()=>writeFileSync(${JSON.stringify(pidFile)},String(process.pid)));`);
   const boot = join(f.tmp.root, 'backend.mjs');
   writeFileSync(boot, `import {startServer} from ${JSON.stringify(new URL('../src/server.ts', import.meta.url).href)};
-    const app = await startServer(JSON.parse(process.env.MIKU_TEST_CONFIG)); process.send({ready:true});`);
+    const app = await startServer(JSON.parse(process.env.MIKU_TEST_CONFIG)); process.send({id:app.work.createSession('user','shutdown fixture',process.cwd()).id});`);
   const child = fork(boot, [], { cwd: f.cwd, windowsHide: true, execArgv: ['--import', import.meta.resolve('tsx')],
     env: { ...process.env, MIKU_TEST_CONFIG: JSON.stringify(f.config) }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   child.stdout?.resume(); child.stderr?.resume();
   const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
-  let ready = false; child.on('message', () => { ready = true; });
+  let sessionId = ''; child.on('message', (msg: { id: string }) => { sessionId = msg.id; });
   let restarted: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
-    await until(() => ready, 15000);
-    const user = await request<SessionRecord>(f.config.dataDir, '/sessions', { title: 'shutdown fixture', cwd: f.cwd });
+    await until(() => Boolean(sessionId), 15000);
+    const user = { id: sessionId };
     const running = await request<MessageReceipt>(f.config.dataDir, '/messages', { sessionId: user.id, text: 'WAIT_FOR_SHUTDOWN' });
     const queued = await request<MessageReceipt>(f.config.dataDir, '/messages', { sessionId: user.id, text: 'MUST_NOT_AUTOPLAY' });
     await until(() => f.requests.length === 1 && existsSync(pidFile), 15000);

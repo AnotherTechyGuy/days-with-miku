@@ -8,6 +8,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { loadConfig } from '../dist/config.js';
+import { closePreview, openPreview, servePreview } from './preview.js';
 import { events, request } from '../dist/client.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -57,36 +58,42 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'miku', privileges: { standard: 
 
 function serve() {
   const base = mounts();
-  protocol.handle('miku', requestInfo => {
+  protocol.handle('miku', async requestInfo => {
     const url = new URL(requestInfo.url);
+    if (url.hostname !== 'app') return servePreview(url);
     const [mount, ...rest] = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-    if (mount === 'local') {
-      // A reported result file, or a file next to it that the page references.
-      const file = resolve(rest.join('/'));
-      const allowed = [...previewable].some(path => file === path || file.startsWith(dirname(path) + sep));
-      return allowed ? net.fetch(pathToFileURL(file).toString()) : new Response('forbidden', { status: 403 });
-    }
-    const dir = mount === 'music' ? musicFolder() : base[mount];
+    const dir = url.pathname === '/dist/preview.js' ? join(root, 'dist') :
+      mount === 'music' ? musicFolder() : Object.hasOwn(base, mount) && base[mount];
     if (!dir) return new Response('not found', { status: 404 });
     const file = resolve(dir, rest.join('/') || 'index.html');
     if (!file.startsWith(resolve(dir) + sep)) return new Response('forbidden', { status: 403 });
     if (mount === 'music' && !audio.has(extname(file).toLowerCase())) return new Response('forbidden', { status: 403 });
-    return net.fetch(pathToFileURL(file).toString(), { headers: requestInfo.headers });
+    const response = await net.fetch(pathToFileURL(file).href, { headers: requestInfo.headers });
+    const headers = new Headers(response.headers);
+    headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+    headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+    return new Response(response.body, { status: response.status, headers });
   });
 }
 
-function relay(window) {
-  const abort = new AbortController();
+function relay(window, abort) {
   void events(config.dataDir, event => { if (!window.isDestroyed()) window.webContents.send('api:event', event); },
     abort.signal, connected => { if (!window.isDestroyed()) window.webContents.send('api:connection', connected); });
-  window.on('closed', () => abort.abort());
+
 }
 
-ipcMain.handle('api:request', async (_event, path, body) => {
+function handle(channel, action) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url !== 'miku://app/web/index.html') throw Error('请求来源无效');
+    return action(event, ...args);
+  });
+}
+
+handle('api:request', async (_event, path, body) => {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('无效的请求路径');
   return request(config.dataDir, path, body, 60000);
 });
-ipcMain.handle('music:list', async () => {
+handle('music:list', async () => {
   const folder = musicFolder();
   try {
     const names = (await readdir(folder, { withFileTypes: true }))
@@ -94,36 +101,33 @@ ipcMain.handle('music:list', async () => {
     return { folder, files: names };
   } catch { return { folder, files: [] }; }
 });
-ipcMain.handle('music:choose', async event => {
+handle('music:choose', async event => {
   const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'], defaultPath: musicFolder() });
   if (!result.canceled && result.filePaths[0]) savePrefs({ musicFolder: result.filePaths[0] });
   return musicFolder();
 });
-ipcMain.handle('files:pick', async event => {
+handle('files:pick', async event => {
   const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openFile', 'multiSelections'] });
   return result.canceled ? [] : result.filePaths;
 });
-ipcMain.handle('files:capture', async (event, rect) => {
+handle('files:capture', async (event, rect) => {
   const image = await event.sender.capturePage(rect);
   const file = join(app.getPath('temp'), `miku-annotation-${Date.now()}.png`);
   writeFileSync(file, image.toPNG());
   return file;
 });
-// Result previews: the page may load only files a finished task reported writing.
-const previewable = new Set();
-ipcMain.handle('preview:allow', async (_event, paths) => {
-  for (const path of Array.isArray(paths) ? paths : []) if (typeof path === 'string') previewable.add(resolve(path));
-});
-ipcMain.handle('shell:open', async (_event, target) => {
+handle('preview:open', (event, taskId, selected) => openPreview(event.sender.id, path => request(config.dataDir, path), taskId, selected));
+handle('preview:close', (_event, url) => closePreview(url));
+handle('shell:open', async (_event, target) => {
   if (typeof target !== 'string') return;
   if (/^https?:\/\//.test(target)) return shell.openExternal(target);
   if (existsSync(target)) return shell.openPath(target);
   throw new Error('找不到 ' + target);
 });
-ipcMain.handle('shell:show', async (_event, target) => { if (typeof target === 'string' && existsSync(target)) shell.showItemInFolder(target); });
-ipcMain.handle('app:info', async () => ({ dataDir: config.dataDir, version: app.getVersion() }));
-ipcMain.handle('prefs:get', async () => prefs());
-ipcMain.handle('prefs:set', async (_event, value) => savePrefs(value && typeof value === 'object' ? value : {}));
+handle('shell:show', async (_event, target) => { if (typeof target === 'string' && existsSync(target)) shell.showItemInFolder(target); });
+handle('app:info', async () => ({ dataDir: config.dataDir, version: app.getVersion() }));
+handle('prefs:get', async () => prefs());
+handle('prefs:set', async (_event, value) => savePrefs(value && typeof value === 'object' ? value : {}));
 
 async function open() {
   const window = new BrowserWindow({
@@ -132,7 +136,20 @@ async function open() {
     webPreferences: { preload: join(root, 'desktop/preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: true, autoplayPolicy: 'no-user-gesture-required' },
   });
   window.once('ready-to-show', () => window.show());
-  relay(window);
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-frame-navigate', event => {
+    const url = new URL(event.url);
+    const allowed = event.isMainFrame ? url.href === 'miku://app/web/index.html' :
+      url.protocol === 'miku:' && url.hostname.startsWith('result-');
+    if (!allowed) event.preventDefault();
+  });
+  const owner = window.webContents.id;
+  let stream;
+  const release = () => { stream?.abort(); closePreview(owner); };
+  window.webContents.on('did-finish-load', () => {
+    release(); stream = new AbortController(); relay(window, stream);
+  });
+  window.on('closed', release);
   await window.loadURL('miku://app/web/index.html');
 }
 

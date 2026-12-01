@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { companionTools, sessionAttentionPrompt } from '../src/companion/index.js';
+import { companionTools } from '../src/companion/index.js';
 import { WorkService } from '../src/work/index.js';
 import { prepareSchedule } from '../src/work/schedules.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
@@ -36,8 +36,6 @@ test('ordinary history pages the latest three actual turns, preserving steering 
     const earlier = await history.execute({ sessionId, before: page.nextBefore }) as typeof page;
     assert.deepEqual(earlier.turns.map(t => t.input), ['第一轮']); assert.equal(earlier.nextBefore, undefined);
     assert.match(JSON.stringify(await history.execute({ sessionId, view: 'trace' })), /controlled history/);
-    work.setSessionVisibility(sessionId, false);
-    for (const view of ['conversation', 'trace']) await assert.rejects(history.execute({ sessionId, view }), /关闭/);
   } finally { await work.close(); tmp.cleanup(); }
 });
 
@@ -187,71 +185,5 @@ test('schedule cancellation, persisted timing and interrupted work remain explic
     assert.equal(work.listSchedules()[0]!.enabled, true);
     now = future; work.backgroundTick();
     assert.equal(work.snapshot().tasks.length, count + 1);
-  } finally { await work.close(); tmp.cleanup(); }
-});
-
-test('ordinary session changes never wake main; daily checks offer only inactive unseen metadata and may stay silent', async () => {
-  const tmp = temporary(), factory = new ControlledFactory();
-  let now = epoch;
-  const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, attentionPrompt: sessionAttentionPrompt, now: () => now });
-  try {
-    const user = work.createSession('user', 'user project', tmp.dir('project'));
-    await work.send(user.id, 'PRIVATE_DETAILS');
-    await until(() => factory.pending.has(user.id));
-    factory.finish(user.id, 'PRIVATE_RESULT'); await work.wait(user.id);
-    work.backgroundTick();
-    assert.equal(factory.inputs.some(item => item.id === work.companionId), false);
-    now += day - 1; work.backgroundTick();
-    assert.equal(factory.inputs.some(item => item.id === work.companionId), false);
-    now += 1; work.backgroundTick();
-    await until(() => factory.pending.has(work.companionId));
-    const input = factory.inputs.at(-1)!.text;
-    assert.ok(input.includes(user.id));
-    assert.ok(!input.includes('PRIVATE_DETAILS') && !input.includes('PRIVATE_RESULT'));
-    factory.finish(work.companionId, 'NO_REPLY'); await work.wait(work.companionId);
-    assert.equal(work.snapshot().runs.at(-1)!.result, '');
-    now += 2 * day; work.backgroundTick();
-    assert.equal(factory.inputs.filter(item => item.id === work.companionId).length, 1); // No repeat without activity.
-    await work.send(user.id, 'new work');
-    await until(() => factory.pending.has(user.id));
-    await work.stop(user.id); work.backgroundTick();
-    assert.equal(factory.inputs.filter(item => item.id === work.companionId).length, 1);
-    now += day; work.backgroundTick();
-    await until(() => factory.pending.has(work.companionId));
-    factory.finish(work.companionId, 'related useful suggestion'); await work.wait(work.companionId);
-    assert.equal(work.snapshot().runs.at(-1)!.result, 'related useful suggestion');
-  } finally { await work.close(); tmp.cleanup(); }
-});
-
-test('viewing, recent activity and active ordinary sessions defer attention; visibility settings persist without affecting worker notices', async () => {
-  const tmp = temporary(), factory = new ControlledFactory();
-  let now = epoch;
-  const options = { dataDir: tmp.dir('state'), companionPrompt: '', factory, attentionPrompt: sessionAttentionPrompt, now: () => now };
-  let work = new WorkService(options);
-  try {
-    const user = work.createSession('user', 'ordinary', tmp.dir('project'));
-    now += day;
-    work.setViewing('frontend', user.id); work.backgroundTick();
-    assert.equal(factory.inputs.length, 0);
-    work.setViewing('frontend'); work.backgroundTick();
-    assert.equal(factory.inputs.length, 0); // Leaving does not imply done; activity restarts the clock.
-    now += day;
-    await work.send(user.id, 'still working'); work.backgroundTick();
-    await until(() => factory.pending.has(user.id));
-    assert.equal(factory.inputs.some(item => item.id === work.companionId), false);
-    factory.finish(user.id); await work.wait(user.id);
-    work.setSessionVisibility(user.id, false);
-    now += day; work.backgroundTick();
-    assert.equal(work.listUserSessions().length, 0);
-    const tools = companionTools(work);
-    await assert.rejects(tools.find(tool => tool.name === 'session_history')!.execute({ sessionId: user.id }), /关闭/);
-    work.setAttention(false);
-    const worker = work.delegate('own work', 'do it', tmp.dir('project'));
-    await until(() => factory.pending.has(worker.sessionId));
-    factory.finish(worker.sessionId); await work.wait(worker.sessionId);
-    await until(() => factory.inputs.some(item => item.text.startsWith('后台工作有更新')));
-    await work.close(); work = new WorkService(options);
-    assert.equal(work.getAttention().enabled, false);
-    assert.equal(work.getSession(user.id).companionVisible, false);
   } finally { await work.close(); tmp.cleanup(); }
 });

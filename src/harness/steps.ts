@@ -44,18 +44,18 @@ export function stepsFromMessages(messages: Message[]): SessionSteps {
       const step = byCall.get(message.toolCallId);
       if (!step) continue;
       const text = Array.isArray(message.content) ? (message.content as Part[]).filter(part => part.type === 'text').map(part => part.text ?? '').join('\n') : '';
-      if (message.isError) step.isError = true;
+      step.isError = Boolean(message.isError);
       if (text) step.output = clip(text, 2000);
     }
   }
-  // Only calls that did not fail changed a file. A later edit of a written file updates its content.
+  // Only a matching successful tool result confirms a change. A later edit of a written file updates its content.
   const changes = new Map<string, FileChange>();
   for (const mutation of mutations) {
-    if (mutation.call && byCall.get(mutation.call)?.isError) continue;
+    if (!mutation.call || byCall.get(mutation.call)?.isError !== false) continue;
     const prior = changes.get(mutation.path);
     if (mutation.content !== undefined) changes.set(mutation.path, { path: mutation.path, kind: 'write', content: mutation.content });
     else if (prior?.kind === 'write') {
-      prior.content = mutation.edits!.reduce((text, edit) => text.replace(edit.oldText, edit.newText), prior.content ?? '');
+      prior.content = mutation.edits!.reduce((text, edit) => text.replace(edit.oldText, () => edit.newText), prior.content ?? '');
     } else changes.set(mutation.path, { path: mutation.path, kind: 'edit', edits: [...(prior?.edits ?? []), ...mutation.edits!] });
   }
   return { steps, changes: [...changes.values()] };

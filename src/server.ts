@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeModel, loadConfig, modelFromSettings, readApiKey, redactError, saveModelConfig, type AppConfig, type ModelSettings } from './config.js';
-import { companionTools, contextMessage, loadCompanionPrompt, sessionAttentionPrompt, type MessageContext } from './companion/index.js';
+import { companionTools, contextMessage, loadCompanionPrompt, type MessageContext } from './companion/index.js';
 import { PiAccounts, PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
@@ -62,7 +62,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       dataDir: config.dataDir,
       personalMemory:true, persona:readFileSync(config.personaPath, 'utf8'),
       companionPrompt: loadCompanionPrompt(config.personaPath), factory, maxWorkers: config.maxWorkers,
-      attentionPrompt: sessionAttentionPrompt, skillInterval: config.skills?.creation_nudge_interval,
+      skillInterval: config.skills?.creation_nudge_interval,
       automaticSkillReviews: config.auxiliary?.background_review.enabled, skillKeyEnv: config.model.apiKeyEnv,
       formatError,
     });
@@ -94,7 +94,6 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
       if (url.pathname === '/resources') return json(response, 200, resources.list());
       if (url.pathname === '/schedules') return json(response, 200, work.listSchedules());
-      if (url.pathname === '/attention') return json(response, 200, work.getAttention());
       if (url.pathname === '/auth/providers') return json(response, 200, await accounts.providers());
       if (url.pathname === '/auth') return json(response, 200, accounts.snapshot());
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'details') return json(response, 200, await work.details(parts[1]));
@@ -152,15 +151,6 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'thinking') return json(response, 200, await work.selectThinking(parts[1], text(input, 'thinking')));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'title') return json(response, 200, work.renameSession(parts[1], text(input, 'title')));
-      if (url.pathname === '/presence') {
-        work.setViewing(text(input, 'clientId'), input.sessionId === undefined ? undefined : text(input, 'sessionId'));
-        return json(response, 200, { ok: true });
-      }
-      if (url.pathname === '/attention' || (parts[0] === 'sessions' && parts[1] && parts[2] === 'attention')) {
-        if (typeof input.enabled !== 'boolean') throw new Error('enabled 必须是布尔值');
-        if (parts[0] === 'sessions') { work.setSessionVisibility(parts[1]!, input.enabled); return json(response, 200, { ok: true }); }
-        return json(response, 200, work.setAttention(input.enabled));
-      }
       if (parts[0] === 'schedules') {
         if (parts[1] && parts[2]) {
           if (!['pause', 'resume', 'remove'].includes(parts[2])) throw new Error('未知定时操作');
@@ -180,7 +170,6 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         return json(response, 200, await resources.change(input.action, text(input, 'source')));
       }
       const workspaceId = input.workspaceId === undefined ? undefined : text(input, 'workspaceId');
-      if (url.pathname === '/sessions') return json(response, 201, work.createSession('user', input.title === undefined ? undefined : text(input, 'title'), workspaceId ? undefined : text(input, 'cwd'), { workspaceId }));
       if (url.pathname === '/tasks') return json(response, 202, work.delegate(text(input, 'title'), text(input, 'goal'), workspaceId ? undefined : text(input, 'cwd'),
         { workspaceId, attachments: input.attachments as string[] | undefined }));
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'checkpoint') return json(response, 201, await work.checkpoint(parts[1]));
@@ -196,10 +185,11 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         if (input.queuedRunId !== undefined && input.text !== undefined) throw new Error('引导已有消息时不要重复提交文本');
         const context = messageContext(input.context);
         if (context && (id !== work.companionId || input.queuedRunId !== undefined)) throw new Error('任务上下文只能随发给 Miku 的新消息提交');
+        const contextual = context && await withContext(context, typeof input.text === 'string' ? input.text : '');
         const message = input.queuedRunId !== undefined ? { queuedRunId: text(input, 'queuedRunId') }
-          : context ? await withContext(context, typeof input.text === 'string' ? input.text : '') : text(input, 'text');
+          : contextual?.prompt ?? text(input, 'text');
         if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.some((item: unknown) => typeof item !== 'string'))) throw new Error('attachments 必须为文件路径列表');
-        return json(response, 202, await work.send(id, message, input.mode, 'user', input.attachments));
+        return json(response, 202, await work.send(id, message, input.mode, 'user', input.attachments, contextual && { ...contextual.message, attachments: input.attachments }));
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'queue' && parts[3] && parts[4] === 'cancel') {
         work.cancelQueued(parts[1], parts[3]);
@@ -285,12 +275,12 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     return { taskId: input.taskId, step: input.step as number | undefined, notes: input.notes as string[] | undefined };
   }
 
-  async function withContext(context: MessageContext, said: string): Promise<string> {
+  async function withContext(context: MessageContext, said: string) {
     const { task } = work.taskResult(context.taskId);
     const step = context.step === undefined ? undefined : (await work.taskSteps(task.id)).steps[context.step];
     if (context.step !== undefined && !step) throw new Error('引用的步骤不存在');
     if (!said.trim() && context.step === undefined && !context.notes?.length) throw new Error('输入不能为空');
-    return contextMessage(task, context, said, step);
+    return { prompt: contextMessage(task, context, said, step), message: { ...context, title: task.title, text: said } };
   }
 
   async function close(): Promise<void> {

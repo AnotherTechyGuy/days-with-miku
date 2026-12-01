@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {sceneAssets} from './scene-assets.mjs';
 import {mock} from 'node:test';
 import {Object3D, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -8,7 +10,7 @@ import {actionRoutes, performancePlayer} from '../scene/performance.js';
 const root=new URL('../',import.meta.url);
 const json=async path=>JSON.parse(await readFile(new URL(path,root),'utf8'));
 const release=await json('scene-assets.lock.json');
-assert.match(release.bundle,/^[a-f0-9]{64}$/);
+await sceneAssets();
 const path='scene-assets/'+release.bundle+'/';
 const meta=await json(path+'performance.json');
 async function glb(name){
@@ -21,7 +23,9 @@ props.gamePivot=new Vector3();props.phonePivot=new Vector3();
 let bubbles=0;
 const messages=await json('scene/message-response.json'), cameras=[];
 const preset=await json(path+'transitions.json');
-assert.deepEqual(preset,await json('animation/transitions.json'),'The served blend preset differs from the art library');
+if (existsSync(new URL('animation/transitions.json',root))) {
+  assert.deepEqual(preset,await json('animation/transitions.json'),'The served blend preset differs from the art library');
+}
 for (const layer of ['body', 'accessories']) {
   assert.equal(preset.bodyAndAccessories[layer].curve,'smoothstep','Player only implements smoothstep');
   assert.equal(preset.bodyAndAccessories[layer].blend,'replace','Player only implements base-layer replacement');

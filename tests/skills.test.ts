@@ -142,7 +142,10 @@ test('ordinary session counts model iterations including final text, Pi review t
     await request(f.config.dataDir,'/skills/review',{sessionId:worker.sessionId});
     await until(()=>work.skills.status().find(r=>r.sourceId===worker.sessionId)?.status==='returned',20000);
     assert.equal(work.skills.list().length,1);
-    await request(f.config.dataDir,'/sessions/'+user.id+'/attention',{enabled:false});
+    // Existing per-session privacy choices still apply after upgrading.
+    const db = new DatabaseSync(join(f.config.dataDir, 'work.sqlite'));
+    try { db.prepare("UPDATE sessions SET body=json_set(body,'$.companionVisible',json('false')) WHERE id=?").run(user.id); }
+    finally { db.close(); }
     await assert.rejects(request(f.config.dataDir,'/skills/review',{sessionId:user.id}),/允许复盘/);
     assert.equal(work.skills.list(true).length,0);
     const all=await request<SkillsOverview>(f.config.dataDir,'/skills');

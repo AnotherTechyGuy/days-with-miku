@@ -35,9 +35,9 @@ export class Director {
   /**
    * @param {{now:number, workers:number, companionRunning:boolean, companionStreaming:boolean,
    *   companionRunId?:string, companionSource?:string, outreach?:boolean, userSendAt?:number,
-   *   inputBusy:boolean, panelOpen:boolean, hour:number}} f product facts
+   *   choosingMusic?:boolean, inputBusy:boolean, panelOpen:boolean, hour:number}} f product facts
    * @param {{action:string, ready:boolean, camera:{target:string}}} scene performer state
-   * @returns {{perform?:string, reply:boolean, follow:boolean, shot?:'main'|'phone'}}
+   * @returns {{perform?:string, reply:boolean, follow:boolean, shot?:'main'|'phone'|'crt'}}
    */
   step(f, scene) {
     const p = this.prev, now = f.now;
@@ -72,15 +72,17 @@ export class Director {
     else want = this.idleLife(now, f.hour, scene.action);
     if (want !== 'seated-idle' && want !== 'handheld-play' && want !== 'sleep-breathing') { this.idleSince = null; this.activity = null; }
 
-    const close = !!this.phone?.user && !f.panelOpen;
+    const close = !!this.phone?.user && !f.panelOpen && !f.choosingMusic;
     const out = { reply: want === 'phone-reading' && f.companionStreaming, follow: close };
     if (f.panelOpen && scene.camera.target === 'phone') out.shot = 'main';
     else if (close && scene.action === 'phone-reading' && scene.ready && scene.camera.target === 'main') out.shot = 'phone';
     // Off the phone, the close-up never lingers: the camera pulls back as the phone goes down.
     if (!this.phone && scene.camera.target === 'phone' && !/^(phone|idle-to-phone|handheld-to-phone|wake-to-phone)/.test(scene.action)) out.shot = 'main';
+    if (f.choosingMusic) out.shot = scene.camera.target === 'crt' ? undefined : 'crt';
+    else if (scene.camera.target === 'crt') out.shot = 'main';
     if (!scene.ready) return out;
     out.perform = this.exit(scene.action, want, now);
-    if (out.perform?.startsWith('phone-putdown') && scene.camera.target === 'phone') out.shot = 'main';
+    if (!f.choosingMusic && out.perform?.startsWith('phone-putdown') && scene.camera.target === 'phone') out.shot = 'main';
     return out;
   }
 

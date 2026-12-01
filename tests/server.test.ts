@@ -3,7 +3,7 @@ import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { events, request } from '../src/client.js';
-import type { AttentionState, MessageReceipt, RunRecord, ScheduleRecord, SessionRecord, TaskRecord } from '../src/work/index.js';
+import type { MessageReceipt, RunRecord, ScheduleRecord, TaskRecord } from '../src/work/index.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
 
 test('HTTP worker creation validates attachments before accepting and persists them in the queue', async () => {
@@ -25,7 +25,7 @@ test('HTTP worker creation validates attachments before accepting and persists t
   } finally { await app.close(); tmp.cleanup(); }
 });
 
-test('HTTP schedule management reaches the live backend timer and regular worker queue; attention controls stay in work', async () => {
+test('HTTP schedule management reaches the live backend timer and regular worker queue', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 };
   const app = await startServer(config, factory);
@@ -33,15 +33,6 @@ test('HTTP schedule management reaches the live backend timer and regular worker
     const cwd = tmp.dir('project');
     const user = app.work.createSession('user', 'user', cwd);
     await request(config.dataDir, '/messages', { sessionId: user.id, text: 'busy' });
-    await request(config.dataDir, '/presence', { clientId: 'test', sessionId: user.id });
-    assert.ok(app.work.getSession(user.id).updatedAt);
-    await request(config.dataDir, '/presence', { clientId: 'test' });
-    await assert.rejects(request(config.dataDir, '/attention', { enabled: 'false' }), /布尔/);
-    const settings = await request<AttentionState>(config.dataDir, '/attention', { enabled: false });
-    assert.equal(settings.enabled, false);
-    await request(config.dataDir, `/sessions/${user.id}/attention`, { enabled: false });
-    assert.equal(app.work.listUserSessions().length, 0);
-    await assert.rejects(request(config.dataDir, `/sessions/${app.work.companionId}/attention`, { enabled: false }), /普通/);
     await assert.rejects(request(config.dataDir, '/schedules', { title: 'missing', goal: 'work', when: 'in 1s' }), /cwd/);
     const job = await request<ScheduleRecord>(config.dataDir, '/schedules', { title: 'timer', goal: 'timed goal', cwd, when: 'in 1s' });
     await until(() => app.work.snapshot().tasks.length === 1, 5000);
@@ -79,14 +70,13 @@ test('local API requires authentication; disconnecting a frontend does not cance
     const main = app.work.getSession(app.work.companionId);
     assert.notEqual(main.cwd, config.workspace);
     assert.equal(app.work.snapshot().sessions.length, 1);
-    await assert.rejects(request(config.dataDir, '/sessions', { title: 'missing directory' }), /cwd/);
+    await assert.rejects(request(config.dataDir, '/sessions', { cwd: config.workspace }), /接口不存在/);
     await assert.rejects(request(config.dataDir, '/tasks', { title: 'missing directory', goal: 'work' }), /cwd/);
-    await assert.rejects(request(config.dataDir, '/sessions', { title: 'relative directory', cwd: '.' }), /绝对路径/);
     await assert.rejects(request(config.dataDir, '/tasks', { title: 'relative directory', goal: 'work', cwd: '.' }), /绝对路径/);
     assert.throws(() => app.work.createSession('user', 'missing directory'), /明确指定/);
     assert.throws(() => app.work.delegate('missing directory', 'work'), /明确指定/);
     assert.equal(app.work.snapshot().sessions.length, 1);
-    const session = await request<SessionRecord>(config.dataDir, '/sessions', { title: 'direct', cwd: config.workspace });
+    const session = app.work.createSession('user', 'existing', config.workspace);
     const run = await request<MessageReceipt>(config.dataDir, '/messages', { sessionId: session.id, text: 'work' });
     await until(() => factory.pending.has(session.id));
     abort.abort(); await stream;

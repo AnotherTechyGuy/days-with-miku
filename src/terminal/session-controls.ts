@@ -46,7 +46,7 @@ export async function history(dataDir: string, id: string, view: TerminalView, f
   if (!selected) return;
   if (fork) {
     await request(dataDir, '/messages', { sessionId: id, text: `/fork ${selected}`, mode: 'followUp' });
-    view.show('分支请求已接收', '通过当前会话的执行队列建立分支，完成后可在 F3 会话列表进入；原会话与文件保留。');
+    view.show('分支请求已接收', '通过当前会话的执行队列建立分支，完成后可按记录中的会话 ID 核对；原会话与文件保留。');
   } else view.show('会话历史', entries.find(entry => entry.id === selected)!.text);
 }
 

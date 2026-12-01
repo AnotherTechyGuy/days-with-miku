@@ -1,16 +1,20 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { AttentionState, RunRecord, ScheduleRecord, SessionRecord, TaskRecord, WorkSnapshot } from './types.js';
+import type { RunRecord, ScheduleRecord, SessionRecord, TaskRecord, WorkSnapshot } from './types.js';
 
 // One local writer. Pi owns transcripts; these tables only hold product metadata.
 export class WorkStore {
   private readonly db: DatabaseSync;
+  readonly legacyReviewsEnabled: boolean;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;');
-    for (const table of ['sessions', 'runs', 'tasks', 'schedules', 'attention']) {
+    for (const table of ['sessions', 'runs', 'tasks', 'schedules']) {
       this.db.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, body TEXT NOT NULL)`);
     }
+    // Respect the old global opt-out when loading existing ordinary sessions.
+    const legacy = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attention'").get();
+    this.legacyReviewsEnabled = !legacy || this.db.prepare("SELECT json_extract(body,'$.enabled') AS enabled FROM attention WHERE id='ordinary-sessions'").get()?.enabled !== 0;
     this.db.exec("CREATE INDEX IF NOT EXISTS runs_by_session ON runs(json_extract(body,'$.sessionId')); CREATE INDEX IF NOT EXISTS reviews_by_source ON sessions(json_extract(body,'$.skillReview.sourceId'))");
   }
 
@@ -26,12 +30,12 @@ export class WorkStore {
     }
   }
 
-  private save(table: 'sessions' | 'runs' | 'tasks' | 'schedules' | 'attention', value: { id: string }): void {
+  private save(table: 'sessions' | 'runs' | 'tasks' | 'schedules', value: { id: string }): void {
     this.db.prepare(`INSERT INTO ${table} (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`)
       .run(value.id, JSON.stringify(value));
   }
 
-  private list<T>(table: 'sessions' | 'runs' | 'tasks' | 'schedules' | 'attention'): T[] {
+  private list<T>(table: 'sessions' | 'runs' | 'tasks' | 'schedules'): T[] {
     return this.db.prepare(`SELECT body FROM ${table} ORDER BY rowid`).all().map(row => JSON.parse(String(row.body)) as T);
   }
 
@@ -83,8 +87,6 @@ export class WorkStore {
   schedules(): ScheduleRecord[] { return this.list('schedules'); }
   saveSchedule(value: ScheduleRecord): void { this.save('schedules', value); }
   deleteSchedule(id: string): void { this.db.prepare('DELETE FROM schedules WHERE id=?').run(id); }
-  attention(): AttentionState | undefined { return this.list<AttentionState>('attention')[0]; }
-  saveAttention(value: AttentionState): void { this.save('attention', value); }
   snapshot(): WorkSnapshot { return { sessions: this.sessions(), runs: this.runs(), tasks: this.tasks() }; }
   close(): void { this.db.close(); }
 }

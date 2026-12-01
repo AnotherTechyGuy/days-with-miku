@@ -11,16 +11,15 @@ import { companionRole, ownTimePrompt, reflectionPrompt } from '../companion/ind
 import { WorkMemory } from './personal-memory.js';
 import { OutreachTimer } from './outreach.js';
 import { nextSchedule, prepareSchedule } from './schedules.js';
-import { attentionCandidates, attentionInterval, sessionActivity } from './attention.js';
-import type { MessageMode, MessageReceipt, RunPreview, RunRecord, ScheduleInput, ScheduleRecord, SessionRecord, TaskRecord, WorkEvent } from './types.js';
+import type { MessageMode, MessageReceipt, RunPreview, RunRecord, TaskMessage, ScheduleInput, ScheduleRecord, SessionRecord, TaskRecord, WorkEvent } from './types.js';
 export type { MessageMode, MessageReceipt, RunPreview, RunRecord, RunStatus, SessionRecord, TaskRecord, WorkEvent, WorkSnapshot } from './types.js';
-export type { AttentionState, ScheduleInput, ScheduleRecord } from './types.js';
+export type { ScheduleInput, ScheduleRecord } from './types.js';
 
 interface ActiveRun {
   abort: AbortController;
   record: RunRecord;
   handle?: ExecutionSession;
-  pending: { text: string; source: RunRecord['source']; queuedId?: string; attachments?: string[] }[];
+  pending: { text: string; source: RunRecord['source']; queuedId?: string; attachments?: string[]; message?: TaskMessage; index: number }[];
   done: Promise<void>;
   deliveries: Promise<unknown>;
   accepting: boolean;
@@ -38,7 +37,6 @@ interface WorkOptions {
   maxWorkers?: number;
   notifyCompanion?: boolean;
   formatError?: (error: unknown) => string;
-  attentionPrompt?: string;
   skillInterval?: number;
   skillKeyEnv?: string;
   automaticSkillReviews?: boolean;
@@ -73,7 +71,6 @@ export class WorkService {
   private storageError?: string;
   private readonly interactions = new Map<string, { sessionId: string; request: Interaction }>();
   private timer?: ReturnType<typeof setInterval>;
-  private readonly viewers = new Map<string, { sessionId: string; expiresAt: number }>();
   readonly companionId: string;
 
   constructor(private readonly options: WorkOptions) {
@@ -118,7 +115,6 @@ export class WorkService {
       busy:()=>this.companionBusy(), tidyChanged:()=>this.updateOutreachBusy(),
       warn:error=>this.emit({type:'notice',sessionId:this.companionId,level:'warning',text:options.formatError?.(error) ?? String(error)}),
     });
-    if (!this.store.attention()) this.store.saveAttention({ id: 'ordinary-sessions', enabled: true, nextCheckAt: this.now() + attentionInterval });
   }
 
   private now(): number { return this.options.now?.() ?? Date.now(); }
@@ -411,7 +407,7 @@ export class WorkService {
     }));
   }
 
-  async send(sessionId: string, input: string | { queuedRunId: string }, mode?: MessageMode, source: RunRecord['source'] = 'user', attachments?: string[]): Promise<MessageReceipt> {
+  async send(sessionId: string, input: string | { queuedRunId: string }, mode?: MessageMode, source: RunRecord['source'] = 'user', attachments?: string[], message?: TaskMessage): Promise<MessageReceipt> {
     if (this.closing) throw new Error('后台正在关闭');
     if (this.storageError) throw new Error(this.storageError);
     const session = this.getSession(sessionId);
@@ -431,17 +427,18 @@ export class WorkService {
     if (previous) return previous;
     const text = queued?.input ?? (input as string);
     attachments = queued?.attachments ?? attachments;
+    message = queued?.taskMessages?.[0] ?? message;
     validateAttachments(attachments);
     if (session.role === 'companion' && /^\/(compact|fork)(\s|$)/.test(text)) throw new Error('主 Agent 自动管理上下文；手动压缩与历史分支用于普通 session 和 worker');
     if (!text.trim()) throw new Error('输入不能为空');
     const active = this.active.get(sessionId);
     if (!active) {
-      if (!queued) return this.queueMessage(sessionId, text, source, undefined, attachments);
+      if (!queued) return this.queueMessage(sessionId, text, source, undefined, attachments, message);
       this.pumpQueue();
       return { runId: queued.id, delivery: this.getRun(queued.id).status === 'queued' ? 'queued' : 'started' };
     }
     if (active.record.stopRequested) throw new Error('该会话正在停止；停止完成后可继续发送消息');
-    const enqueue = () => this.queueMessage(sessionId, text, queued?.source ?? source, queued?.id, attachments);
+    const enqueue = () => this.queueMessage(sessionId, text, queued?.source ?? source, queued?.id, attachments, message);
     if (mode === 'followUp' || !active.accepting) return enqueue();
     // Serialize input delivery only, never other sessions or the shared directory.
     const delivery = active.deliveries.then(async (): Promise<MessageReceipt> => {
@@ -452,6 +449,7 @@ export class WorkService {
       if (!active.accepting) return enqueue();
       const index = active.record.directives.length;
       active.record.directives.push(text);
+      if (message) (active.record.taskMessages ??= [null])[index + 1] = message;
       this.touchSession(sessionId);
       this.store.transaction(() => {
         this.store.saveRun(active.record);
@@ -465,13 +463,16 @@ export class WorkService {
       const removeDirective = () => {
         if (removed) return;
         removed = true;
-        if (active.record.directives[index] === text) active.record.directives.splice(index, 1);
+        if (active.record.directives[index] === text) {
+          active.record.directives.splice(index, 1);
+          active.record.taskMessages?.splice(index + 1, 1);
+        }
         this.store.saveRun(active.record);
         this.emit({ type: 'run', sessionId, runId: active.record.id });
       };
       try {
         // Keep startup messages ahead of later input until the initial buffer is drained.
-        if (!active.handle || active.pending.length) active.pending.push({ text, source: queued?.source ?? source, queuedId: queued?.id, attachments });
+        if (!active.handle || active.pending.length) active.pending.push({ text, source: queued?.source ?? source, queuedId: queued?.id, attachments, message, index });
         else if (!await active.handle.steer(text, attachments)) {
           removeDirective();
           if (active.record.stopRequested || active.shutdown || this.closing) throw new Error('执行已停止，消息未发送；可核对后重新发送');
@@ -492,10 +493,10 @@ export class WorkService {
     return delivery;
   }
 
-  private queueMessage(sessionId: string, text: string, source: RunRecord['source'], existingId?: string, attachments?: string[]): MessageReceipt {
+  private queueMessage(sessionId: string, text: string, source: RunRecord['source'], existingId?: string, attachments?: string[], message?: TaskMessage): MessageReceipt {
     const run: RunRecord = existingId
       ? { ...this.getRun(existingId), status: 'queued', endedAt: undefined, error: undefined }
-      : { id: randomUUID(), sessionId, input: text, attachments, source, status: 'queued', startedAt: '', directives: [] };
+      : { id: randomUUID(), sessionId, input: text, attachments, ...(message && { taskMessages: [message] }), source, status: 'queued', startedAt: '', directives: [] };
     const session = this.getSession(sessionId);
     if (session.autoTitle === true && source === 'user') {
       this.store.transaction(() => {
@@ -656,7 +657,7 @@ export class WorkService {
           const result = await active.handle.fork(fork[1]!);
           const created = { ...this.newSession('user', `${session.title} · 分支`, session.cwd), ref: result.ref, model: session.model, thinking: session.thinking };
           this.store.saveSession(created); this.emit({ type: 'session', sessionId: created.id });
-          return { text: `已建立独立历史分支「${created.title}」。工作目录仍为 ${created.cwd}，文件没有回退。\n会话：${created.id}（F3 切换）` };
+          return { text: `已建立独立历史分支「${created.title}」。工作目录仍为 ${created.cwd}，文件没有回退。\n会话：${created.id}` };
         })() : compact ? (async () => {
           if (!active.handle?.compact) throw new Error('当前执行器不支持手动压缩');
           return { text: await active.handle.compact(compact[1]) };
@@ -669,12 +670,15 @@ export class WorkService {
         }
         // Steering is queued by Pi and takes effect at its documented turn boundary.
         await active.deliveries;
-        for (const { text, source, queuedId, attachments } of active.pending) {
+        let removed = 0;
+        for (const { text, source, queuedId, attachments, message, index } of active.pending) {
           if (!await active.handle.steer(text, attachments)) {
-            run.directives.splice(run.directives.indexOf(text), 1);
+            run.directives.splice(index - removed, 1);
+            run.taskMessages?.splice(index - removed + 1, 1);
+            removed++;
             this.store.saveRun(run);
             this.emit({ type: 'run', sessionId: session.id, runId: run.id });
-            if (!run.stopRequested && !active.shutdown && !this.closing) this.queueMessage(session.id, text, source, queuedId, attachments);
+            if (!run.stopRequested && !active.shutdown && !this.closing) this.queueMessage(session.id, text, source, queuedId, attachments, message);
             else if (queuedId) {
               this.store.saveRun({ ...this.getRun(queuedId), status: run.stopRequested ? 'stopped' : 'interrupted',
                 endedAt: new Date().toISOString(), error: '执行已停止，引导未送达。' });
@@ -789,46 +793,6 @@ export class WorkService {
     this.emit({ type: 'session', sessionId: id });
   }
 
-  listUserSessions() {
-    const runs = this.store.runs();
-    return this.store.sessions().filter(session => session.role === 'user' && session.companionVisible !== false)
-      .map(session => ({ id: session.id, title: session.title, cwd: session.cwd, updatedAt: sessionActivity(session, runs),
-        status: runs.findLast(run => run.sessionId === session.id)?.status ?? 'idle' }));
-  }
-
-  setSessionVisibility(id: string, visible: boolean): void {
-    const session = this.getSession(id);
-    if (session.role !== 'user') throw new Error('仅普通用户 session 使用低频关注设置');
-    this.store.saveSession({ ...session, companionVisible: visible });
-    if (!visible) this.stopExcludedReviews();
-    this.emit({ type: 'session', sessionId: id });
-  }
-
-  setViewing(clientId: string, sessionId?: string): void {
-    if (!clientId.trim() || clientId.length > 200) throw new Error('无效的前台标识');
-    const previous = this.viewers.get(clientId)?.sessionId;
-    if (previous && previous !== sessionId && this.getSession(previous).role === 'user') this.touchSession(previous);
-    if (!sessionId) { this.viewers.delete(clientId); return; }
-    if (this.getSession(sessionId).role === 'user') this.touchSession(sessionId);
-    this.viewers.set(clientId, { sessionId, expiresAt: this.now() + 90000 });
-  }
-
-  getAttention() { return this.store.attention()!; }
-  setAttention(enabled: boolean) {
-    const state = { ...this.getAttention(), enabled, nextCheckAt: this.now() + attentionInterval };
-    this.store.saveAttention(state);
-    if (!enabled) this.stopExcludedReviews();
-    return state;
-  }
-
-  private stopExcludedReviews() {
-    for (const session of this.store.sessions()) {
-      if (session.skillReview && !this.skills.allowed(session.skillReview.sourceId)) {
-        void this.stop(session.id).catch(error => this.failStorage(error));
-      }
-    }
-  }
-
   listSchedules() { return this.store.schedules(); }
 
   saveSchedule(input: ScheduleInput, id?: string): ScheduleRecord {
@@ -905,25 +869,7 @@ export class WorkService {
       }
     }
     this.drainNotifications();
-    this.checkAttention(now);
     if (this.options.personalMemory) this.memory.tick();
-  }
-
-  private checkAttention(now: number): void {
-    const state = this.getAttention();
-    if (!this.options.attentionPrompt || !state.enabled || state.nextCheckAt > now) return;
-    for (const [id, viewer] of this.viewers) if (viewer.expiresAt <= now) this.viewers.delete(id);
-    if (this.active.has(this.companionId)
-      || [...this.viewers.values()].some(viewer => this.getSession(viewer.sessionId).role === 'user')
-      || this.store.runs().some(run => ['running', 'queued'].includes(run.status)
-        && this.getSession(run.sessionId).role !== 'worker')) return;
-    const candidates = attentionCandidates(this.store.sessions(), this.store.runs(), now);
-    this.store.transaction(() => {
-      this.store.saveAttention({ ...state, nextCheckAt: now + attentionInterval });
-      for (const item of candidates) this.store.saveSession({ ...this.getSession(item.id), attentionSeenAt: item.updatedAt });
-    });
-    if (!candidates.length) return;
-    this.submit(this.companionId, `${this.options.attentionPrompt}\n候选线索：${JSON.stringify(candidates)}`, 'review');
   }
 
   private getFiles(): WorkspaceManager { return this.files ??= new WorkspaceManager(this.options.dataDir); }

@@ -110,7 +110,7 @@ export class TerminalView {
     ];
     this.hint.lines = [dim(!main && current?.status === 'running'
       ? ' Enter 排队 · /steer 立即引导 · F6 待发送 · Ctrl+J 换行 · F2 Workers · /stop 停止'
-      : ' Enter 发送 · Ctrl+J 换行 · F2 任务 · F3 会话 · F4 主对话 · F5 结果 · F1 帮助')];
+      : ' Enter 发送 · Ctrl+J 换行 · F2 任务 · F4 主对话 · F5 结果 · F1 帮助')];
     this.refreshModal?.();
     this.tui.requestRender();
   }

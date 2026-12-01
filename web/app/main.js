@@ -1,4 +1,5 @@
 // Desktop entry: wires the live room, backend facts, the director and the interface together.
+import { updateRunPreview } from '../../dist/preview.js';
 import { Director } from '../director/director.js';
 import { createStore } from './store.js';
 import { createChat } from '../ui/chat.js';
@@ -12,13 +13,19 @@ import { createMusic } from '../ui/music.js';
 const desktop = window.miku;
 const api = (path, body) => desktop.request(path, body);
 const $ = id => document.getElementById(id);
-const store = createStore();
+const store = createStore(updateRunPreview);
 let userSendAt = 0, pendingSkills = false;
 
 async function start() {
-  desktop.onEvent(event => store.apply(event));
-  desktop.onConnection(connected => store.setConnected(connected));
-  store.apply({ type: 'snapshot', ...(await api('/snapshot')) });
+  const firstSnapshot = new Promise(resolve => desktop.onEvent(event => {
+    store.apply(event);
+    if (event.type === 'snapshot') resolve();
+  }));
+  desktop.onConnection(connected => {
+    store.setConnected(connected);
+    if (!connected && !store.state.companionId) $('loading').querySelector('span').textContent = '正在重新连接后台…';
+  });
+  await firstSnapshot;
 
   let stage, crt;
   const chat = createChat({
@@ -37,7 +44,7 @@ async function start() {
       skills: skillsPanel({ api, onChanged: refreshSkills }), skill: skillPanel({ api, onChanged: refreshSkills }),
       settings: settingsPanel({ api, desktop, music, onModelReady: () => chat.setEnabled(true) }),
     },
-    onChange: () => { renderRail(); stage?.setMaxFps(nav.current() ? 30 : 60); chat.setFull(shot === 'phone' || !!nav.current()); },
+    onChange: () => { if (nav.current()) choosingMusic = false; renderRail(); stage?.setMaxFps(nav.current() ? 30 : 60); chat.setFull(shot === 'phone' || !!nav.current()); },
   });
 
   // ---- right rail ----
@@ -65,9 +72,9 @@ async function start() {
   });
 
   // ---- shots ----
-  let shot = 'main';
-  function openCrt() { if (crt) { nav.close(); stage.shot('crt'); } }
-  function leaveCrt() { stage?.shot('main'); }
+  let shot = 'main', choosingMusic = false;
+  function openCrt() { if (crt) { nav.close(); choosingMusic = true; } }
+  function leaveCrt() { choosingMusic = false; }
   $('back-scene').onclick = leaveCrt;
   function syncShot() {
     const target = stage.state().camera.target;
@@ -119,11 +126,11 @@ async function start() {
       now: Date.now(), workers: store.activeWorkers(),
       companionRunning: !!run, companionStreaming: !!run && !!store.preview(run.id)?.text,
       companionRunId: run?.id, companionSource: run?.source, outreach: run?.source === 'review',
-      userSendAt, inputBusy: chat.busy(), panelOpen: !!nav.current(), hour: new Date().getHours(),
+      choosingMusic, userSendAt, inputBusy: chat.busy(), panelOpen: !!nav.current(), hour: new Date().getHours(),
     }, scene);
     stage.followPhone(out.follow);
     stage.reply(out.reply);
-    if (out.shot && scene.camera.target !== 'crt') stage.shot(out.shot);
+    if (out.shot) stage.shot(out.shot);
     if (out.perform) stage.perform(out.perform);
     syncShot();
     chat.setFull(shot === 'phone' || !!nav.current());

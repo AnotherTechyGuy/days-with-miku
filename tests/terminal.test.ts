@@ -110,7 +110,7 @@ test('TUI exposes global masked login, per-session thinking/attachments/history 
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
 });
 
-test('TUI manages schedules over HTTP, displays global waiting and offers attention controls without sending model prompts', async () => {
+test('TUI manages schedules over HTTP, displays global waiting without sending model prompts', async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 }, terminal = new TestTerminal();
   const backend = await startServer(config, factory);
@@ -119,7 +119,7 @@ test('TUI manages schedules over HTTP, displays global waiting and offers attent
     const cwd = tmp.dir('project');
     const user = backend.work.createSession('user', 'viewed session', cwd);
     app = await openTerminal({ dataDir: config.dataDir, terminal, sessionId: user.id });
-    await until(() => app!.state.connected && Boolean(backend.work.getSession(user.id).updatedAt));
+    await until(() => app!.state.connected);
     terminal.send('/schedules');
     await until(() => screen(app!).includes('+ 新建定时工作'));
     terminal.key('\r'); await until(() => screen(app!).includes('定时工作名称'));
@@ -131,8 +131,6 @@ test('TUI manages schedules over HTTP, displays global waiting and offers attent
     assert.equal(backend.work.listSchedules()[0]!.cwd, cwd);
     assert.equal(factory.inputs.length, 0);
     terminal.key('\x1b');
-    terminal.send('/attention'); await until(() => screen(app!).includes('关闭全局低频检查'));
-    terminal.key('\r'); await until(() => !backend.work.getAttention().enabled);
     const busy = backend.work.delegate('busy', 'busy', cwd);
     const queued = backend.work.delegate('waiting', 'queued', cwd);
     await until(() => app!.state.snapshot.tasks.length === 2);
@@ -140,32 +138,10 @@ test('TUI manages schedules over HTTP, displays global waiting and offers attent
     assert.match(screen(app), /等待执行/);
     assert.equal(app.state.latest(queued.sessionId)?.status, 'queued');
     assert.equal(backend.work.taskResult(busy.id).run.status, 'running');
-    assert.equal(factory.inputs.some(item => /^\/(schedules|attention|tasks)/.test(item.text)), false);
+    assert.equal(factory.inputs.some(item => /^\/(schedules|tasks)/.test(item.text)), false);
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
 });
 
-test('TUI hides quiet attention and its internal prompt, but displays a useful final message', async () => {
-  const tmp = temporary(), factory = new ControlledFactory(), config = loadConfig(tmp.dir('state'));
-  const backend = await startServer(config, factory), terminal = new TestTerminal();
-  let app: App | undefined;
-  try {
-    app = await openTerminal({ dataDir: config.dataDir, terminal });
-    await until(() => app!.state.connected);
-    const quiet = backend.work.submit(backend.work.companionId, 'INTERNAL_CANDIDATES', 'review');
-    await until(() => factory.pending.has(backend.work.companionId));
-    factory.opened.at(-1)!.onEvent({ type: 'text', text: 'NO_REPLY' });
-    await until(() => Boolean(app!.state.preview(quiet.id)));
-    assert.doesNotMatch(screen(app), /NO_REPLY|INTERNAL_CANDIDATES/);
-    factory.finish(backend.work.companionId, 'NO_REPLY'); await backend.work.wait(backend.work.companionId);
-    await until(() => app!.state.latest()?.status === 'returned');
-    assert.doesNotMatch(screen(app), /NO_REPLY|INTERNAL_CANDIDATES/);
-    backend.work.submit(backend.work.companionId, 'INTERNAL_NEXT', 'review');
-    await until(() => factory.pending.has(backend.work.companionId));
-    factory.finish(backend.work.companionId, 'A useful related suggestion.'); await backend.work.wait(backend.work.companionId);
-    await until(() => screen(app!).includes('A useful related suggestion.'));
-    assert.doesNotMatch(screen(app), /INTERNAL_NEXT/);
-  } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
-});
 
 for (const userFirst of [true, false]) test(`TUI + Pi: ${userFirst ? 'user steers before worker returns' : 'worker result is streaming when user steers'}`, { timeout: 35000 }, async () => {
   let worker: ServerResponse | undefined, main: ServerResponse | undefined;
@@ -344,7 +320,6 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
   const backend = await startServer(config, factory);
   const a = backend.work.delegate('检查界面', 'inspect', tmp.dir('worker-a'));
   const b = backend.work.delegate('完善文档', 'docs', tmp.dir('worker-b'));
-  const user = backend.work.createSession('user', '独立 session', tmp.dir('user'));
   const terminal = new TestTerminal();
   let app: App | undefined;
   try {
@@ -361,15 +336,6 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
     await until(() => app!.state.preview(a.runId)?.text === '正在检查界面。');
     assert.equal(app.view.editor.getExpandedText(), '你好，Miku\n这是尚未发送的中文草稿');
     assert.doesNotMatch(screen(app), /· read/);
-
-    terminal.key('\x1bOR'); // F3 sessions: new, main, worker A, worker B, user.
-    for (let i = 0; i < 4; i++) terminal.key('\x1b[B');
-    terminal.key('\r');
-    assert.equal(app.state.selected, user.id);
-    assert.equal(app.view.editor.getText(), '');
-    terminal.paste('独立草稿'); terminal.key('\x1bOS'); // F4 main.
-    assert.equal(app.state.selected, backend.work.companionId);
-    assert.match(app.view.editor.getExpandedText(), /尚未发送/);
 
     terminal.key('\x1bOQ'); // F2 worker list.
     assert.match(screen(app), /后台 Workers/);
@@ -424,42 +390,7 @@ test('Pi TUI keeps Chinese drafts while workers stream; lists, steering and stop
   } finally { await app?.close(); await backend.close(); tmp.cleanup(); }
 });
 
-test('TUI opens an unnamed work session directly in a directory; a slow Pi title never delays work or overwrites a manual rename', async () => {
-  let releaseTitle: (() => void) | undefined, titleCalls = 0;
-  const f = await fixture({}, (input, response) => {
-    if (input.messages.some((m: Packet) => typeof m.content === 'string' && m.content.includes('给工作会话起一个'))) {
-      titleCalls++;
-      assert.equal(input.tools?.length ?? 0, 0);
-      assert.equal(input.messages.length, 2);
-      releaseTitle = () => answer(response, '迟到的 AI 标题');
-    } else answer(response, '前台已完成');
-  });
-  const backend = await startServer(f.config), terminal = new TestTerminal();
-  let app: App | undefined;
-  try {
-    app = await openTerminal({ dataDir: f.config.dataDir, terminal });
-    await until(() => app!.state.connected);
-    terminal.send('/new');
-    await until(() => screen(app!).includes('实际工作目录'));
-    terminal.send(f.cwd);
-    await until(() => app!.state.session.role === 'user');
-    const id = app.state.selected;
-    terminal.send('整理音乐海报');
-    await until(() => !!releaseTitle && backend.work.snapshot().runs.some(r => r.sessionId === id && r.result === '前台已完成'), 15000);
-    assert.equal(backend.work.getSession(id).title, '整理音乐海报');
-    // Wait for the rename command's HTTP acknowledgement before submitting the next input.
-    await app.view.editor.onSubmit!('/rename 我的海报');
-    await until(() => backend.work.getSession(id).title === '我的海报');
-    releaseTitle!();
-    terminal.send('继续修改');
-    await until(() => backend.work.snapshot().runs.filter(r => r.sessionId === id && r.status === 'returned').length === 2);
-    assert.equal(backend.work.getSession(id).title, '我的海报');
-    assert.equal(titleCalls, 1);
-    assert.doesNotMatch(await backend.work.history(id), /迟到的 AI 标题|给工作会话起一个/);
-  } finally { await app?.close(); await backend.close(); await f.close(); }
-});
-
-test('Pi TUI creates a worker through its list and resynchronizes on backend restart without replaying input', { timeout: 20000 }, async () => {
+test('Pi TUI resynchronizes a delegated worker on backend restart without replaying input', { timeout: 20000 }, async () => {
   const tmp = temporary(), factory = new ControlledFactory();
   const config = { ...loadConfig(tmp.dir('state')), workspace: tmp.dir('project') };
   let backend = await startServer(config, factory);
@@ -468,44 +399,8 @@ test('Pi TUI creates a worker through its list and resynchronizes on backend res
   try {
     app = await openTerminal({ dataDir: config.dataDir, terminal });
     await until(() => app!.state.connected);
-    terminal.key('\x1bOQ'); terminal.key('\r');
-    await until(() => screen(app!).includes('Worker 名称'));
-    terminal.send('手工 Worker');
-    await until(() => screen(app!).includes('工作目标与必要背景'));
-    terminal.send('检查项目\n保持已有修改');
-    await until(() => screen(app!).includes('实际工作目录（直接修改'));
-    assert.doesNotMatch(screen(app), /companion-workspace/);
-    terminal.send(config.workspace); // An explicit project, never the main agent's private directory.
-    await until(() => app!.state.tasks.length === 1);
-    const task = app.state.tasks[0]!;
+    const task = backend.work.delegate('后台 Worker', '检查项目', config.workspace);
     await until(() => factory.pending.has(task.sessionId));
-    assert.equal(backend.work.taskResult(task.id).task.goal, '检查项目\n保持已有修改');
-    assert.match(factory.opened.find(item => item.id === task.sessionId)?.appendPrompt ?? '', /其他会话/);
-
-    // Invalid source paths preserve the long goal and do not create an orphan worker.
-    terminal.key('\x1bOQ'); terminal.key('\r');
-    await until(() => screen(app!).includes('Worker 名称'));
-    terminal.send('目录错误后重试');
-    await until(() => screen(app!).includes('工作目标与必要背景'));
-    terminal.send('不要丢失这份目标\n以及这些细节');
-    await until(() => screen(app!).includes('实际工作目录（直接修改'));
-    terminal.key('\x15');
-    terminal.send(config.workspace + '/does-not-exist');
-    await until(() => app!.state.notice.includes('ENOENT'));
-    assert.equal(backend.work.snapshot().tasks.length, 1);
-    terminal.key('\x1bOQ'); terminal.key('\r');
-    await until(() => screen(app!).includes('Worker 名称'));
-    assert.match(screen(app), /目录错误后重试/);
-    terminal.key('\r');
-    await until(() => screen(app!).includes('工作目标与必要背景'));
-    assert.match(screen(app), /不要丢失这份目标/);
-    terminal.key('\r');
-    await until(() => screen(app!).includes('实际工作目录（直接修改'));
-    terminal.key('\x15'); // Ctrl+U clears the default directory.
-    terminal.send(tmp.dir('independent-worker'));
-    await until(() => app!.state.tasks.length === 2);
-    assert.equal(backend.work.snapshot().tasks[1]?.goal, '不要丢失这份目标\n以及这些细节');
-
     factory.opened.find(item => item.id === task.sessionId)!.onEvent({ type: 'text', text: '已有实时输出' });
     await until(() => app!.state.preview(task.runId)?.text === '已有实时输出');
     await app.close();
@@ -591,7 +486,7 @@ test('TUI loads legacy records separately and preserves apply/undo without putti
     terminal.send('/deliveries');
     await until(() => screen(app!).includes('历史改动'));
     terminal.key('\r');
-    for (let i = 0; i < 3; i++) terminal.key('\x1b[B'); // info, continue, share, revision
+    terminal.key('\x1b[B'); // info, revision
     terminal.key('\r');
     await until(() => screen(app!).includes('应用到原项目'));
     terminal.key('\x1b[B'); terminal.key('\r');
@@ -600,7 +495,7 @@ test('TUI loads legacy records separately and preserves apply/undo without putti
     terminal.send('/deliveries');
     await until(() => screen(app!).includes('有已应用版本'));
     terminal.key('\r');
-    for (let i = 0; i < 3; i++) terminal.key('\x1b[B'); // info, continue, share, undo
+    terminal.key('\x1b[B'); // info, undo
     terminal.key('\r');
     await until(() => app!.state.notice.includes('文件操作已撤回'));
     assert.equal(readFileSync(join(config.workspace, 'note.txt'), 'utf8'), 'original');

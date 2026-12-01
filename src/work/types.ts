@@ -17,7 +17,6 @@ export interface SessionRecord {
   workspaceId?: string;
   createdAt: string;
   updatedAt?: string;
-  attentionSeenAt?: string;
   memoryProgress?: { through?: string; compactedThrough?: string; request?: string; forget?: string };
   companionVisible?: boolean;
 }
@@ -27,7 +26,18 @@ export type RunStatus = 'queued' | 'steered' | 'running' | 'returned' | 'failed'
 export type MessageMode = 'steer' | 'followUp';
 export interface MessageReceipt { runId: string; delivery: 'started' | 'steering' | 'queued'; }
 
+export interface TaskMessage {
+  taskId: string;
+  title: string;
+  text: string;
+  step?: number;
+  notes?: string[];
+  attachments?: string[];
+}
+
 export interface RunRecord {
+  /** Entry zero is the initial input; following entries correspond to directives. */
+  taskMessages?: (TaskMessage | null)[];
   id: string;
   sessionId: string;
   input: string;
@@ -87,7 +97,6 @@ export interface ScheduleRecord extends ScheduleInput {
   lastError?: string;
 }
 
-export interface AttentionState { id: 'ordinary-sessions'; enabled: boolean; nextCheckAt: number; }
 
 export interface WorkEvent {
   seq: number;

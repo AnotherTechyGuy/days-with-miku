@@ -3,10 +3,6 @@ import type { WorkService } from '../work/index.js';
 export { companionRole, companionToolGuide, loadCompanionPrompt } from './prompt.js';
 export { PersonalNotes, reflectionPrompt, handoffPrompt, handoffInput, ownTimePrompt } from './memory.js';
 
-export const sessionAttentionPrompt = `这是普通 session 的低频关注检查，不是用户的新消息，也不是新的执行授权。候选只含一段时间未更新的主题线索；一轮结束或长时间没有消息，不代表用户工作已经结束，用户可能仍在阅读、思考或忙别的事情。
-结合主对话已有背景，只对相关线索用 session_history 查看最近三轮用户原话、插话与最终答复。需要前情再向前翻；核实工具执行或报错时才查看 trace。可以忽略无关或不值得打扰的内容，不催进度，不把记录自动当作长期记忆，不主动续跑用户的 session。
-仅在有具体价值时自然地提起，不输出检查报告。如果没有值得向用户说的内容，只回复 NO_REPLY。自己的委托 worker 由正常工作通知处理，不受这项低频检查限制。`;
-
 /** What the desktop attaches when the user speaks about an open task: a quoted step and inline annotations. */
 export interface MessageContext { taskId: string; step?: number; notes?: string[]; }
 
@@ -74,10 +70,6 @@ export function companionTools(work: WorkService): AppTool[] {
       },
     },
     {
-      name: 'session_list', description: '列出普通工作会话的主题、目录和标识。',
-      parameters: schema({}), execute: async () => work.listUserSessions(),
-    },
-    {
       name: 'session_history', description: '读取会话记录。普通会话默认显示最近三轮，可向前翻阅或查看执行细节。',
       parameters: schema({ sessionId: text, view: { type: 'string', enum: ['conversation', 'trace'], description: '普通会话默认 conversation，worker 默认 trace。' }, before: { ...text, description: '使用上次返回的 nextBefore 向前翻页。' },
         offset: { type: 'integer', minimum: 0, description: 'trace 起始字符位置。' }, limit: { type: 'integer', minimum: 1, maximum: 32000, description: '本页 trace 字符数。' } }, ['sessionId']),
@@ -118,19 +110,6 @@ export function companionTools(work: WorkService): AppTool[] {
         if (args.action !== 'pause' && args.action !== 'resume' && args.action !== 'remove') throw new Error('未知定时操作');
         work.controlSchedule(string(args, 'id'), args.action);
         return { ok: true };
-      },
-    },
-    {
-      name: 'session_attention',
-      description: '按用户要求查看或调整普通工作会话的低频关注设置。',
-      parameters: schema({ enabled: { type: 'boolean', description: '省略时查看全局设置。' }, sessionId: { ...text, description: '指定时只调整该普通会话的可见性。' } }, []),
-      execute: async args => {
-        if (args.enabled === undefined) return work.getAttention();
-        if (typeof args.enabled !== 'boolean') throw new Error('enabled 必须是布尔值');
-        if (args.sessionId !== undefined) {
-          work.setSessionVisibility(string(args, 'sessionId'), args.enabled); return { ok: true };
-        }
-        return work.setAttention(args.enabled);
       },
     },
   ];

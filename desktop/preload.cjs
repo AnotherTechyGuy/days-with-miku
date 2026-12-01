@@ -7,13 +7,13 @@ const listen = (channel, callback) => {
   return () => ipcRenderer.removeListener(channel, handler);
 };
 
-contextBridge.exposeInMainWorld('miku', {
+if (process.isMainFrame && location.href === 'miku://app/web/index.html') contextBridge.exposeInMainWorld('miku', {
   request: (path, body) => ipcRenderer.invoke('api:request', path, body),
   onEvent: callback => listen('api:event', callback),
   onConnection: callback => listen('api:connection', callback),
   music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose') },
   files: { pick: () => ipcRenderer.invoke('files:pick'), capture: rect => ipcRenderer.invoke('files:capture', rect) },
-  preview: { allow: paths => ipcRenderer.invoke('preview:allow', paths) },
+  preview: { open: (taskId, file) => ipcRenderer.invoke('preview:open', taskId, file), close: url => ipcRenderer.invoke('preview:close', url) },
   shell: { open: target => ipcRenderer.invoke('shell:open', target), show: target => ipcRenderer.invoke('shell:show', target) },
   app: { info: () => ipcRenderer.invoke('app:info') },
   prefs: { get: () => ipcRenderer.invoke('prefs:get'), set: value => ipcRenderer.invoke('prefs:set', value) },

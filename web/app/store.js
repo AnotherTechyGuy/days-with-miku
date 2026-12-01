@@ -1,24 +1,29 @@
 // Frontend copy of backend facts: one snapshot, then events. Display-only derivations live here.
 // Facts always come from the backend; nothing here is persisted.
 
-const live = new Set(['queued', 'steered', 'running']);
+const live = new Set(['queued', 'running']);
 
-export function createStore() {
+export function createStore(updateRunPreview) {
   const state = {
     connected: false, companionId: '', storageError: '',
     sessions: new Map(), runs: new Map(), tasks: new Map(), previews: new Map(), interactions: new Map(),
-    // Live tool steps per worker session, appended from events since the page opened.
-    tools: new Map(),
+    seq: 0,
   };
   const listeners = new Set();
   let queued = false;
-  const notify = () => {
+  let changes = [];
+  const notify = event => {
+    if (event) changes.push(event);
     if (queued) return;
     queued = true;
-    queueMicrotask(() => { queued = false; for (const fn of listeners) fn(state); });
+    queueMicrotask(() => {
+      const events = changes; changes = []; queued = false;
+      for (const fn of listeners) fn(state, events);
+    });
   };
 
   function snapshot(s) {
+    state.seq = s.seq;
     state.companionId = s.companionId; state.storageError = s.storageError || '';
     state.sessions = new Map(s.sessions.map(x => [x.id, x]));
     state.runs = new Map(s.runs.map(x => [x.id, x]));
@@ -27,38 +32,24 @@ export function createStore() {
     state.interactions = new Map((s.interactions || []).map(x => [x.request.id, x]));
   }
 
-  function preview(e) {
-    const current = state.previews.get(e.runId) || { runId: e.runId, text: '' };
-    const next = { ...current };
-    if (e.type === 'next-reply') { next.text = ''; delete next.after; }
-    else if (e.type === 'text') { if (e.after !== undefined) next.after = e.after; next.text += e.text || ''; }
-    else if (e.type === 'status') next.activity = e.text;
-    else if (e.type === 'tool-start') { next.tool = e.name; next.toolDetail = e.detail; }
-    else if (e.type === 'tool-end' && next.tool === e.name) next.tool = undefined;
-    state.previews.set(e.runId, next);
-  }
-
   function apply(e) {
-    if (e.type === 'snapshot') { snapshot(e); return notify(); }
+    if (e.type === 'snapshot') { snapshot(e); return notify(e); }
+    if (e.seq <= state.seq) return;
+    state.seq = e.seq;
+    if (e.storageError) state.storageError = e.storageError;
     if (e.session) state.sessions.set(e.session.id, e.session);
     if (e.run) {
       state.runs.set(e.run.id, e.run);
       if (!live.has(e.run.status)) state.previews.delete(e.run.id);
     }
     if (e.task) state.tasks.set(e.task.id, e.task);
-    if (['text', 'next-reply', 'tool-start', 'tool-end', 'status'].includes(e.type) && e.runId) preview(e);
-    if (e.type === 'tool-start' || e.type === 'tool-end') {
-      const list = state.tools.get(e.sessionId) || [];
-      if (e.type === 'tool-start') list.push({ tool: e.name, detail: e.detail || '', running: true });
-      else {
-        const step = list.findLast(item => item.tool === e.name && item.running);
-        if (step) { step.running = false; step.isError = !!e.isError; if (e.text) step.output = e.text.slice(0, 2000); }
-      }
-      state.tools.set(e.sessionId, list);
+    if (e.runId) {
+      const preview = updateRunPreview(state.previews.get(e.runId), e);
+      if (preview) state.previews.set(e.runId, preview);
     }
     if (e.type === 'interaction') state.interactions.set(e.interaction.id, { sessionId: e.sessionId, request: e.interaction });
     if (e.type === 'interaction-end') state.interactions.delete(e.id);
-    notify();
+    notify(e);
   }
 
   const runOf = id => state.runs.get(id);
@@ -68,7 +59,7 @@ export function createStore() {
     apply,
     setConnected(value) { state.connected = value; notify(); },
     companionRuns() {
-      return [...state.runs.values()].filter(run => run.sessionId === state.companionId)
+      return [...state.runs.values()].filter(run => run.sessionId === state.companionId && run.status !== 'steered')
         .sort((a, b) => a.startedAt < b.startedAt ? -1 : 1);
     },
     /** Delegated work, newest first, with its latest run. */

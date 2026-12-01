@@ -54,7 +54,7 @@ export function createAnnotator({ chat, desktop }) {
         else canvas.insertAdjacentHTML('beforeend', `<div class="mark" style="left:${n.r.x - 3}px;top:${n.r.y - 3}px;width:${n.r.w + 6}px;height:${n.r.h + 6}px"></div>`);
         const px = Math.min(n.r.x + n.r.w + 4, canvas.clientWidth - 26), py = Math.max(n.r.y - 10, 4);
         canvas.insertAdjacentHTML('beforeend', `<span class="pin" style="left:${px}px;top:${py}px">${i + 1}</span>`);
-        if (n !== editor?.note) canvas.insertAdjacentHTML('beforeend', `<div class="cm saved" data-note="${i}" style="left:${Math.max(4, Math.min(px + 1.9 * rem, canvas.clientWidth - 14 * rem))}px;top:${py - 2}px"><i>${i + 1}</i><span>${esc(n.text || '（没写说明）')}</span></div>`);
+        if (n !== editor?.note) canvas.insertAdjacentHTML('beforeend', `<div class="cm saved" data-note="${i}" style="left:${Math.max(4, Math.min(px + 1.9 * rem, canvas.clientWidth - 20 * rem - 4))}px;top:${py - 2}px"><i>${i + 1}</i><span>${esc(n.text || '（没写说明）')}</span></div>`);
       });
     }
     function openEditor(note, fresh) {
@@ -85,68 +85,39 @@ export function createAnnotator({ chat, desktop }) {
         draft.notes.pop(); restoreText();
         editor?.el.remove(); editor = null; draw(); void sync(); return;
       }
-      canvas.classList.remove('mode-' + tool); tool = next; canvas.classList.add('mode-' + tool);
+      canvas.classList.remove('mode-' + tool); tool = tool === next ? 'browse' : next; canvas.classList.add('mode-' + tool);
+      restoreText();
       canvas.querySelectorAll('.tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
       hl?.remove(); hl = null;
     }
     canvas.querySelector('.tools').addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (b) setTool(b.dataset.tool); });
     canvas.addEventListener('click', e => { const s = e.target.closest('.cm.saved'); if (s) openEditor(draft.notes[+s.dataset.note], false); });
 
-    // Elements inside the result page (same origin through the desktop protocol).
-    const selector = el => {
-      const name = el.tagName.toLowerCase();
-      return el.id ? `${name}#${el.id}` : el.classList.length ? `${name}.${[...el.classList].slice(0, 2).join('.')}` : name;
-    };
-    const rectOf = el => { const r = el.getBoundingClientRect(), o = offset(); return { x: r.left + o.x, y: r.top + o.y, w: r.width, h: r.height }; };
-    // Keep DOM nodes local to this view. Text edits in a draft can be reapplied after reopening.
-    const originals = new Map();
     function restoreText() {
-      const doc = frame?.contentDocument;
-      if (!doc) return;
-      for (const [selector, text] of originals) {
-        const node = doc.querySelector(selector);
-        if (node) node.textContent = text;
-      }
-      for (const note of draft.notes) if (note.target) {
-        const node = doc.querySelector(note.target);
-        if (node) { if (!originals.has(note.target)) originals.set(note.target, node.textContent); node.textContent = note.to; }
+      if (!frame?.src) return;
+      frame.contentWindow?.postMessage({ kind: 'annotation', tool,
+        edits: draft.notes.filter(n => n.target).map(({ target, to }) => ({ target, to })) }, new URL(frame.src).origin);
+    }
+    function receive(event) {
+      if (!frame?.src || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) return;
+      const data = event.data, r = data?.r;
+      if (!r || ![r.x, r.y, r.w, r.h].every(Number.isFinite) || typeof data.sel !== 'string') return;
+      const o = offset(), rect = { x: r.x + o.x, y: r.y + o.y, w: r.w, h: r.h };
+      if (tool === 'select' && data.kind === 'hover') {
+        if (!hl) { hl = document.createElement('div'); hl.className = 'hl'; canvas.append(hl); }
+        Object.assign(hl.style, { left: rect.x - 3 + 'px', top: rect.y - 3 + 'px', width: rect.w + 6 + 'px', height: rect.h + 6 + 'px' });
+        hl.innerHTML = '<em>' + esc(data.sel) + '</em>';
+      } else if (tool === 'select' && data.kind === 'select') {
+        hl?.remove(); hl = null; openEditor({ sel: data.sel, r: rect, text: '' }, true);
+      } else if (tool === 'type' && data.kind === 'edit' && typeof data.to === 'string' && typeof data.target === 'string' && typeof data.from === 'string') {
+        draft.notes.push({ sel: data.sel, r: rect, text: '把「' + data.from + '」改成「' + data.to + '」', target: data.target, to: data.to });
+        draw(); sync();
       }
     }
-    frame?.addEventListener('load', () => {
-      originals.clear(); restoreText();
-      const doc = frame.contentDocument;
-      if (!doc) return;
-      doc.addEventListener('mousemove', e => {
-        if (tool !== 'select' || e.target === doc.documentElement || e.target === doc.body) { hl?.remove(); hl = null; return; }
-        const r = rectOf(e.target);
-        if (!hl) { hl = document.createElement('div'); hl.className = 'hl'; canvas.append(hl); }
-        Object.assign(hl.style, { left: r.x - 3 + 'px', top: r.y - 3 + 'px', width: r.w + 6 + 'px', height: r.h + 6 + 'px' });
-        hl.innerHTML = `<em>${esc(selector(e.target))}</em>`;
-      });
-      doc.addEventListener('click', e => {
-        if (tool === 'select') {
-          e.preventDefault(); e.stopPropagation();
-          hl?.remove(); hl = null;
-          openEditor({ sel: selector(e.target), r: rectOf(e.target), text: '' }, true);
-        } else if (tool === 'type') {
-          const el = e.target; if (el.isContentEditable) return;
-          e.preventDefault();
-          const from = el.textContent;
-          const chain = [];
-          for (let n = el; n && n !== doc.documentElement; n = n.parentElement) {
-            chain.unshift(':nth-child(' + ([...n.parentElement.children].indexOf(n) + 1) + ')');
-          }
-          const target = ['html', ...chain].join(' > ');
-          el.contentEditable = 'true'; el.focus();
-          el.addEventListener('blur', () => {
-            el.contentEditable = 'false';
-            const to = el.textContent.trim();
-            if (to && to !== from) { if (!originals.has(target)) originals.set(target, from); draft.notes.push({ sel: selector(el), r: rectOf(el), text: `把「${from.trim().slice(0, 40)}」改成「${to}」`, target, to }); draw(); void sync(); }
-            else el.textContent = from;
-          }, { once: true });
-        }
-      }, true);
-    });
+    if (frame) {
+      window.addEventListener('message', receive);
+      frame.addEventListener('load', restoreText);
+    }
 
     // Pen: freehand on the overlay; the note box opens where the stroke ends.
     let pts = null, path = null;
@@ -184,6 +155,7 @@ export function createAnnotator({ chat, desktop }) {
       delete draft.editor;
     }
     return () => {
+      window.removeEventListener('message', receive);
       draft.refresh = null;
       if (editor) {
         draft.editor = { note: editor.note, text: editor.el.querySelector('textarea').value };

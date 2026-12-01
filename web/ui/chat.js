@@ -6,7 +6,13 @@ const icon = id => `<svg class="i"><use href="#${id}"/></svg>`;
 const failed = { failed: '这一轮没有完成', stopped: '已停止', interrupted: '后台重启，这一轮被中断' };
 
 // A message sent about a task is stored as the companion's input; show only what the user said.
-export function userWords(input) {
+export function userWords(input, message) {
+  if (message) {
+    const step = message.step === undefined ? '' : ' · 第 ' + (message.step + 1) + ' 步';
+    const notes = message.notes?.length ? ' · ' + message.notes.length + ' 条批注' : '';
+    return { text: message.text, ref: '关于 <b>' + esc(message.title) + '</b>' + step + notes };
+  }
+  // Older histories stored the task context only in the model input.
   if (!input.startsWith('（用户在看后台任务「')) return { text: input };
   const title = /「(.+?)」/.exec(input)?.[1] ?? '';
   const step = /引用第 (\d+) 步/.exec(input)?.[1];
@@ -25,21 +31,22 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
   // ---- transcript ----
   function items(state) {
     const list = [];
+    const user = (key, input, context) => {
+      const words = userWords(input, context);
+      list.push({ key, me: true, html: `<div class="av you">我</div><div class="bub">${words.ref ? `<span class="rf">${words.ref}</span>` : ''}${esc(words.text || '（看一下这些批注）')}</div>` });
+    };
     const reply = (key, text, extra = '') => list.push({ key, her: true,
       html: `<div class="av"></div><div class="bub"><div class="sec say md">${markdown(text)}</div>${extra}</div>` });
     for (const run of store.companionRuns()) {
       const preview = store.preview(run.id);
       const liveRun = store.isLive(run);
       const outreachLike = run.source === 'review';
-      if (run.source === 'user') {
-        const words = userWords(run.input);
-        list.push({ key: run.id + '/in', html: `<div class="av you">我</div><div class="bub">${words.ref ? `<span class="rf">${words.ref}</span>` : ''}${esc(words.text || '（看一下这些批注）')}</div>`, me: true });
-      }
+      if (run.source === 'user') user(run.id + '/in', run.input, run.taskMessages?.[0]);
       const text = liveRun ? (outreachLike ? '' : preview?.text) : run.result;
       const after = Math.min(preview?.after ?? run.replyAfter ?? run.directives.length, run.directives.length);
       const cards = run.taskIds?.length ? taskCards(run.taskIds) : '';
       for (let i = 0; i <= run.directives.length; i++) {
-        if (i) list.push({ key: `${run.id}/d${i}`, me: true, html: `<div class="av you">我</div><div class="bub">${esc(userWords(run.directives[i - 1]).text)}</div>` });
+        if (i) user(`${run.id}/d${i}`, run.directives[i - 1], run.taskMessages?.[i]);
         run.earlierReplies?.forEach((item, n) => { if (Math.min(item.after, run.directives.length) === i) reply(`${run.id}/e${n}`, item.text); });
         if (after === i && text && !/^\s*NO_REPLY\s*$/.test(text)) reply(run.id + '/out', text, cards);
       }
@@ -51,6 +58,7 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
       const failure = run.error || failed[run.status];
       if (failure && run.source !== 'review') list.push({ key: run.id + '/err', sys: true, html: esc(run.error ? '出错了：' + run.error : failure) });
     }
+    if (state.storageError) list.push({ key: 'storage-error', sys: true, html: esc(state.storageError) });
     for (const [id, { sessionId, request }] of state.interactions) list.push({ key: 'ask/' + id, sys: true, ask: { id, sessionId, request } });
     return list;
   }

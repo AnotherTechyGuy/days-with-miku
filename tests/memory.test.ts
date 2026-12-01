@@ -225,9 +225,7 @@ test('outreach starts from a blank session, ignores viewing and running workers,
     work.startBackground();
     work.startBackground();
     const worker = work.delegate('work','still running',tmp.dir('project'));
-    const ordinary = work.createSession('user','ordinary',tmp.root);
     t.mock.timers.tick(30 * minute - 1);
-    work.setViewing('terminal',ordinary.id);
     assert.equal(spoken(),0);
     t.mock.timers.tick(1); await flush();
     assert.equal(spoken(),1);

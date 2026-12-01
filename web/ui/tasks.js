@@ -14,7 +14,7 @@ const isPage = path => ['html', 'htm'].includes(extOf(path));
 const isImage = path => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(extOf(path));
 const isDoc = path => ['md', 'markdown', 'txt'].includes(extOf(path));
 const absolute = (cwd, path) => /^([a-z]:[\\/]|\/)/i.test(path) ? path : `${cwd.replace(/[\\/]$/, '')}\\${path}`;
-const localUrl = path => '/local/' + path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/');
+
 
 export function rowHtml(task, preview) {
   const status = task.run.status, running = live.has(status);
@@ -67,8 +67,8 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
   return {
     child: true,
     render(el, { id }, nav) {
-      let steps = { steps: [], changes: [] }, signal = -1, loaded = false, mode = null, selectedPath, expanded = false, closed = false, request = 0;
-      let detachAnnotation;
+      let steps = { steps: [], changes: [] }, loaded = false, mode = null, selectedPath, expanded = false, closed = false, request = 0;
+      let detachAnnotation, displayedRun;
       const fetchSteps = async () => {
         const current = ++request;
         try {
@@ -102,7 +102,8 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
           const wb = el.querySelector('.wb'); if (atEnd) wb.scrollTop = wb.scrollHeight;
           mode = 'running'; return;
         }
-        if (mode === 'result' && el.querySelector('[data-result]')) return;
+        if (mode === 'result' && displayedRun === task.runId && el.querySelector('[data-result]')) return;
+        displayedRun = task.runId;
         mode = 'result';
         detachAnnotation?.(); detachAnnotation = null;
         const openers = `<button class="ib" data-file-open="folder" data-tip="打开文件夹">${icon('folder')}</button>`;
@@ -115,15 +116,20 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
         const right = (lead ? `<button class="ib" data-file-open="lead" data-tip="用系统程序打开">${icon('ext')}</button>` : '') + openers;
         let body = '';
         if (lead && (isPage(lead.path) || isImage(lead.path))) body = `<div class="canvas" data-result>${isPage(lead.path)
-          ? `<iframe class="page-frame" data-src="${localUrl(lead.abs)}"></iframe>` : `<img class="page-img" data-src="${localUrl(lead.abs)}" alt="">`}</div>`;
+          ? `<iframe class="page-frame" title="网页成果" sandbox="allow-scripts allow-same-origin"></iframe>` : `<img class="page-img" alt="">`}</div>`;
         else if (lead && isDoc(lead.path) && lead.kind === 'write') body = `<div class="wb" data-result><div class="doc">${markdown(lead.content || '')}</div></div>`;
         else body = `<div class="wb" data-result>${task.run.result ? `<div class="doc">${markdown(task.run.result)}</div>` : ''}${lead ? diffHtml(lead) : ''}${status !== 'returned' ? `<p class="stopped-note">${esc(task.run.error || '这件事停在了这里。要接着做，跟她说一声。')}</p>` : ''}</div>`;
         el.innerHTML = header({ title: task.title, back: true, right }) + picker + body;
         const canvas = el.querySelector('.canvas');
         if (canvas) {
-          detachAnnotation = annotate(canvas, task, lead.path);
-          const media = canvas.querySelector('[data-src]');
-          desktop.preview.allow([lead.abs]).then(() => { media.src = media.dataset.src; });
+          const detach = annotate(canvas, task, lead.path);
+          const media = canvas.querySelector('iframe, img');
+          let previewUrl;
+          detachAnnotation = () => { detach(); if (previewUrl) void desktop.preview.close(previewUrl); };
+          desktop.preview.open(task.id, lead.path).then(url => {
+            if (closed || !canvas.isConnected) return desktop.preview.close(url);
+            previewUrl = url; media.src = url;
+          }).catch(error => { if (canvas.isConnected) chat.system(error.message); });
         }
         el.lead = lead; el.cwd = session?.cwd;
       }
@@ -182,14 +188,14 @@ export function taskPanel({ store, api, desktop, chat, annotate }) {
       if (!chat.context() || chat.context().taskId !== id) chat.setContext({ taskId: id });
       draw();
       fetchSteps();
-      const stop = store.subscribe(() => {
+      const stop = store.subscribe((_state, events) => {
         const task = store.task(id);
-        const count = store.state.tools.get(task?.sessionId)?.length ?? 0;
+        const changed = events.some(e => e.type === 'snapshot' || (e.sessionId === task?.sessionId && e.type === 'tool-end'));
         const finished = task && !live.has(task.run.status);
-        const ended = finished && mode === 'running';
-        if (ended) { loaded = false; draw(); }
-        if (ended || count !== signal) { signal = count; void fetchSteps(); }
-        else if (mode === 'running') draw();
+        const ended = finished && (mode === 'running' || displayedRun !== task.runId);
+        if (ended) { mode = null; loaded = false; draw(); }
+        if (ended || changed) void fetchSteps();
+        if (task && (!finished || mode === 'running')) draw();
       });
       return () => { closed = true; detachAnnotation?.(); chat.viewTask(null); stop(); el.onclick = el.onmouseup = el.onchange = null; if (chat.context()?.taskId === id && !chat.context().annotation?.notes.length) chat.setContext(null); };
     },

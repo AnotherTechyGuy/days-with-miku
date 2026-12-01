@@ -9,6 +9,9 @@ Miku_V4.zip
 node_modules/
 dist/
 coverage/
+__pycache__/
+*.pyc
+/.claude/launch.json
 *.tsbuildinfo
 
 # Local agent state, workspaces and transcripts
@@ -28,6 +31,7 @@ coverage/
 .env
 .env.*
 !.env.example
+model-key
 api-key
 api-key.*
 auth.json

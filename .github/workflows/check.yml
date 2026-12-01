@@ -15,3 +15,6 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - name: Verify locked scene files and play the action transitions
+        run: npm run scene:check
+      - run: npm run desktop:check

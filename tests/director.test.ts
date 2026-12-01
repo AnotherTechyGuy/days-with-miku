@@ -17,6 +17,14 @@ test('every exit the director picks is a legal exit of the current loop', () => 
   }
 });
 
+test('choosing music owns the CRT shot until the picker closes', () => {
+  const director = new Director();
+  const music = { ...base, now: 0, choosingMusic: true };
+  assert.equal(director.step(music, ready('typing', 'phone')).shot, 'crt');
+  assert.equal(director.step(music, ready('typing', 'crt')).shot, undefined);
+  assert.equal(director.step({ ...music, choosingMusic: false }, ready('typing', 'crt')).shot, 'main');
+});
+
 test('a user message picks up the phone with the close-up; quiet chat puts it down', () => {
   const d = new Director({ random: () => .5 });
   let out = d.step({ ...base, now: 0 }, ready('seated-idle'));

@@ -226,7 +226,7 @@ body.panel-open .chat{width:28rem}
 
 /* inline comments */
 .cm{position:absolute;z-index:5;background:#1b2036;color:var(--ink);border-radius:.6rem;box-shadow:0 0 0 1px rgba(241,232,214,.4),0 .8rem 1.6rem rgba(0,0,0,.35);font-size:.95rem}
-.cm.saved{display:flex;align-items:center;gap:.5rem;padding:.35rem .75rem .35rem .4rem;white-space:nowrap;max-width:20rem;cursor:pointer}
+.cm.saved{display:flex;align-items:center;gap:.5rem;padding:.35rem .75rem .35rem .4rem;white-space:nowrap;max-width:min(20rem,calc(100% - 8px));cursor:pointer}
 .cm.saved span{overflow:hidden;text-overflow:ellipsis}
 .cm.saved i{font-style:normal;width:1.4rem;height:1.4rem;border-radius:50%;background:var(--amber);color:#2a1d08;font-size:.8rem;display:flex;align-items:center;justify-content:center;flex:none}
 .cm.open{z-index:7;width:18rem;padding:.7rem .8rem;display:flex;flex-direction:column;gap:.55rem}
