@@ -1,24 +1,20 @@
 import * as T from 'three';
-import {actionRoutes, actionTitles, cameraPlayer, performancePlayer} from './performance.js';
 import {surfaceMaterial} from './materials.js';
 
 async function json(url) {
   const r=await fetch(url);
-  if (!r.ok) throw Error('缺少动作测试资源 '+url+'。请运行 scene:build-rehearsal。');
+  if (!r.ok) throw Error('缺少场景资源 '+url);
   return r.json();
 }
-function group(parent, pos) {
+export function group(parent, pos) {
   const node=new T.Group();parent.add(node);if(pos)node.position.copy(pos);return node;
 }
-export async function loadRehearsal(scene,gltf,textures,geometry,maxAnisotropy,shadowDepthRange) {
-  const {version}=await json('/performance/current.json');
-  if (!/^[a-f0-9]{64}$/.test(version)) throw Error('动作测试包版本无效');
-  const directory='/performance/'+version+'/';
+export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadowDepthRange,directory) {
   const [room,model,phone,meta,radio,radioMap,keyMap,glassMap,notification,messages,clothMap]=await Promise.all([
     gltf.loadAsync(directory+'surfaces.glb'),gltf.loadAsync(directory+'performer.glb'),
     gltf.loadAsync(directory+'phone.glb'),json(directory+'performance.json'),json(directory+'radio.json'),
     textures.loadAsync(directory+'radio.png'),textures.loadAsync(directory+'key-print.png'),
-    textures.loadAsync('/assets/crt-glass.png'),gltf.loadAsync(directory+'message-bubble.glb'),json('/message-response.json'),
+    textures.loadAsync(directory+'crt-glass.png'),gltf.loadAsync(directory+'message-bubble.glb'),json(new URL('./message-response.json',import.meta.url)),
     textures.loadAsync(directory+'greeting-cloth.png'),
   ]);
   const light={value:0}, mats=new Map(),maps=new Map();
@@ -125,7 +121,7 @@ export async function loadRehearsal(scene,gltf,textures,geometry,maxAnisotropy,s
     cloth.clothTime.value=T.MathUtils.lerp(lo[0],hi[0],t%1);
     cloth.clothWeight.value=frame?weight*T.MathUtils.lerp(lo[1],hi[1],t%1):0;
   }
-  return {model,meta,caps,ink,cloth,light,messages,popBubble,tickBubble,bubble,faceShadowFade,
+  return {model,meta,caps,ink,cloth,light,messages,popBubble,tickBubble,bubble,faceShadowFade,crt:tube,
     props:{phone:phone.scene,base,seat,hinge,phoneHinge,yawn:back,handheld,phonePivot,gamePivot,greeting}};
 }
 
@@ -157,99 +153,4 @@ export function matchFufuToRoom(surface) {
     color.setXYZ(i,color.getX(i)*exposure,color.getY(i)*exposure,color.getZ(i)*exposure);
   }
   color.needsUpdate=true;
-}
-
-export function rehearsalControls(camera,model,data,preset,renderer,draw,resume,restartFufu) {
-  const cam=cameraPlayer(camera,data.meta.cameras,data.light);
-  const showCamera=id=>{
-    cam.set(id);
-    for(const btn of document.querySelectorAll('[data-camera]'))btn.setAttribute('aria-pressed',String(btn.dataset.camera===id));
-  };
-  // The shared skeleton and skinned mesh travel with the swivel seat. The keyboard stays on the desk.
-  const player=performancePlayer(model,data.meta,preset,data.props,showCamera,data.messages,data.popBubble,data.tickBubble);
-  const actor=model.scene.getObjectByName('Miku_V4_arm');
-  if(!actor)throw Error('缺少人物骨架');
-  model.scene.updateMatrixWorld(true);
-  // Keep the binding root under the mixer. Apply the seat transform to its parent, not to the keys.
-  const actorMount=group(model.scene); actorMount.attach(actor);
-  const field=id=>document.getElementById(id);
-  const options=field('actor-options'), library=field('clip-library');
-  const timing=field('exit-timing'),timingByLoop=new Map();
-  timing.onchange=()=>timingByLoop.set(player.state().action,timing.value);
-  const phase=field('phase'),lastExit=field('last-exit'),reply=field('reply');
-  for(const [source,choices] of Object.entries(actionRoutes)){
-    const name=document.createElement('dt'),outgoing=document.createElement('dd');
-    name.textContent=actionTitles[source]+'循环';
-    const list=document.createElement('ul');
-    for(const edge of choices){
-      const item=document.createElement('li');item.textContent=edge.label;list.append(item);
-    }
-    outgoing.append(list);field('route-map').append(name,outgoing);
-  }
-  function refresh(){tick(0);draw();}
-  for(const b of library.querySelectorAll('[data-clip]'))b.onclick=()=>{
-    const key=b.dataset.clip;
-    if(data.meta.cameras[key])cam.replay(key);
-    else{
-      if(key==='fufu-idle')restartFufu();
-      else data.popBubble();
-      resume();
-    }
-    library.open=false;library.querySelector('summary').focus();
-    refresh();
-  };
-  for(const b of document.querySelectorAll('[data-camera]'))b.onclick=()=>{showCamera(b.dataset.camera);refresh();};
-  options.onclick=e=>{
-    const b=e.target.closest('button[data-edge]');
-    if(b && player.trigger(b.dataset.edge,timing.value==='random'))refresh();
-  };
-  field('cancel-exit').onclick=()=>{player.cancel();refresh();};
-  reply.onclick=()=>{player.toggleReply();refresh();};
-  field('follow').onchange=e=>player.setFollow(e.target.checked);
-  let lastStatus='',lastPhase='';
-  function tick(dt) {
-    player.tick(dt);cam.update(dt*30);
-    actorMount.position.copy(data.props.base.position);actorMount.quaternion.copy(data.props.seat.quaternion);
-    const s=player.state(),cameraTarget=cam.state().target;
-    const frame=Math.floor(s.frame+1e-7);
-    const phaseText=s.period?'第 '+Math.min(frame,s.period)+' / '+s.period+' 帧':'第 '+frame+' 帧';
-    if(phaseText!==lastPhase){phase.textContent=phaseText;lastPhase=phaseText;}
-    const status=[s.action,s.ready,s.reply,s.destination,s.pending,s.scheduled?.edge,s.scheduled?.frame,
-      s.lastExit?.edge,s.lastExit?.frame,s.lastExit?.responseFrame,cameraTarget].join('|');
-    if (lastStatus===status)return;
-    lastStatus=status;
-    const label=actionTitles[s.action]+(s.period?'循环':'');
-    field('action-state').textContent=s.pending?'来信 · 等待人物反应':s.action!==s.destination?
-      label+' → '+actionTitles[s.destination]:label;
-    const choices=actionRoutes[s.action]||[];
-    if(options.dataset.source!==s.action){
-      options.dataset.source=s.action;
-      timing.value=timingByLoop.get(s.action)||'now';
-      options.replaceChildren(...choices.map(edge=>{
-        const b=document.createElement('button');b.dataset.edge=edge.id;b.textContent=edge.label;return b;
-      }));
-    }
-    for(const b of options.children){
-      b.disabled=!s.ready;b.setAttribute('aria-pressed',String(b.dataset.edge===s.scheduled?.edge));
-    }
-    reply.hidden=s.action!=='phone-reading';reply.disabled=!s.ready;reply.setAttribute('aria-pressed',String(s.reply));
-    field('timing-row').hidden=!choices.length;
-    field('scheduled').textContent=s.scheduled?'已约第 '+s.scheduled.frame+' 帧 · '+s.scheduled.label:'';
-    field('cancel-exit').hidden=!s.scheduled;
-    lastExit.hidden=!s.lastExit;
-    if(s.lastExit){
-      const exit=s.lastExit;
-      const show=f=>Math.floor((f+1e-7)*10)/10;
-      lastExit.textContent='上次出口 · '+actionTitles[exit.source]+' 第 '+show(exit.frame)+' / '+exit.period+
-        ' 帧 → '+exit.label+(exit.responseFrame?'（人物反应第 '+show(exit.responseFrame)+' 帧）':'');
-    }
-    for(const b of document.querySelectorAll('[data-camera]'))b.setAttribute('aria-pressed',String(b.dataset.camera===cameraTarget));
-  }
-  showCamera('main');tick(0);
-  window.render_game_to_text=()=>JSON.stringify({...player.state(),camera:cam.state(),bubble:data.bubble.visible,drawCalls:renderer.info.render.calls});
-  window.advanceTime=ms=>{
-    for(let left=ms/1000;left>1e-7;left-=1/30)tick(Math.min(1/30,left));
-    draw();
-  };
-  return {tick, cameraMoving:cam.moving, moveCamera:dt=>cam.update(dt*30)};
 }

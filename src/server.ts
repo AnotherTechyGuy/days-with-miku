@@ -3,8 +3,8 @@ import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSyn
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, redactError, type AppConfig } from './config.js';
-import { companionTools, loadCompanionPrompt, sessionAttentionPrompt } from './companion/index.js';
+import { describeModel, loadConfig, modelFromSettings, redactError, saveModelConfig, type AppConfig, type ModelSettings } from './config.js';
+import { companionTools, contextMessage, loadCompanionPrompt, sessionAttentionPrompt, type MessageContext } from './companion/index.js';
 import { PiAccounts, PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
 import type { ConnectionInfo } from './protocol.js';
@@ -99,7 +99,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/deliveries') return json(response, 200, work.listWorkspaces());
       if (parts[0] === 'revisions' && parts[1] && parts[2] === 'diff') return json(response, 200, await work.revisionDiff(parts[1]));
       if (parts[0] === 'runs' && parts[1]) return json(response, 200, work.getRun(parts[1]));
+      if (parts[0] === 'tasks' && parts[1] && parts[2] === 'steps') return json(response, 200, await work.taskSteps(parts[1]));
       if (parts[0] === 'tasks' && parts[1]) return json(response, 200, work.taskResult(parts[1]));
+      if (url.pathname === '/persona') return json(response, 200, persona());
+      if (url.pathname === '/model-config') return json(response, 200, await modelSettings());
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'history') {
         const offset = Number(url.searchParams.get('offset') ?? 0);
         const limit = Number(url.searchParams.get('limit') ?? 16000);
@@ -187,7 +190,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         const id = text(input, 'sessionId', work.companionId);
         if (input.mode !== undefined && input.mode !== 'steer' && input.mode !== 'followUp') throw new Error('mode 必须为 steer 或 followUp');
         if (input.queuedRunId !== undefined && input.text !== undefined) throw new Error('引导已有消息时不要重复提交文本');
-        const message = input.queuedRunId === undefined ? text(input, 'text') : { queuedRunId: text(input, 'queuedRunId') };
+        const context = messageContext(input.context);
+        if (context && (id !== work.companionId || input.queuedRunId !== undefined)) throw new Error('任务上下文只能随发给 Miku 的新消息提交');
+        const message = input.queuedRunId !== undefined ? { queuedRunId: text(input, 'queuedRunId') }
+          : context ? await withContext(context, typeof input.text === 'string' ? input.text : '') : text(input, 'text');
         if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.some((item: unknown) => typeof item !== 'string'))) throw new Error('attachments 必须为文件路径列表');
         return json(response, 202, await work.send(id, message, input.mode, 'user', input.attachments));
       }
@@ -201,6 +207,23 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         return json(response, 202, { accepted: true, message: '已请求停止；最终状态以运行记录为准' });
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'resume') return json(response, 202, await work.resume(parts[1]));
+      if (url.pathname === '/model-config') {
+        // The running backend keeps its connection; the saved one applies after a restart.
+        const settings = input as unknown as ModelSettings;
+        if (!['preset', 'openai-compatible', 'anthropic-compatible'].includes(settings.kind)) throw new Error('未知的服务商类型');
+        if (settings.apiKey !== undefined && typeof settings.apiKey !== 'string') throw new Error('apiKey 必须为文本');
+        const saved = loadConfig(config.dataDir).model;
+        const model = modelFromSettings(saved, { ...settings, model: text(input, 'model') }, config.dataDir);
+        await factory.checkModel?.(model);
+        saveModelConfig(config.dataDir, model, settings.apiKey);
+        return json(response, 200, { ...(await modelSettings()), restartRequired: true });
+      }
+      if (url.pathname === '/persona') {
+        const custom = resolve(config.dataDir, 'persona.md');
+        if (input.reset === true) { if (existsSync(custom)) unlinkSync(custom); }
+        else writeFileSync(custom, text(input, 'text'), 'utf8');
+        return json(response, 200, persona());
+      }
       if (url.pathname === '/shutdown') {
         json(response, 202, { accepted: true });
         setImmediate(() => { void close(); });
@@ -208,6 +231,36 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       }
     }
     json(response, 404, { error: '接口不存在' });
+  }
+
+  async function modelSettings() {
+    const saved = loadConfig(config.dataDir).model;
+    const key = Boolean(saved.apiKeyEnv && process.env[saved.apiKeyEnv]) || Boolean(saved.apiKeyFile && existsSync(resolve(config.dataDir, saved.apiKeyFile)));
+    return { current: { ...describeModel(saved), hasKey: key }, running: describeModel(config.model), presets: await factory.getModelPresets?.() ?? [] };
+  }
+
+  // The running companion keeps the persona it started with; an edit applies from the next backend start.
+  function persona() {
+    const custom = resolve(config.dataDir, 'persona.md');
+    const path = existsSync(custom) ? custom : config.defaultPersonaPath;
+    return { text: readFileSync(path, 'utf8'), custom: existsSync(custom), active: config.personaPath === path };
+  }
+
+  function messageContext(value: unknown): MessageContext | undefined {
+    if (value === undefined) return undefined;
+    const input = value as Record<string, unknown>;
+    if (!input || typeof input !== 'object' || typeof input.taskId !== 'string') throw new Error('context.taskId 必须为文本');
+    if (input.step !== undefined && (!Number.isInteger(input.step) || (input.step as number) < 0)) throw new Error('context.step 必须为非负整数');
+    if (input.notes !== undefined && (!Array.isArray(input.notes) || input.notes.some(note => typeof note !== 'string'))) throw new Error('context.notes 必须为文本列表');
+    return { taskId: input.taskId, step: input.step as number | undefined, notes: input.notes as string[] | undefined };
+  }
+
+  async function withContext(context: MessageContext, said: string): Promise<string> {
+    const { task } = work.taskResult(context.taskId);
+    const step = context.step === undefined ? undefined : (await work.taskSteps(task.id)).steps[context.step];
+    if (context.step !== undefined && !step) throw new Error('引用的步骤不存在');
+    if (!said.trim() && context.step === undefined && !context.notes?.length) throw new Error('输入不能为空');
+    return contextMessage(task, context, said, step);
   }
 
   async function close(): Promise<void> {

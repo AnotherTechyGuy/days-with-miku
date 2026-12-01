@@ -19,6 +19,7 @@ export interface ModelConfig {
 export interface AppConfig {
   dataDir: string;
   personaPath: string;
+  defaultPersonaPath: string;
   model: ModelConfig;
   maxWorkers: number;
   skills?: { creation_nudge_interval: number };
@@ -83,7 +84,10 @@ export function loadConfig(dataDir?: string): AppConfig {
   return {
     dataDir,
     // Old workspace remains in the user's file but no longer chooses task cwd.
-    personaPath: resolve(installationDir, input.personaPath ?? 'personas/miku.md'),
+    // A persona edited in the desktop settings lives with the user's data, not in the installation.
+    personaPath: input.personaPath ? resolve(installationDir, input.personaPath)
+      : existsSync(resolve(dataDir, 'persona.md')) ? resolve(dataDir, 'persona.md') : resolve(installationDir, 'personas/miku.md'),
+    defaultPersonaPath: resolve(installationDir, 'personas/miku.md'),
     model: { provider: '', model: '', ...model },
     maxWorkers, skills: { creation_nudge_interval: interval }, auxiliary: { background_review: { enabled: background, provider: typeof review.provider === 'string' ? review.provider.trim() : undefined, model: typeof review.model === 'string' ? review.model.trim() : undefined, max_input_tokens: integer(review.max_input_tokens) } },
   };
@@ -104,4 +108,41 @@ export function redactError(error: unknown, config: AppConfig): string {
   try { key = readApiKey(config); } catch { /* A missing/unreadable credential must not mask the original error. */ }
   if (key) text = text.split(key).join('[redacted]');
   return text.replace(/(Bearer\s+)\S+/gi, '$1[redacted]');
+}
+
+/** What the desktop settings edit: one connection, either a Pi preset provider or a compatible endpoint. */
+export interface ModelSettings {
+  kind: 'preset' | 'openai-compatible' | 'anthropic-compatible';
+  provider?: string; model: string; baseUrl?: string; apiKey?: string;
+}
+const compatible = { 'openai-compatible': 'openai-completions', 'anthropic-compatible': 'anthropic-messages' } as const;
+
+export function describeModel(model: ModelConfig): Omit<ModelSettings, 'apiKey'> {
+  const kind = model.baseUrl ? (model.api === 'anthropic-messages' ? 'anthropic-compatible' : 'openai-compatible') : 'preset';
+  return { kind, provider: kind === 'preset' ? model.provider : undefined, model: model.model, baseUrl: model.baseUrl };
+}
+
+/** The model section that settings would write; existing key sources are kept unless a new key is given. */
+export function modelFromSettings(previous: ModelConfig, input: ModelSettings, dataDir: string): ModelConfig {
+  if (!input.model.trim()) throw new Error('请填写模型名');
+  const keep = input.apiKey ? { apiKeyFile: resolve(dataDir, 'model-key') }
+    : { ...(previous.apiKeyFile && { apiKeyFile: previous.apiKeyFile }), ...(previous.apiKeyEnv && { apiKeyEnv: previous.apiKeyEnv }) };
+  // Capabilities written for the same model stay with it.
+  const same = previous.model === input.model.trim()
+    ? Object.fromEntries((['contextWindow', 'maxTokens', 'input', 'reasoning'] as const).filter(key => previous[key] !== undefined).map(key => [key, previous[key]])) : {};
+  if (input.kind === 'preset') {
+    if (!input.provider) throw new Error('请选择服务商');
+    return { provider: input.provider, model: input.model.trim(), ...keep, ...same };
+  }
+  const url = new URL(input.baseUrl ?? '');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('接口地址必须是不含凭据的 http(s) 地址');
+  return { provider: input.kind, model: input.model.trim(), baseUrl: url.toString().replace(/\/$/, ''), api: compatible[input.kind], ...keep, ...same };
+}
+
+/** Write the model section of config.json, and the key file when a new key is given. Other settings are kept. */
+export function saveModelConfig(dataDir: string, model: ModelConfig, apiKey?: string): void {
+  const path = resolve(dataDir, 'config.json');
+  const input = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+  if (apiKey) writeFileSync(resolve(dataDir, 'model-key'), apiKey.trim() + '\n', { mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ ...input, model }, null, 2) + '\n');
 }

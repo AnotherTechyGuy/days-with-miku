@@ -1,5 +1,5 @@
 // One recording for the standalone preview and the room display.
-const powershellRecording = (() => {
+export const powershellRecording = (() => {
   const sessions = [
     {
       "command": "Get-ChildItem .\\scene, .\\scripts -File | ft LastWriteTime, Length, FullName",

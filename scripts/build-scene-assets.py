@@ -1,87 +1,59 @@
-"""Build and check a fresh local Three.js release before switching the application lock."""
+"""Build the four-camera scene bundle from the art library and switch the application lock to it."""
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-ART = ROOT / "animation"
-OUTPUT = ROOT / "scene-assets"
-EXPORTER = ROOT / "scripts/export-three-scene.py"
-SOURCE_FILES = [
-    ART / "scene/dayswithmiku.blend",
-    ART / "scene/media/night-circuit.mp4",
-    ART / "scene/media/crt-glass.png",
-    ART / "characters/miku.blend",
-    ART / "characters/source.json",
-    ART / "actions/typing.blend",
-    ART / "actions/fufu-idle.blend",
-    ART / "tools/export-fufu-idle.py",
-    ART / "transitions.json",
-    EXPORTER,
-]
+root = Path(__file__).resolve().parents[1]
+art = root / "animation"
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("--blender", required=True, help="Goo Blender 5.2.1 executable")
+args.add_argument("--archive", required=True, type=Path, help="Original Miku_V4.zip")
+args.add_argument("--work", type=Path, help="Retain intermediate captures for inspection")
+SCRIPTS = ("export-performance.py", "export-test-phone.py", "capture-room-surfaces.py", "capture-exterior.py",
+           "bake-room-atlas.py", "pack-performance.py", "export-message-bubble.py", "export-three-scene.py")
+sources = [art / "scene/dayswithmiku.blend", art / "scene/media/crt-glass.png", art / "props/phone.blend",
+           art / "characters/miku.blend", art / "characters/source.json", art / "transitions.json",
+           art / "phone-sequence.json", art / "library.lock.json", art / "tools/export-fufu-idle.py"]
+sources.extend(art / path for path in json.loads((art / "library.lock.json").read_text("utf8")) if path.startswith("actions/"))
+sources.extend(root / "scripts" / name for name in SCRIPTS)
 
 
 def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    data = path.read_bytes()
+    # A Git checkout may use CRLF on Windows. Source identity uses LF.
+    return hashlib.sha256(data.replace(b"\r\n", b"\n") if path.suffix in {".py", ".json"} else data).hexdigest()
 
 
-def source_versions():
-    versions = {}
-    for path in SOURCE_FILES:
-        if path.suffix in {".py", ".json"}:
-            # A Git checkout may use CRLF on Windows. Source identity uses LF.
-            sha = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-        else:
-            sha = digest(path)
-        versions[path.relative_to(ROOT).as_posix()] = sha
-    return versions
+def inputs():
+    return {p.relative_to(root).as_posix(): digest(p) for p in sorted(set(sources))}
 
 
 def art_revision():
-    if not (ART / ".git").exists() or not shutil.which("git"):
+    if not (art / ".git").exists() or not shutil.which("git"):
         return None
-    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=ART)
-    if status.strip():
+    if subprocess.check_output(["git", "status", "--porcelain"], cwd=art).strip():
         return None
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ART, text=True).strip()
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=art, text=True).strip()
 
 
-def reuse_room_for_fufu(inputs, package):
-    lock_path = ROOT / "scene-assets.lock.json"
-    if not lock_path.exists():
-        return False
-    lock = json.loads(lock_path.read_text("utf8"))
-    previous = lock["sources"]
-    changed = {key for key in inputs.keys() | previous.keys() if inputs.get(key) != previous.get(key)}
-    if not changed or changed - {"animation/actions/fufu-idle.blend", "animation/tools/export-fufu-idle.py"}:
-        return False
-    if "fufu-idle.glb" not in lock["files"] or not (OUTPUT / lock["bundle"]).is_dir():
-        return False
-    # Validate the content-addressed package before carrying its room and performer forward.
-    check = "import {sceneAssets} from './scripts/scene-assets.mjs'; console.log(await sceneAssets());"
-    result = subprocess.run(["node", "--input-type=module", "-e", check], cwd=ROOT,
-                            capture_output=True, text=True)
-    if result.returncode or Path(result.stdout.strip()) != OUTPUT / lock["bundle"]:
-        return False
-    for name in lock["files"]:
-        if name != "fufu-idle.glb":
-            dest = package / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(OUTPUT / lock["bundle"] / name, dest)
-    return True
+def blender(opt, source, script, *rest):
+    command = [opt.blender, "-b", "--disable-autoexec"]
+    command.extend([str(art / source)] if source else ["--factory-startup"])
+    subprocess.run([*command, "--python-exit-code", "19", "-P", str(script), "--", *map(str, rest)], cwd=root, check=True)
 
 
-def export_room_and_performer(blender, archive, original, work, package):
-    # Extract the chosen costume under staging, retaining its relative texture paths.
+def extract_textures(archive, work):
+    original = json.loads((art / "characters/source.json").read_text("utf8"))
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != original["sha256"]:
+        raise ValueError("Miku archive differs from animation/characters/source.json")
+    model = Path(original["model"])
     with ZipFile(archive, metadata_encoding="cp932") as source:
-        model = Path(original["model"])
         for member in source.infolist():
             relative = Path(member.filename)
             if relative.is_relative_to(model.parent) and not member.is_dir():
@@ -91,64 +63,71 @@ def export_room_and_performer(blender, archive, original, work, package):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with source.open(member) as src, dest.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
-    textures = work / "original" / model.parent
-    for source_file, mode in [(SOURCE_FILES[0], "room"), (ART / "actions/typing.blend", "performer")]:
-        subprocess.run([blender, "-b", "--disable-autoexec", str(source_file), "--python-exit-code",
-                        "19", "-P", str(EXPORTER), "--", mode, str(textures), str(package)], check=True)
-    subprocess.run(["node", str(ROOT / "scripts/check-three-motion.mjs"), str(package / "typing.glb")],
-                   cwd=ROOT, check=True)
+    return work / "original" / model.parent
 
 
-def build(blender, archive):
-    inputs = source_versions()
-    revision = art_revision()
-    original = json.loads((ART / "characters/source.json").read_text("utf8"))
-    if digest(archive) != original["sha256"]:
-        raise ValueError("Miku archive differs from animation/characters/source.json")
-    OUTPUT.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
-        work = Path(temp)
-        package = work / "package"
-        package.mkdir()
-        if not reuse_room_for_fufu(inputs, package):
-            export_room_and_performer(blender, archive, original, work, package)
-        subprocess.run([blender, "-b", "--disable-autoexec", str(ART / "actions/fufu-idle.blend"),
-                        "--python-exit-code", "19", "-P", str(ART / "tools/export-fufu-idle.py"),
-                        "--", str(package / "fufu-idle.glb")], check=True)
-        shutil.copyfile(ART / "transitions.json", package / "transitions.json")
-        room = json.loads((package / "room.json").read_text("utf8"))
-        arcade = room["arcadeScreen"]
-        media_names = (arcade["video"], arcade["glass"]) if arcade else ("night-circuit.mp4", "crt-glass.png")
-        for name in media_names:
-            media = ART / "scene/media" / name
-            if media not in SOURCE_FILES or Path(name).name != name:
-                raise ValueError(f"Unregistered CRT asset: {name}")
-            shutil.copyfile(media, package / name)
-        if room["sha256"] != inputs["animation/scene/dayswithmiku.blend"] or inputs != source_versions():
-            raise RuntimeError("Source files changed during export. Run again with the new sources.")
-        files = {p.relative_to(package).as_posix(): digest(p) for p in sorted(package.rglob("*")) if p.is_file()}
-        if room["chairShadowPlate"] not in files:
-            raise RuntimeError("Missing the chair's dark-band render")
+def board_deltas(out, payload):
+    import numpy as np
+    from PIL import Image
+
+    def linear(rgb):
+        x = np.asarray(rgb, dtype=np.float32) / 255.
+        return np.where(x <= .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4)
+    for source in out.glob("board-light-*"):
+        page = source.stem.removeprefix("board-light-")
+        delta = linear(Image.open(source).convert("RGB")) - linear(Image.open(out / f"surface-{page}.webp").convert("RGB"))
+        # The broad change in illumination can use fewer texels than the paper and lettering.
+        delta = np.stack([np.asarray(Image.fromarray(c).resize((1024, 1024), Image.Resampling.BOX))
+                          for c in delta.transpose(2, 0, 1)], axis=2)
+        encoded = np.rint(128 + 127 * np.sign(delta) * np.sqrt(np.abs(delta)))
+        Image.fromarray(encoded.clip(0, 255).astype(np.uint8)).save(payload / f"board-delta-{page}.png")
+
+
+def build(work, opt):
+    ident = inputs()
+    work.mkdir(parents=True, exist_ok=True)
+    out = work / "pack"; out.mkdir(exist_ok=True)
+    scripts = root / "scripts"
+    blender(opt, "actions/typing.blend", scripts / "export-performance.py", art, work / "motion")
+    blender(opt, "scene/dayswithmiku.blend", scripts / "capture-room-surfaces.py", art, work / "room")
+    blender(opt, "scene/dayswithmiku.blend", scripts / "capture-exterior.py", art, work / "room")
+    blender(opt, None, scripts / "export-test-phone.py", art, out)
+    blender(opt, None, scripts / "export-message-bubble.py", art, out)
+    blender(opt, "scene/dayswithmiku.blend", scripts / "export-three-scene.py", "settings", work, out)
+    blender(opt, "actions/typing.blend", scripts / "export-three-scene.py", "materials", extract_textures(opt.archive, work), out)
+    blender(opt, "actions/fufu-idle.blend", art / "tools/export-fufu-idle.py", out / "fufu-idle.glb")
+    for script, arguments in (("bake-room-atlas.py", [work / "room", out]), ("pack-performance.py", [art, work, out])):
+        subprocess.run([sys.executable, str(scripts / script), *map(str, arguments)], check=True)
+    shutil.copyfile(art / "scene/media/crt-glass.png", out / "crt-glass.png")
+    shutil.copyfile(art / "transitions.json", out / "transitions.json")
+    if ident != inputs():
+        raise RuntimeError("Source files changed during export. Run again with the new sources.")
+    destination_root = root / "scene-assets"
+    destination_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination_root) as staging:
+        payload = Path(staging) / "bundle"
+        shutil.copytree(out, payload, ignore=shutil.ignore_patterns("board-light-*"))
+        board_deltas(out, payload)
+        files = {p.relative_to(payload).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(payload.rglob("*")) if p.is_file()}
         bundle = hashlib.sha256(json.dumps(files, sort_keys=True, ensure_ascii=False,
                                            separators=(",", ":")).encode()).hexdigest()
-        destination = OUTPUT / bundle
-        if destination.exists():
-            if any(digest(destination / name) != sha for name, sha in files.items()):
-                raise RuntimeError(f"Existing local package is damaged: {destination}")
-        else:
-            package.rename(destination)
-        lock = {"format": 1, "bundle": bundle, "artRevision": revision, "sources": inputs, "files": files}
-        # Commit the pointer last. Readers already serving the previous package keep using it.
-        pending = work / "lock.json"
+        destination = destination_root / bundle
+        if not destination.exists():
+            payload.rename(destination)
+        lock = {"format": 2, "bundle": bundle, "artRevision": art_revision(), "sources": ident, "files": files}
+        # Commit the pointer last. Readers already serving the previous bundle keep using it.
+        pending = Path(staging) / "lock.json"
         pending.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
-        os.replace(pending, ROOT / "scene-assets.lock.json")
-        print(f"Scene ready: {destination}")
+        pending.replace(root / "scene-assets.lock.json")
+    print(f"Scene ready: {destination}")
 
 
 if __name__ == "__main__":
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--blender", required=True, help="Goo Blender 5.2.1 executable")
-    args.add_argument("--archive", required=True, type=Path, help="Original Miku_V4.zip")
-    options = args.parse_args()
-    build(options.blender, options.archive)
-
+    opt = args.parse_args()
+    opt.archive = opt.archive.resolve()
+    if opt.work:
+        build(opt.work.resolve(), opt)
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            build(Path(directory), opt)

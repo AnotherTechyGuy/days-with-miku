@@ -15,14 +15,14 @@
     "test": "tsx --test tests/*.test.ts",
     "scene": "node scripts/scene-preview.mjs",
     "scene:build": "python scripts/build-scene-assets.py",
-    "scene:build-rehearsal": "python scripts/build-rehearsal.py",
-    "scene:check": "node scripts/check-three-motion.mjs",
-    "scene:check-rehearsal": "node scripts/check-rehearsal.mjs",
-    "scene:audit-actions": "node scripts/check-action-sources.mjs"
+    "scene:check": "node scripts/check-rehearsal.mjs",
+    "scene:audit-actions": "node scripts/check-action-sources.mjs",
+    "desktop": "npm run build && electron desktop/main.js"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@earendil-works/pi-tui": "1.5.2",
+    "@fontsource/noto-sans-sc": "5.3.1",
     "croner": "11.0.1",
     "diff": "8.0.4",
     "three": "0.172.0",
@@ -31,7 +31,9 @@
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "electron": "45.5.0",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
-  }
+  },
+  "main": "desktop/main.js"
 }

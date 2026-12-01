@@ -159,4 +159,7 @@ export class PiFactory implements ExecutionFactory {
   readHistory(ref: string) { return readFile(ref, 'utf8'); }
   readEvidence(...args: Parameters<PiSessionFactory['readEvidence']>) { return this.catalog.readEvidence(...args); }
   readEntries(ref: string) { return this.catalog.readEntries(ref); }
+  readSteps(ref: string) { return this.catalog.readSteps(ref); }
+  getModelPresets() { return this.catalog.getModelPresets(); }
+  checkModel(model: AppConfig['model']) { return this.catalog.checkModel(model); }
 }

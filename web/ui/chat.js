@@ -1,0 +1,196 @@
+// The one conversation: transcript from the companion's runs, her replies as they stream,
+// extension dialogs as plain system cards, and the composer with its optional context.
+import { escapeHtml as esc, markdown } from './markdown.js';
+
+const icon = id => `<svg class="i"><use href="#${id}"/></svg>`;
+const failed = { failed: '这一轮没有完成', stopped: '已停止', interrupted: '后台重启，这一轮被中断' };
+
+// A message sent about a task is stored as the companion's input; show only what the user said.
+export function userWords(input) {
+  if (!input.startsWith('（用户在看后台任务「')) return { text: input };
+  const title = /「(.+?)」/.exec(input)?.[1] ?? '';
+  const step = /引用第 (\d+) 步/.exec(input)?.[1];
+  const notes = (input.match(/^\d+\. /gm) || []).length;
+  const said = /用户原话：([\s\S]*)$/.exec(input)?.[1] ?? '';
+  const ref = `关于 <b>${esc(title)}</b>` + (step ? ` · 第 ${step} 步` : '') + (notes ? ` · ${notes} 条批注` : '');
+  return { text: said, ref };
+}
+
+export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) {
+  const stream = document.getElementById('stream'), chat = document.getElementById('chat');
+  const input = document.getElementById('input'), ctxRow = document.getElementById('ctx');
+  const nodes = new Map();
+  let context = null, sending = false, expanded = false, full = false;
+
+  // ---- transcript ----
+  function items(state) {
+    const list = [];
+    const reply = (key, text, extra = '') => list.push({ key, her: true,
+      html: `<div class="av"></div><div class="bub"><div class="sec say md">${markdown(text)}</div>${extra}</div>` });
+    for (const run of store.companionRuns()) {
+      const preview = store.preview(run.id);
+      const liveRun = store.isLive(run);
+      const outreachLike = run.source === 'review';
+      if (run.source === 'user') {
+        const words = userWords(run.input);
+        list.push({ key: run.id + '/in', html: `<div class="av you">我</div><div class="bub">${words.ref ? `<span class="rf">${words.ref}</span>` : ''}${esc(words.text || '（看一下这些批注）')}</div>`, me: true });
+      }
+      const text = liveRun ? (outreachLike ? '' : preview?.text) : run.result;
+      const after = Math.min(preview?.after ?? run.replyAfter ?? run.directives.length, run.directives.length);
+      const cards = run.taskIds?.length ? taskCards(run.taskIds) : '';
+      for (let i = 0; i <= run.directives.length; i++) {
+        if (i) list.push({ key: `${run.id}/d${i}`, me: true, html: `<div class="av you">我</div><div class="bub">${esc(userWords(run.directives[i - 1]).text)}</div>` });
+        run.earlierReplies?.forEach((item, n) => { if (Math.min(item.after, run.directives.length) === i) reply(`${run.id}/e${n}`, item.text); });
+        if (after === i && text && !/^\s*NO_REPLY\s*$/.test(text)) reply(run.id + '/out', text, cards);
+      }
+      if (liveRun && !text && run.source !== 'review') {
+        list.push({ key: run.id + '/typing', her: true, html: '<div class="av"></div><div class="bub"><div class="dots"><i></i><i></i><i></i></div></div>' });
+        // Model retries and waits are system facts, shown in plain text.
+        if (preview?.activity) list.push({ key: run.id + '/activity', sys: true, html: esc(preview.activity) });
+      }
+      const failure = run.error || failed[run.status];
+      if (failure && run.source !== 'review') list.push({ key: run.id + '/err', sys: true, html: esc(run.error ? '出错了：' + run.error : failure) });
+    }
+    for (const [id, { sessionId, request }] of state.interactions) list.push({ key: 'ask/' + id, sys: true, ask: { id, sessionId, request } });
+    return list;
+  }
+  function taskCards(ids) {
+    return ids.map(id => store.task(id)).filter(Boolean).map(task => `<div class="sec att"><div class="ah">${icon('list')}<b>${esc(task.title)}</b><em>${statusLabel(task.run.status)}</em></div><div class="acts"><button data-task="${task.id}">看成果 ›</button></div></div>`).join('');
+  }
+  function askHtml({ id, sessionId, request }) {
+    const owner = sessionId === store.state.companionId ? '' : `（${esc(store.tasks().find(t => t.sessionId === sessionId)?.title ?? '后台任务')}）`;
+    const head = `<b>${esc(request.title)}</b>${owner}${request.message ? `<br>${esc(request.message)}` : ''}`;
+    let body = '';
+    if (request.kind === 'select') body = (request.options || []).map(o => `<button data-answer="${esc(o.value)}">${esc(o.label)}</button>`).join('');
+    else if (request.kind === 'confirm') body = '<button data-answer="true">确定</button><button data-answer="false">取消</button>';
+    else body = `<input data-field type="${request.secret ? 'password' : 'text'}" value="${esc(request.initial || '')}"><button data-answer-field>提交</button><button data-answer="">取消</button>`;
+    return `<div class="ask" data-ask="${esc(id)}" data-session="${esc(sessionId)}">${head}<div class="ask-acts">${body}</div></div>`;
+  }
+  function render(state) {
+    const list = items(state);
+    const keep = new Set(list.map(item => item.key));
+    for (const [key, el] of nodes) if (!keep.has(key)) { el.remove(); nodes.delete(key); }
+    let previous = null;
+    for (const item of list) {
+      let el = nodes.get(item.key);
+      const html = item.ask ? askHtml(item.ask) : item.html;
+      if (!el) {
+        el = document.createElement('div');
+        nodes.set(item.key, el);
+      }
+      el.className = item.sys ? 'sys' : item.me ? 'm me' : 'm her';
+      if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+      if (previous ? previous.nextSibling !== el : stream.firstChild !== el) (previous ? previous.after(el) : stream.prepend(el));
+      previous = el;
+    }
+    stream.querySelectorAll('.last').forEach(el => el.classList.remove('last'));
+    [...stream.children].filter(el => el.matches('.m.her, .sys')).at(-1)?.classList.add('last');
+    if (pinned) stream.scrollTop = stream.scrollHeight;
+  }
+  let pinned = true;
+  stream.addEventListener('scroll', () => { pinned = stream.scrollHeight - stream.scrollTop - stream.clientHeight <= 1; });
+  new ResizeObserver(() => { if (pinned) stream.scrollTop = stream.scrollHeight; }).observe(stream);
+  store.subscribe(render);
+  render(store.state);
+
+  stream.addEventListener('click', async event => {
+    const task = event.target.closest('[data-task]');
+    if (task) return onOpenTask(task.dataset.task);
+    const link = event.target.closest('[data-href]');
+    if (link) return onLink(link.dataset.href);
+    const ask = event.target.closest('[data-ask]');
+    if (ask) {
+      const button = event.target.closest('[data-answer], [data-answer-field]');
+      if (!button) return;
+      const raw = button.hasAttribute('data-answer-field') ? ask.querySelector('[data-field]').value : button.dataset.answer;
+      const value = raw === 'true' ? true : raw === 'false' ? false : raw === '' ? undefined : raw;
+      await api(`/sessions/${encodeURIComponent(ask.dataset.session)}/answer`, { id: ask.dataset.ask, value }).catch(error => system(error.message));
+      return;
+    }
+    if (!full && event.target.closest('.last')) { expanded = true; layout(); }
+  });
+  chat.addEventListener('wheel', event => { if (event.deltaY < 0 && !full) { expanded = true; layout(); } });
+  let collapse;
+  chat.addEventListener('mouseleave', () => { if (expanded) collapse = setTimeout(() => { expanded = false; layout(); }, 900); });
+  chat.addEventListener('mouseenter', () => clearTimeout(collapse));
+
+  function layout() {
+    const open = full || expanded;
+    if (open === document.body.classList.contains('chat-full')) return;
+    chat.classList.toggle('short', !open);
+    document.body.classList.toggle('chat-full', open);
+    if (open) {
+      pinned = true;
+      stream.scrollTop = stream.scrollHeight;
+    }
+  }
+
+  // ---- composer ----
+  function statusLabel(status) {
+    return { queued: '排队中', steered: '在做', running: '在做', returned: '完成', failed: '没有完成', stopped: '停下了', interrupted: '中断了' }[status] || status;
+  }
+  function renderContext() {
+    ctxRow.hidden = !context;
+    if (!context) { input.placeholder = '和 Miku 说点什么'; return; }
+    let label = '', mark = 'list';
+    if (context.taskId) {
+      const task = store.task(context.taskId);
+      label = `关于 <b>${esc(task?.title ?? '任务')}</b>` + (context.step !== undefined ? ` · 第 ${context.step + 1} 步` : '') + (context.notes?.length ? ` · ${context.notes.length} 条批注` : '');
+    }
+    if (context.quote) { mark = 'quote'; label = (label ? label + ' · ' : '') + `引用 <b>${esc(context.quote.slice(0, 22))}${context.quote.length > 22 ? '…' : ''}</b>`; }
+    if (context.files?.length) { mark = context.taskId ? mark : 'file'; label = (label ? label + ' · ' : '') + `附件 <b>${esc(context.files.map(f => f.split(/[\\/]/).pop()).join('、'))}</b>`; }
+    ctxRow.innerHTML = `${icon(mark)}<span class="tx">${label}</span><button class="x" title="不带这件事">${icon('x')}</button>`;
+    ctxRow.querySelector('.x').onclick = () => setContext(null);
+    input.placeholder = context.notes?.length ? '再补一句（可以不写）' : '和 Miku 说点什么';
+  }
+  function setContext(next) { context = next; renderContext(); }
+  function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * .2) + 'px'; }
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send(); }
+  });
+  document.getElementById('send-btn').onclick = () => void send();
+  document.getElementById('attach-btn').onclick = async () => {
+    const files = await desktop.files.pick();
+    if (files.length) setContext({ ...(context || {}), files: [...(context?.files || []), ...files] });
+  };
+
+  async function send() {
+    if (sending) return;
+    let text = input.value.trim();
+    const ctx = context;
+    if (ctx?.quote) text = `「${ctx.quote}」\n${text}`;
+    if (!text && !ctx?.notes?.length && !ctx?.files?.length) return;
+    sending = true;
+    try {
+      const body = { text: text || '看一下这些附件', attachments: [...(ctx?.files || []), ...(ctx?.shots || [])] };
+      if (!body.attachments.length) delete body.attachments;
+      if (ctx?.taskId) body.context = { taskId: ctx.taskId, step: ctx.step, notes: ctx.notes };
+      if (ctx?.taskId) body.text = text;
+      await api('/messages', body);
+      input.value = ''; autosize();
+      onSent(ctx);
+    } catch (error) { system(error.message); }
+    finally { sending = false; }
+  }
+
+  // System failures are plain text, never her voice.
+  function system(text) {
+    const el = document.createElement('div');
+    el.className = 'sys'; el.textContent = text;
+    stream.append(el);
+    if (pinned) stream.scrollTop = stream.scrollHeight;
+    setTimeout(() => el.remove(), 8000);
+  }
+
+  return {
+    setFull(value) { full = value; if (value) expanded = false; layout(); },
+    setContext, context: () => context, system,
+    busy: () => !!input.value.trim(),
+    focus: () => input.focus(),
+    setEnabled(on, placeholder) {
+      input.disabled = !on; document.getElementById('comp').classList.toggle('disabled', !on);
+      input.placeholder = on ? '和 Miku 说点什么' : placeholder;
+    },
+  };
+}

@@ -7,9 +7,9 @@ import {actionRoutes, performancePlayer} from '../scene/performance.js';
 
 const root=new URL('../',import.meta.url);
 const json=async path=>JSON.parse(await readFile(new URL(path,root),'utf8'));
-const {version}=await json('scene-assets/rehearsal/current.json');
-assert.match(version,/^[a-f0-9]{64}$/);
-const path='scene-assets/rehearsal/'+version+'/';
+const release=await json('scene-assets.lock.json');
+assert.match(release.bundle,/^[a-f0-9]{64}$/);
+const path='scene-assets/'+release.bundle+'/';
 const meta=await json(path+'performance.json');
 async function glb(name){
   const bytes=await readFile(new URL(path+name+'.glb',root));
@@ -20,9 +20,7 @@ const props=Object.fromEntries(['phone','handheld','base','seat','hinge','phoneH
 props.gamePivot=new Vector3();props.phonePivot=new Vector3();
 let bubbles=0;
 const messages=await json('scene/message-response.json'), cameras=[];
-// The browser loads /assets/transitions.json from the locked fixed-camera package.
-const release=await json('scene-assets.lock.json');
-const preset=await json('scene-assets/'+release.bundle+'/transitions.json');
+const preset=await json(path+'transitions.json');
 assert.deepEqual(preset,await json('animation/transitions.json'),'The served blend preset differs from the art library');
 for (const layer of ['body', 'accessories']) {
   assert.equal(preset.bodyAndAccessories[layer].curve,'smoothstep','Player only implements smoothstep');
@@ -31,6 +29,13 @@ for (const layer of ['body', 'accessories']) {
 const replyClip=model.animations.find(clip=>clip.name==='phone-reply');
 assert.deepEqual(replyClip.tracks.map(track=>track.name).sort(),
   meta.phone.clips['phone-reply'].mask.map(name=>name+'.quaternion').sort(),'Reply owns only the published thumb rotations');
+const opening=performancePlayer(model,meta,preset,props,()=>{},messages,()=>{},()=>{},{start:'startup-greeting'});
+assert.equal(opening.state().action,'startup-greeting');
+opening.tick(331/30);
+assert.equal(meta.clips['startup-greeting'].targetPhase,226);
+assert.equal(opening.state().action,'seated-idle');
+assert.equal(opening.state().frame,226);
+assert(!Object.values(actionRoutes).flat().some(edge=>edge.clip==='startup-greeting'),'The greeting only opens the scene');
 const player=performancePlayer(model,meta,preset,props,key=>cameras.push(key),
   messages,()=>bubbles++,()=>{});
 const reactionDelay=messages.bubbleExpandedFrame-1+messages.reactionDelaySeconds*30;
@@ -243,11 +248,6 @@ const restingTip=relativeTip();
 go('wake-up/seated-idle');
 frame(15);
 assert(relativeTip().distanceTo(restingTip)<.035,'Waking pulled the ponytail back to a fixed sleep phase');
-until('seated-idle');
-go('startup-greeting/seated-idle');
-frame(331);
-assert.equal(meta.clips['startup-greeting'].targetPhase,226);
-assert.equal(player.state().frame,226);
 until('seated-idle');
 go('idle-message/typing');
 frame(reactionDelay+52);

@@ -381,6 +381,14 @@ export class WorkService {
     return { task, session, run: this.getRun(task.runId), workspace: session.workspaceId ? this.getFiles().get(session.workspaceId) : undefined };
   }
 
+  /** Display steps and file changes of a task's worker, read from its Pi session. */
+  async taskSteps(id: string) {
+    const task = this.store.tasks().find(item => item.id === id);
+    if (!task) throw new Error('找不到任务');
+    const ref = this.getSession(task.sessionId).ref;
+    return ref && this.options.factory.readSteps ? this.options.factory.readSteps(ref) : { steps: [], changes: [] };
+  }
+
   listTasks() {
     return this.store.tasks().map(task => ({
       id: task.id, sessionId: task.sessionId, title: task.title, status: this.getRun(task.runId).status,
@@ -740,6 +748,11 @@ export class WorkService {
       `后台工作有更新：${JSON.stringify(results)}。`,
       'notification');
     const current = this.active.get(this.companionId)!;
+    // The live record is the one later saves write; mark it, not a copy.
+    const record = current.record.id === run.id ? current.record : run;
+    record.taskIds = pending.map(task => task.id);
+    this.store.saveRun(record);
+    this.emit({ type: 'run', sessionId: this.companionId, runId: run.id });
     void current.done.then(() => {
       if (this.closing || this.getRun(run.id).status !== 'returned') return;
       for (const task of pending) {

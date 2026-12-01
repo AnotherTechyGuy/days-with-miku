@@ -49,6 +49,8 @@ export interface RunRecord {
   revisionId?: string;
   deliveryError?: string;
   notices?: { text: string; level: 'info' | 'warning' | 'error' }[];
+  /** Tasks reported by this notification run. */
+  taskIds?: string[];
 }
 
 export interface TaskRecord {
@@ -95,6 +97,8 @@ export interface WorkEvent {
   text?: string;
   after?: number;
   name?: string;
+  /** Tool argument summary for display (path, command…). */
+  detail?: string;
   isError?: boolean;
   level?: 'info' | 'warning' | 'error';
   session?: SessionRecord;

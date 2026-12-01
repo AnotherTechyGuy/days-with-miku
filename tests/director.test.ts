@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Director, sleepChance, timing } from '../web/director/director.js';
+import { actionRoutes } from '../scene/performance.js';
+
+const base = { workers: 0, companionRunning: false, companionStreaming: false, inputBusy: false, panelOpen: false, hour: 14 };
+const ready = (action: string, camera = 'main') => ({ action, ready: true, camera: { target: camera } });
+const legal = (action: string, id?: string) => !id || (actionRoutes as Record<string, { id: string }[]>)[action]!.some(edge => edge.id === id);
+
+test('every exit the director picks is a legal exit of the current loop', () => {
+  const director = new Director({ random: () => .5 });
+  for (const action of Object.keys(actionRoutes)) {
+    for (const workers of [0, 1]) for (const userSendAt of [undefined, 1]) {
+      const out = director.step({ ...base, now: 10 ** 9, workers, userSendAt }, ready(action));
+      assert(legal(action, out.perform), `${action}: ${out.perform}`);
+    }
+  }
+});
+
+test('a user message picks up the phone with the close-up; quiet chat puts it down', () => {
+  const d = new Director({ random: () => .5 });
+  let out = d.step({ ...base, now: 0 }, ready('seated-idle'));
+  assert.equal(out.perform, undefined);
+  out = d.step({ ...base, now: 1000, userSendAt: 1000 }, ready('seated-idle'));
+  assert.deepEqual([out.perform, out.follow], ['idle-message/phone-reading', true]);
+  out = d.step({ ...base, now: 2000, userSendAt: 1000, companionRunning: true, companionRunId: 'r1', companionSource: 'user', companionStreaming: true }, ready('phone-reading', 'phone'));
+  assert.deepEqual([out.perform, out.reply], [undefined, true]);
+  out = d.step({ ...base, now: 3000, userSendAt: 1000, companionRunId: 'r1' }, ready('phone-reading', 'phone'));
+  assert.equal(out.reply, false);
+  out = d.step({ ...base, now: 3000 + timing.quietChat - 1, userSendAt: 1000, companionRunId: 'r1' }, ready('phone-reading', 'phone'));
+  assert.equal(out.perform, undefined);
+  out = d.step({ ...base, now: 3000 + timing.quietChat, userSendAt: 1000, companionRunId: 'r1' }, ready('phone-reading', 'phone'));
+  assert.equal(out.perform, 'phone-putdown/seated-idle');
+  assert.equal(out.shot, 'main', 'The close-up pulls back with the phone');
+  out = d.step({ ...base, now: 3000 + timing.quietChat + 100, userSendAt: 1000, companionRunId: 'r1' }, { action: 'seated-idle', ready: true, camera: { target: 'phone' } });
+  assert.equal(out.shot, 'main', 'A stale close-up returns to the main shot');
+});
+
+test('a turn that delegates puts the phone down soon and goes to type; chat during work stays at the computer', () => {
+  const d = new Director({ random: () => .5 });
+  d.step({ ...base, now: 1, userSendAt: 1 }, ready('typing'));
+  d.step({ ...base, now: 100, userSendAt: 1, companionRunning: true, companionRunId: 'r1', companionSource: 'user' }, ready('phone-reading', 'phone'));
+  let out = d.step({ ...base, now: 500, userSendAt: 1, companionRunId: 'r1', workers: 1 }, ready('phone-reading', 'phone'));
+  assert.equal(out.perform, undefined);
+  out = d.step({ ...base, now: 500 + timing.afterDelegation, userSendAt: 1, companionRunId: 'r1', workers: 1 }, ready('phone-reading', 'phone'));
+  assert.equal(out.perform, 'phone-putdown/typing');
+  out = d.step({ ...base, now: 9000, userSendAt: 9000, workers: 1 }, ready('typing'));
+  assert.notEqual(out.perform, 'phone-pickup/phone-reading');
+  assert.equal(out.follow, false);
+});
+
+test('her own report after the last worker uses the phone without the close-up; a panel keeps the main shot', () => {
+  const d = new Director({ random: () => .5 });
+  let out = d.step({ ...base, now: 0, companionRunning: true, companionRunId: 'n1', companionSource: 'notification' }, ready('typing'));
+  assert.deepEqual([out.perform, out.follow], ['phone-pickup/phone-reading', false]);
+  out = d.step({ ...base, now: 10, companionRunning: true, companionRunId: 'n1', companionSource: 'notification', userSendAt: 10 }, ready('phone-reading'));
+  assert.deepEqual([out.follow, out.shot], [true, 'phone']);
+  out = d.step({ ...base, now: 20, companionRunning: true, companionRunId: 'n1', companionSource: 'notification', userSendAt: 10, panelOpen: true }, ready('phone-reading', 'phone'));
+  assert.deepEqual([out.follow, out.shot], [false, 'main']);
+  const busy = new Director();
+  out = busy.step({ ...base, now: 0, workers: 1, companionRunning: true, companionRunId: 'n2', companionSource: 'notification' }, ready('typing'));
+  assert.notEqual(out.perform, 'phone-pickup/phone-reading');
+});
+
+test('idle life: seated, then the handheld or a nap for a random while; typing gestures come and go', () => {
+  const d = new Director({ random: () => .9 });
+  assert.equal(d.step({ ...base, now: 0 }, ready('seated-idle')).perform, undefined);
+  const later = timing.idleBeforeActivity[1];
+  assert.equal(d.step({ ...base, now: later }, ready('seated-idle')).perform, 'handheld-pickup/handheld-play');
+  // Once playing, she keeps playing for the drawn while; the loop is never cut short.
+  for (const t of [later + 1, later + 60_000, later + timing.handheld[0] - 1]) {
+    assert.equal(d.step({ ...base, now: t }, ready('handheld-play')).perform, undefined, 'handheld ended early');
+  }
+  assert.equal(d.step({ ...base, now: later + timing.handheld[1] }, ready('handheld-play')).perform, 'handheld-dock/seated-idle');
+  assert.equal(d.step({ ...base, now: later + timing.handheld[1] + 1 }, ready('seated-idle')).perform, undefined, 'back to sitting, not straight into another activity');
+  const night = new Director({ random: () => .1 });
+  night.step({ ...base, now: 0, hour: 1 }, ready('seated-idle'));
+  assert.equal(night.step({ ...base, now: later, hour: 1 }, ready('seated-idle')).perform, 'fall-asleep/sleep-breathing');
+  assert.equal(night.step({ ...base, now: later + timing.sleep[0] - 1, hour: 1 }, ready('sleep-breathing')).perform, undefined, 'woke early');
+  assert(sleepChance(2) > sleepChance(22) && sleepChance(22) > sleepChance(14));
+  const typing = new Director({ random: () => 0 });
+  assert.equal(typing.step({ ...base, now: 0, workers: 1 }, ready('typing')).perform, undefined);
+  assert.equal(typing.step({ ...base, now: timing.gesture[0], workers: 1 }, ready('typing')).perform, 'chin-rest/typing');
+  assert.equal(typing.step({ ...base, now: timing.gesture[0] + 1, workers: 1 }, ready('startup-greeting')).perform, undefined);
+});

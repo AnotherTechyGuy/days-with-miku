@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { loadConfig } from '../src/config.js';
+import { startServer } from '../src/server.js';
+import { request } from '../src/client.js';
+import { contextMessage } from '../src/companion/index.js';
+import { stepsFromMessages, toolDetail } from '../src/harness/steps.js';
+import type { RunRecord, TaskRecord } from '../src/work/index.js';
+import { ControlledFactory, temporary, until } from './helpers.js';
+
+test('tool use becomes display steps; only successful write/edit calls list changed files', () => {
+  const call = (id: string, name: string, args: Record<string, unknown>) => ({ type: 'toolCall', id, name, arguments: args });
+  const result = (id: string, isError = false, text = 'ok') => ({ role: 'toolResult', toolCallId: id, isError, content: [{ type: 'text', text }] });
+  const { steps, changes } = stepsFromMessages([
+    { role: 'assistant', content: [{ type: 'text', text: '先看看' }, call('a', 'read', { path: 'src/a.ts' })] }, result('a'),
+    { role: 'assistant', content: [call('b', 'edit', { path: 'src/a.ts', edits: [{ oldText: 'x', newText: 'y' }] })] }, result('b'),
+    { role: 'assistant', content: [call('c', 'edit', { path: 'src/b.ts', edits: [{ oldText: 'q', newText: 'r' }] })] }, result('c', true, 'not found'),
+    { role: 'assistant', content: [call('d', 'write', { path: 'notes.md', content: 'one two' })] }, result('d'),
+    { role: 'assistant', content: [call('e', 'edit', { path: 'notes.md', edits: [{ oldText: 'two', newText: 'three' }] })] }, result('e'),
+    { role: 'assistant', content: [call('f', 'bash', { command: 'npm   test' })] }, result('f', false, '14 passed'),
+  ]);
+  assert.deepEqual(steps.map(step => [step.tool, step.detail]), [['read', 'src/a.ts'], ['edit', 'src/a.ts'], ['edit', 'src/b.ts'],
+    ['write', 'notes.md'], ['edit', 'notes.md'], ['bash', 'npm test']]);
+  assert.equal(steps[2]!.isError, true);
+  assert.equal(steps[5]!.output, '14 passed');
+  assert.deepEqual(changes, [
+    { path: 'src/a.ts', kind: 'edit', edits: [{ oldText: 'x', newText: 'y' }] },
+    { path: 'notes.md', kind: 'write', content: 'one three' },
+  ]);
+  assert.equal(toolDetail({ url: 'https://example.com' }), 'https://example.com');
+  assert.equal(toolDetail(undefined), '');
+});
+
+test('a message about a task carries the reference, quoted step, annotations and the original words', () => {
+  const text = contextMessage({ id: 'task-1', title: '报表按月筛选' }, { taskId: 'task-1', step: 1, notes: ['按钮换蓝色', ''] },
+    '文件名用两位月份', { tool: 'bash', detail: 'npm test' });
+  assert.match(text, /报表按月筛选.*task-1/);
+  assert.match(text, /引用第 2 步：bash npm test/);
+  assert.match(text, /1\. 按钮换蓝色\n2\. （没写说明，见截图）/);
+  assert.match(text, /用户原话：文件名用两位月份$/);
+});
+
+test('desktop routes: task steps, message context, notification task ids and the persona override', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  factory.readSteps = async () => ({ steps: [{ tool: 'bash', detail: 'npm test' }], changes: [] });
+  const config = { ...loadConfig(tmp.dir('state')), maxWorkers: 1 };
+  const app = await startServer(config, factory);
+  try {
+    const task = await request<TaskRecord>(config.dataDir, '/tasks', { title: '报表', goal: '加筛选', cwd: tmp.dir('project') });
+    assert.deepEqual(await request(config.dataDir, `/tasks/${task.id}/steps`), { steps: [{ tool: 'bash', detail: 'npm test' }], changes: [] });
+
+    await until(() => factory.pending.has(task.sessionId));
+    factory.finish(task.sessionId, 'done');
+    await until(() => app.work.snapshot().runs.some(run => run.source === 'notification' && run.status === 'returned'));
+    const notice = app.work.snapshot().runs.findLast(run => run.source === 'notification') as RunRecord;
+    assert.deepEqual(notice.taskIds, [task.id]);
+
+    await assert.rejects(request(config.dataDir, '/messages', { text: 'x', context: { taskId: task.id, step: 4 } }), /步骤不存在/);
+    await request(config.dataDir, '/messages', { text: '文件名用两位月份', context: { taskId: task.id, step: 0, notes: ['蓝色'] } });
+    await until(() => factory.inputs.some(input => input.text.includes('用户原话：文件名用两位月份')));
+    const sent = factory.inputs.findLast(input => input.text.includes('用户原话'))!.text;
+    assert.match(sent, /引用第 1 步：bash npm test/);
+    assert.match(sent, /1\. 蓝色/);
+
+    const original = await request<{ text: string; custom: boolean }>(config.dataDir, '/persona');
+    assert.equal(original.custom, false);
+    assert.equal(original.text, readFileSync(config.defaultPersonaPath, 'utf8'));
+    const edited = await request<{ text: string; custom: boolean; active: boolean }>(config.dataDir, '/persona', { text: '# 改过的档案' });
+    assert.deepEqual([edited.text, edited.custom, edited.active], ['# 改过的档案', true, false]);
+    assert.equal(loadConfig(config.dataDir).personaPath, resolve(config.dataDir, 'persona.md'));
+    await request(config.dataDir, '/persona', { reset: true });
+    assert.equal(existsSync(resolve(config.dataDir, 'persona.md')), false);
+  } finally { await app.close(); tmp.cleanup(); }
+});
+
+test('model settings: compatible endpoints and Pi presets write one config section; keys stay unless replaced', async () => {
+  const { describeModel, modelFromSettings, saveModelConfig } = await import('../src/config.js');
+  const tmp = temporary(), dir = tmp.dir('state');
+  try {
+    const previous = { provider: 'yoshub', model: 'claude-opus-5-5', baseUrl: 'https://api.example.com/v1', api: 'openai-completions' as const, apiKeyFile: 'X:/key.txt' };
+    assert.deepEqual(describeModel(previous), { kind: 'openai-compatible', provider: undefined, model: 'claude-opus-5-5', baseUrl: 'https://api.example.com/v1' });
+    const kept = modelFromSettings(previous, { kind: 'anthropic-compatible', model: ' m1 ', baseUrl: 'https://a.example.com/' }, dir);
+    assert.deepEqual(kept, { provider: 'anthropic-compatible', model: 'm1', baseUrl: 'https://a.example.com', api: 'anthropic-messages', apiKeyFile: 'X:/key.txt' });
+    const preset = modelFromSettings(previous, { kind: 'preset', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'sk-test' }, dir);
+    assert.deepEqual(preset, { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKeyFile: resolve(dir, 'model-key') });
+    assert.throws(() => modelFromSettings(previous, { kind: 'openai-compatible', model: 'x', baseUrl: 'ftp://x' }, dir), /http/);
+    saveModelConfig(dir, preset, 'sk-test');
+    assert.equal(readFileSync(resolve(dir, 'model-key'), 'utf8').trim(), 'sk-test');
+    assert.deepEqual(loadConfig(dir).model, { provider: 'anthropic', model: 'claude-sonnet-5-5', apiKeyFile: resolve(dir, 'model-key') });
+  } finally { tmp.cleanup(); }
+});

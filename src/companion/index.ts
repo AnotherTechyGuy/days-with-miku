@@ -7,6 +7,18 @@ export const sessionAttentionPrompt = `这是普通 session 的低频关注检�
 结合主对话已有背景，只对相关线索用 session_history 查看最近三轮用户原话、插话与最终答复。需要前情再向前翻；核实工具执行或报错时才查看 trace。可以忽略无关或不值得打扰的内容，不催进度，不把记录自动当作长期记忆，不主动续跑用户的 session。
 仅在有具体价值时自然地提起，不输出检查报告。如果没有值得向用户说的内容，只回复 NO_REPLY。自己的委托 worker 由正常工作通知处理，不受这项低频检查限制。`;
 
+/** What the desktop attaches when the user speaks about an open task: a quoted step and inline annotations. */
+export interface MessageContext { taskId: string; step?: number; notes?: string[]; }
+
+// The companion receives the task reference and the user's original words together and forwards them.
+export function contextMessage(task: { id: string; title: string }, context: MessageContext, text: string, step?: { tool: string; detail: string }): string {
+  const lines = [`（用户在看后台任务「${task.title}」，任务 ID：${task.id}。）`];
+  if (context.step !== undefined && step) lines.push(`引用第 ${context.step + 1} 步：${step.tool} ${step.detail}`.trimEnd());
+  if (context.notes?.length) lines.push('成果上的批注：', ...context.notes.map((note, i) => `${i + 1}. ${note || '（没写说明，见截图）'}`));
+  lines.push(text.trim() ? `用户原话：${text.trim()}` : '用户没有另外说话。');
+  return lines.join('\n');
+}
+
 function string(args: Record<string, unknown>, key: string): string {
   const value = args[key];
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} 必须为非空文本`);

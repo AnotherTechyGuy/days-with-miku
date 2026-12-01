@@ -32,13 +32,24 @@
 
 主 Agent 的行为指令默认将调研、检查、实现、修改和测试等执行任务交给 worker，短任务也适用；对话、需求对齐、调度与结果判断由主 Agent 处理。派发后直接回复，后台完成后把任务标识、状态和最后答复直接通知主 Agent，失败时附错误信息；无需为了拿到正文再调用 work_result。主 Agent 判断并回复，详细记录与文件按需核对；同一工作的后续要求优先继续原 worker。主对话呈现你和 Miku 的交流。F2 可查看任务、原始委托与过程，F5 可查看原始结果。这条工作规则由 companion 加载，不依赖默认人格文件；完整工具能力保留，不做强制工具拦截。更新代码并构建后需重启后台才会加载新规则，仅重新打开 TUI 不会更新后台。
 
-## Three.js 夜间打字预览
+## Windows 桌面版
 
-当前场景包随应用仓库提交，使用 40 mm 主机位、新版打字动作和显示 NIGHT TRANSIT 电台的 CRT。预览支持切换房间全景和人物近景、暂停和继续播放，可独立于 Agent 后台启动。
+桌面版是一个 Electron 窗口：四镜头房间作为背景，聊天、任务、成果批注、做法、设置和音乐在其上。它会连接已在运行的后台，没有时在后台启动一个，关窗后后台和任务继续。首次打开且没有可用模型时，直接停在设置的模型页。
+
+```powershell
+npm ci
+npm run desktop
+```
+
+音乐来自设置里选的文件夹（默认是系统“音乐”文件夹），点右上角歌名或桌上的 CRT 在 CRT 上选歌。设计与分层见[桌面版实施方案](docs/design/桌面版实施方案.md)。
+
+## Three.js 夜间房间
+
+场景包随应用仓库提交：表面烘焙的房间、主位、手机、CRT 和展板四个镜头、全部定稿动作及其衔接。人物、光照、道具和镜头运动都在 Three.js 中实时完成。场景引擎是 [stage.js](scene/stage.js)，桌面应用和下面的动作试演共用它。
 
 ### 从新检出的项目启动
 
-安装 Node.js 24 或更高版本，运行以下命令，再打开[本机预览](http://127.0.0.1:4317)。预览从 `scene-assets/` 读取模型和贴图，按[锁文件](scene-assets.lock.json)校验内容。
+安装 Node.js 24 或更高版本，运行以下命令，再打开[本机动作试演](http://127.0.0.1:4317)。预览从 `scene-assets/` 读取模型和贴图，按[锁文件](scene-assets.lock.json)校验内容。
 
 ```powershell
 git clone https://github.com/freezinlove/days-with-miku.git
@@ -47,19 +58,13 @@ npm ci
 npm run scene
 ```
 
-同一预览服务提供[四镜头动作试演](http://127.0.0.1:4317/rehearsal.html)。有本地试演包时，直接打开即可。页面从打字循环开始，按钮随当前动作变化。「闲坐」里可以拿掌机或入睡，「打字」里可以托腮、扶耳、靠回看屏幕或拿手机。「动作关系」列出每个循环的出口，也能独立试播镜头、Fufu 和消息气泡。想从同一角度观察手机表演时，可以关闭「手机自动运镜」。
+试演页先播一次启动问候，接闲坐。按钮随当前循环变化，只用于调试动作衔接；产品中由桌面应用的导演模块根据真实状态选择动作。「闲坐」里可以拿掌机、入睡或因来信去打字、看手机；「打字」里可以托腮、扶耳、靠回看屏幕或拿手机。「动作关系」列出每个循环的出口，也能独立试播镜头、Fufu 和消息气泡。想从同一角度观察手机表演时，可以关闭「手机自动运镜」。
 
-打字与闲坐各有一个起手或收手过渡。闲坐、掌机和睡眠来信去手机各有取机动作。阅读后回闲坐使用独立的放回动作。气泡展开到正常宽度后 0.45 秒，人物才开始反应。拿掌机、入睡和拿手机各自接入循环，持续播放到你选择出口。掌机和睡眠各有三个出口，分别回闲坐、因来信去打字、因来信去看手机。手机可以放回去打字或闲坐，拇指回信可以在阅读中独立开关。「出口时机」可以选立即，也可以预约未来一个周期内的随机帧。预约后可以换出口或取消，页面会记下实际触发的循环帧。已生成试演包时，运行 `npm run scene:check-rehearsal` 可复核循环出口、来信时序和回座相位。
-
-试演包由本机的正式美术源生成，保存在 `scene-assets/rehearsal/`。首次制作需要下节的美术仓库和 Goo Blender 5.2.1，以及装有 NumPy、Numba、SciPy 和 Pillow 的 Python。使用 uv 时可以在应用根目录运行下面的命令，将最后一个参数替换为本机的 Goo Blender 程序路径。
-
-```powershell
-uv run --python 3.12 --with numpy --with numba --with scipy --with pillow python scripts/build-rehearsal.py --blender "D:\Download\GooBlender-5.2.1\blender-5.2.1-git.0051aee0-windows64\blender.exe"
-```
+气泡展开到正常宽度后 0.45 秒，人物才开始反应。手机可以放回去打字或闲坐，拇指回信可以在阅读中独立开关。「出口时机」可以选立即，也可以预约未来一个周期内的随机帧。`npm run scene:check` 用实际播放器复核开场问候、循环出口、来信时序、握持与回座相位。
 
 ### 美术成员首次设置
 
-需要编辑动作、重烘头发和领带或运行 `npm run scene:check` 的成员，先安装 Git LFS，再从应用根目录运行下面两条命令。[美术仓库](https://github.com/freezinlove/days-with-miku-art)会克隆到工具约定的 `animation/` 位置。应用与美术各自在自己的分支提交和拉取。
+需要编辑动作、重烘头发和领带或从美术源构建场景的成员，先安装 Git LFS，再从应用根目录运行下面两条命令。[美术仓库](https://github.com/freezinlove/days-with-miku-art)会克隆到工具约定的 `animation/` 位置。应用与美术各自在自己的分支提交和拉取。
 
 ```powershell
 git lfs install
@@ -72,24 +77,24 @@ git clone https://github.com/freezinlove/days-with-miku-art.git animation
 $revision = (Get-Content -Raw -LiteralPath ./scene-assets.lock.json | ConvertFrom-Json).artRevision
 if ($revision) { git -C animation switch --detach $revision }
 git -C animation lfs pull
-npm run scene:check
+npm run scene:audit-actions -- --blender $goo
 ```
 
 ### 场景内容与旧版回看
 
 房间桌上的 Fufu 播放九秒待机，随房间一起暂停和恢复。可在 [单物体视口](http://127.0.0.1:4317/previews/fufu-idle.html) 旋转玩偶、拖动时间轴。两处共用场景包里的同一份模型和动作。改关键帧打开 [fufu-idle.blend](animation/actions/fufu-idle.blend)，改桌面摆位打开 [房间主文件](animation/scene/dayswithmiku.blend)。
 
-改夜景受光去 [night-lighting.js](scene/night-lighting.js)，改打字关键帧打开美术仓库的 [typing.blend](animation/actions/typing.blend)。
+改人物夜景受光去 [night-lighting.js](scene/night-lighting.js)，改动作打开美术仓库 `animation/actions/` 中对应的 Action 文件。
 
 每个应用提交只跟踪一个已验收的场景包。回看已经随 Git 提交的包，检出相应应用版本即可。更早的应用提交仅有锁文件，对应的旧包保存在制作机的 `../archive/Days with Miku/scene-assets/`，按 `bundle` 编号取回即可。早期 Three.js 预览导出位于同一外部归档的 `animation-previews/three/`。
 
-前端的[来信响应参数](scene/message-response.json)指向三个独立人物反应和一个独立气泡。`scene:check` 检查这些动作已登记，并核对固定房间包及制作源指纹。四镜头试演的事件时序由 `npm run scene:check-rehearsal` 验证；真实聊天触发尚待接入。
+前端的[来信响应参数](scene/message-response.json)指向三个独立人物反应和一个独立气泡。
 
-有本地试演包和美术仓库时，运行 `npm run scene:audit-actions -- --blender $goo`，其中 `$goo` 为 Goo Blender 5.2.1 可执行文件。它把当前网页包与 Blender 同帧比较，输出动作、差异最大的抽查帧、部位和单位；超出采样容差时返回非零。掌机靠姿、配件版本、抽样范围和各路线的衔接定义见[动作衔接与素材一致性](docs/design/动作衔接与素材一致性.md)。
+有美术仓库时，运行 `npm run scene:audit-actions -- --blender $goo`，其中 `$goo` 为 Goo Blender 5.2.1 可执行文件。它把当前网页包与 Blender 同帧比较，输出动作、差异最大的抽查帧、部位和单位；超出采样容差时返回非零。掌机靠姿、配件版本、抽样范围和各路线的衔接定义见[动作衔接与素材一致性](docs/design/动作衔接与素材一致性.md)。
 
 ### 从美术源文件构建
 
-美术源文件有改动时，从本仓库根目录重建。需要 Python 3.11+、Goo Blender 5.2.1、制作机的 MMD Tools 和 glTF 插件，以及作者的标准 V4 原包。两条本机路径可替换。完整构建会重新导出房间和角色并检查打字时的发束、刘海与领带。仅修改 Fufu 动作文件或其导出脚本时，构建会校验上一版场景包并复用其余资产。成功后创建版本目录并切换锁文件。已启动的预览服务重启后使用新包。
+美术源文件有改动时，从本仓库根目录重建。需要 Python 3.11+（装有 NumPy、Numba、SciPy 和 Pillow）、Goo Blender 5.2.1、制作机的 MMD Tools 和 glTF 插件，以及作者的标准 V4 原包。两条本机路径可替换。构建会重新导出表面房间、远景、角色、全部动作、手机、气泡、Fufu、房间设置与材质表，成功后创建版本目录并切换锁文件。已启动的预览服务重启后使用新包。
 
 团队复现时按锁文件里的 `artRevision` 取得对应美术提交。制作中从未提交的美术工作树试构建时，这项留空，锁文件仍记录实际输入的指纹。原作者素材的取得和分发约定见协作方案。
 

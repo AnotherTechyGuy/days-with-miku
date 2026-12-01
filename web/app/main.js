@@ -1,0 +1,149 @@
+// Desktop entry: wires the live room, backend facts, the director and the interface together.
+import { createStage } from '../../scene/stage.js';
+import { createCrtScreen } from '../../scene/crt-screen.js';
+import { Director } from '../director/director.js';
+import { createStore } from './store.js';
+import { createChat } from '../ui/chat.js';
+import { createPanel, icon } from '../ui/panel.js';
+import { tasksPanel, taskPanel } from '../ui/tasks.js';
+import { skillsPanel, skillPanel } from '../ui/skills.js';
+import { settingsPanel } from '../ui/settings.js';
+import { createAnnotator } from '../ui/annotate.js';
+import { createMusic } from '../ui/music.js';
+
+const desktop = window.miku;
+const api = (path, body) => desktop.request(path, body);
+const $ = id => document.getElementById(id);
+const store = createStore();
+let userSendAt = 0, pendingSkills = false;
+
+async function start() {
+  desktop.onEvent(event => store.apply(event));
+  desktop.onConnection(connected => store.setConnected(connected));
+  store.apply({ type: 'snapshot', ...(await api('/snapshot')) });
+
+  const stage = await createStage(document.querySelector('#stage canvas'), { assets: '/assets/', fit: 'cover' });
+  const crt = createCrtScreen(stage);
+  const chat = createChat({
+    store, api, desktop,
+    onOpenTask: id => nav.open('task', { id }, { replace: true }),
+    onSent: () => { userSendAt = Date.now(); },
+    onLink: href => desktop.shell.open(href).catch(error => chat.system(error.message)),
+  });
+  const music = createMusic({ desktop, onChange: state => crt.update(state), onOpenCrt: () => openCrt() });
+  const annotate = createAnnotator({ chat, desktop });
+  const nav = createPanel({
+    panels: {
+      tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate }),
+      skills: skillsPanel({ api, onChanged: refreshSkills }), skill: skillPanel({ api, onChanged: refreshSkills }),
+      settings: settingsPanel({ api, store, desktop, music, onModelReady: () => chat.setEnabled(true) }),
+    },
+    onChange: () => { renderRail(); stage.setMaxFps(nav.current() ? 30 : 60); },
+  });
+
+  // ---- right rail ----
+  function renderRail() {
+    const kind = nav.current()?.kind;
+    $('rail-top').innerHTML = `
+      <button class="rb ${kind === 'tasks' || kind === 'task' ? 'on' : ''}" data-open="tasks">${icon('list')}<span class="tip">任务</span></button>
+      <button class="rb ${kind === 'skills' || kind === 'skill' ? 'on' : ''}" data-open="skills">${icon('book')}${pendingSkills ? '<span class="dot"></span>' : ''}<span class="tip">做法</span></button>`;
+    $('rail-low').innerHTML = `
+      <button class="rb dim" data-open="hide">${icon('eye')}<span class="tip">只看她</span></button>
+      <button class="rb dim ${kind === 'settings' ? 'on' : ''}" data-open="settings">${icon('gear')}<span class="tip">设置</span></button>`;
+  }
+  async function refreshSkills() {
+    const { candidates } = await api('/skills').catch(() => ({ candidates: [] }));
+    pendingSkills = candidates.some(c => c.status === 'pending');
+    renderRail();
+  }
+  document.addEventListener('click', event => {
+    const b = event.target.closest('[data-open]');
+    if (!b) return;
+    const kind = b.dataset.open, open = nav.current()?.kind;
+    if (kind === 'hide') return hideUi(true);
+    const same = open === kind || (kind === 'tasks' && open === 'task') || (kind === 'skills' && open === 'skill');
+    same ? nav.close() : nav.open(kind, {}, { replace: true });
+  });
+
+  // ---- shots ----
+  let shot = 'main';
+  function openCrt() { nav.close(); stage.shot('crt'); }
+  function leaveCrt() { stage.shot('main'); }
+  $('back-scene').onclick = leaveCrt;
+  function syncShot() {
+    const target = stage.state().camera.target;
+    if (target === shot) return;
+    shot = target;
+    document.body.dataset.shot = shot;
+    $('back-scene').hidden = shot !== 'crt';
+    crt.update({ mode: shot === 'crt' ? 'list' : 'now' });
+  }
+
+  // ---- pointer on the room: the CRT opens song choice; in the CRT shot rows pick songs ----
+  const canvas = stage.renderer.domElement, hint = $('hint');
+  canvas.addEventListener('pointermove', event => {
+    const row = crt.hit(event.clientX, event.clientY);
+    canvas.style.cursor = row !== null ? 'pointer' : 'default';
+    if (shot === 'crt') crt.hover(row);
+    hint.hidden = !(shot === 'main' && row !== null);
+    if (!hint.hidden) { hint.textContent = '选歌'; hint.style.left = event.clientX + 'px'; hint.style.top = event.clientY + 'px'; }
+  });
+  canvas.addEventListener('pointerleave', () => { hint.hidden = true; });
+  canvas.addEventListener('click', event => {
+    const row = crt.hit(event.clientX, event.clientY);
+    if (row === null) return;
+    if (shot === 'main') openCrt();
+    else if (shot === 'crt' && row >= 0) void music.play(row);
+  });
+  canvas.addEventListener('wheel', event => { if (shot === 'crt') crt.scroll(Math.sign(event.deltaY)); });
+
+  // ---- hide interface ----
+  function hideUi(on) { document.body.classList.toggle('ui-hidden', on); hint.hidden = true; }
+  document.addEventListener('pointerdown', event => {
+    if (document.body.classList.contains('ui-hidden')) { event.preventDefault(); hideUi(false); }
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (document.body.classList.contains('ui-hidden')) return hideUi(false);
+    if (document.querySelector('.cm.open')) return;
+    if (nav.current()) return nav.current().kind === 'task' || nav.current().kind === 'skill' ? nav.back() : nav.close();
+    if (shot === 'crt') return leaveCrt();
+  });
+
+  // ---- director: product facts → performer and camera ----
+  const director = new Director();
+  setInterval(() => {
+    const run = store.companionRun();
+    const scene = stage.state();
+    const out = director.step({
+      now: Date.now(), workers: store.activeWorkers(),
+      companionRunning: !!run, companionStreaming: !!run && !!store.preview(run.id)?.text,
+      companionRunId: run?.id, companionSource: run?.source, outreach: run?.source === 'review',
+      userSendAt, inputBusy: chat.busy(), panelOpen: !!nav.current(), hour: new Date().getHours(),
+    }, scene);
+    stage.followPhone(out.follow);
+    stage.reply(out.reply);
+    if (out.shot && scene.camera.target !== 'crt') stage.shot(out.shot);
+    if (out.perform) stage.perform(out.perform);
+    syncShot();
+    chat.setFull(shot === 'phone' || !!nav.current());
+  }, 100);
+
+  // ---- connection and first use ----
+  store.subscribe(state => document.body.classList.toggle('offline', !state.connected));
+  renderRail();
+  void refreshSkills();
+  setInterval(refreshSkills, 5 * 60_000);
+  await music.reload();
+  const catalog = await api(`/sessions/${encodeURIComponent(store.state.companionId)}/models`).catch(() => ({ models: [] }));
+  if (!catalog.models.length) {
+    chat.setEnabled(false, '先在设置里接上模型');
+    nav.open('settings', { page: 'model' });
+  }
+  $('loading').classList.add('gone');
+}
+
+start().catch(error => {
+  $('loading').querySelector('span').textContent = '载入失败：' + error.message;
+  console.error(error);
+});

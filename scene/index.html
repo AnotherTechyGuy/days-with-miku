@@ -1,10 +1,18 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#111823"><title>夜间打字 · Days with Miku</title>
+<meta name="theme-color" content="#111823"><title>动作与镜头试演 · Days with Miku</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/scene.css">
 <script type="importmap">{"imports":{"three":"/three/three.module.js","three/addons/":"/addons/"}}</script>
-</head><body>
-<main aria-label="窗边夜间打字场景"><canvas aria-label="Miku 在窗边打字"></canvas><p role="status">正在载入夜间房间…</p></main>
-<footer hidden><span>夜间打字</span><button id="view">人物近景</button><button id="play">暂停</button></footer>
-<script src="/powershell-recording.js"></script>
-<script type="module" src="/viewer.js"></script></body></html>
+</head><body data-rehearsal>
+<main><canvas aria-label="Miku 夜间房间实时试演"></canvas><p role="status">正在载入房间、角色与动作…</p></main>
+<footer hidden aria-label="试演控制">
+<div class="controls-row"><strong id="action-state" aria-live="polite"></strong><span id="phase"></span>
+<div id="actor-options" role="group" aria-label="可选动作"></div><button id="reply" hidden>拇指回信</button></div>
+<div class="controls-row" id="timing-row" hidden><label>出口时机 <select id="exit-timing"><option value="now">立即 · 当前帧</option><option value="random">随机 · 未来一个周期内</option></select></label>
+<output id="scheduled"></output><button id="cancel-exit" hidden>取消预约</button></div>
+<div class="controls-row"><div role="group" aria-label="镜头"><span>镜头</span><button data-camera="main">主位</button><button data-camera="phone">手机</button><button data-camera="crt">CRT</button><button data-camera="board">展板</button></div>
+<label><input id="follow" type="checkbox" checked>手机自动运镜</label><button id="play">暂停</button>
+<details id="clip-library"><summary>动作关系</summary><section aria-label="动作关系与独立试演"><dl id="route-map"></dl>
+<fieldset><legend>独立试演</legend><button data-clip="phone-camera-in">手机推镜</button><button data-clip="phone-camera-out">手机退镜</button><button data-clip="camera-crt">CRT 运镜</button><button data-clip="camera-achievements">展板运镜</button><button data-clip="fufu-idle">Fufu 待机</button><button data-clip="message-bubble">消息气泡</button></fieldset></section></details></div>
+<output id="last-exit" hidden></output>
+</footer><script type="module" src="/rehearsal.js"></script></body></html>

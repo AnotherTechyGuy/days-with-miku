@@ -1,3 +1,6 @@
+import type { SessionSteps } from './steps.js';
+export type { SessionSteps, ToolStep, FileChange } from './steps.js';
+
 export type SessionRole = 'companion' | 'worker' | 'user';
 
 export interface ModelSelection { provider: string; id: string; }
@@ -26,7 +29,7 @@ export type HarnessEvent =
   | { type: 'review-usage'; iterations: number; inputTokens: number }
   | { type: 'text'; text: string }
   | { type: 'next-reply'; text?: string }
-  | { type: 'tool-start'; name: string }
+  | { type: 'tool-start'; name: string; detail?: string }
   | { type: 'tool-update' | 'tool-end'; name: string; text?: string; isError?: boolean }
   | { type: 'status'; text: string }
   | { type: 'interaction'; interaction: Interaction }
@@ -64,6 +67,8 @@ export interface ExecutionFactory {
   close(): void | Promise<void>;
   getModels?(): Promise<ModelCatalog>;
   getLoginProviders?(): Promise<LoginProvider[]>;
+  getModelPresets?(): Promise<{ id: string; name: string; models: { id: string; name: string }[] }[]>;
+  checkModel?(model: import('../config.js').ModelConfig): Promise<void>;
   login?(provider: string, method: 'api_key' | 'oauth', interaction: {
     ask(request: Omit<Interaction, 'id'>, signal?: AbortSignal): Promise<InteractionAnswer>;
     notify(text: string): void; signal: AbortSignal;
@@ -91,6 +96,7 @@ export interface ExecutionFactory {
   readEvidence?(ref: string, turn: EvidenceRange): Promise<unknown[]>;
   readHistory(ref: string): Promise<string>;
   readEntries?(ref: string): Promise<SessionDetails['entries']>;
+  readSteps?(ref: string): Promise<SessionSteps>;
 }
 
 export { PiFactory } from './process.js';

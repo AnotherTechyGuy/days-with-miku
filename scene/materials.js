@@ -51,44 +51,6 @@ const receiverVisibility = `
       }
 `;
 
-export function roomMaterial(image, projector, shadowDepthRange, {chair = false, shadowPlate} = {}) {
-  return new T.ShaderMaterial({
-    defines: {...(chair && {CHAIR_SHADOW: 1}), ...(shadowPlate && {CHAIR_DARK_PLATE: 1})},
-    uniforms: {...T.UniformsUtils.clone(T.UniformsLib.lights), plate: {value:image},
-      ...(shadowPlate && {shadowPlate: {value:shadowPlate}}),
-      projector:{value:projector}, shadowDepthRange:{value:shadowDepthRange}},
-    lights:true, side:T.DoubleSide,
-    // The merged room has positions only. It receives the performer's shadow
-    // without a normal offset. A normal-based bias needs valid mesh normals.
-    vertexShader:vertex.replace('#include <shadowmap_vertex>', `
-      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-        vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(worldP, 1.);
-      #endif`),
-    fragmentShader:shadowHeader + `
-      varying vec3 worldP;
-      uniform mat4 projector;
-      uniform sampler2D plate;
-      #ifdef CHAIR_DARK_PLATE
-      uniform sampler2D shadowPlate;
-      #endif
-      ${receiverVisibility}
-      void main() {
-        vec4 clip = projector * vec4(worldP, 1.);
-        vec2 st = clip.xy / clip.w * 0.5 + 0.5;
-        vec3 baked = texture2D(plate, st).rgb;
-        float visibility = roomVisibility();
-        #ifdef CHAIR_DARK_PLATE
-          vec3 shaded = mix(texture2D(shadowPlate, st).rgb, baked, visibility);
-        #elif defined(CHAIR_SHADOW)
-          // Older published rooms only contain the lit plate.
-          vec3 shaded = baked * mix(0.70, 1., visibility);
-        #else
-          vec3 shaded = baked * visibility;
-        #endif
-        gl_FragColor = vec4(shaded, 1.);` + colorOutput,
-  });
-}
-
 // Surface light is baked in object space. Shadow lookup uses the deformed
 // world position so the same receiver works on the swivel chair and key morphs.
 export function surfaceMaterial({base, chairMap, boardDelta, boardPower, keyboard, printMask, inkColor, shadowDepthRange}) {

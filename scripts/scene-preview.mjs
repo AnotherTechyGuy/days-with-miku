@@ -7,7 +7,6 @@ import { sceneAssets } from './scene-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const mounts = [
-  ['/performance/', 'scene-assets/rehearsal'],
   ['/assets/', await sceneAssets()],
   ['/three/', 'node_modules/three/build'],
   ['/addons/', 'node_modules/three/examples/jsm'],
@@ -21,7 +20,7 @@ const port = Number(process.env.MIKU_SCENE_PORT || 4317);
 createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
-    const path = ['/previews/night-circuit.mp4', '/previews/fufu-idle.glb'].includes(url.pathname)
+    const path = url.pathname === '/previews/fufu-idle.glb'
       ? url.pathname.replace('/previews/', '/assets/') : decodeURIComponent(url.pathname);
     const [prefix, dir] = mounts.find(([start]) => path.startsWith(start));
     const base = resolve(root, dir);

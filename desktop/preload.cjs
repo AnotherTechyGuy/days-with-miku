@@ -1,0 +1,20 @@
+// The only surface the page gets: product requests and events, plus a few desktop operations.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const listen = (channel, callback) => {
+  const handler = (_event, value) => callback(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+};
+
+contextBridge.exposeInMainWorld('miku', {
+  request: (path, body) => ipcRenderer.invoke('api:request', path, body),
+  onEvent: callback => listen('api:event', callback),
+  onConnection: callback => listen('api:connection', callback),
+  music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose') },
+  files: { pick: () => ipcRenderer.invoke('files:pick'), capture: rect => ipcRenderer.invoke('files:capture', rect) },
+  preview: { allow: paths => ipcRenderer.invoke('preview:allow', paths) },
+  shell: { open: target => ipcRenderer.invoke('shell:open', target), show: target => ipcRenderer.invoke('shell:show', target) },
+  app: { info: () => ipcRenderer.invoke('app:info'), restartBackend: () => ipcRenderer.invoke('backend:restart') },
+  prefs: { get: () => ipcRenderer.invoke('prefs:get'), set: value => ipcRenderer.invoke('prefs:set', value) },
+});

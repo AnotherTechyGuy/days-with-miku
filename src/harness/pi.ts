@@ -13,6 +13,7 @@ import type { ExecutionFactory, ExecutionSession, InteractionAnswer, ModelCatalo
 import { piNative } from './native.js';
 import { configurePiDirectory } from './resources.js';
 import { configureModel } from './models.js';
+import { stepsFromMessages, toolDetail } from './steps.js';
 import { companionContext, companionMaintenance, promptReview } from './companion-context.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
@@ -69,8 +70,7 @@ export class PiSessionFactory implements ExecutionFactory {
     return this.runtime;
   }
 
-  private async createRuntime(): Promise<ModelRuntime> {
-    const { config } = this;
+  private async createRuntime(config: AppConfig = this.config): Promise<ModelRuntime> {
     const dir = resolve(config.dataDir, 'pi');
     mkdirSync(dir, { recursive: true });
     const settings = SettingsManager.create(resolve(config.dataDir, 'companion-workspace'), dir, { projectTrusted: false });
@@ -100,6 +100,21 @@ export class PiSessionFactory implements ExecutionFactory {
     const models = await runtime.getAvailable();
     // Only presentation data crosses the execution boundary, never SDK objects or credentials.
     return { models: models.map(({ provider, id, name }) => ({ provider, id, name })), defaultModel: this.defaultModel() };
+  }
+
+  /** Pi's own providers and their known models, for choosing a preset connection. */
+  async getModelPresets() {
+    const runtime = await this.getRuntime();
+    return runtime.getProviders().filter(provider => !this.config.model.baseUrl || provider.id !== this.config.model.provider)
+      .map(provider => ({ id: provider.id, name: provider.name,
+        models: runtime.getAllModels(provider.id).map(model => ({ id: model.id, name: model.name })) }))
+      .filter(provider => provider.models.length);
+  }
+
+  /** Validate a connection without contacting it: URL, known provider and model capabilities. */
+  async checkModel(model: AppConfig['model']) {
+    const runtime = await this.createRuntime({ ...this.config, model: { ...model, apiKeyFile: undefined, apiKeyEnv: undefined } });
+    if (!model.baseUrl && !runtime.getModel(model.provider, model.model)) throw new Error(`服务商 ${model.provider} 没有模型 ${model.model}`);
   }
 
   async getLoginProviders() {
@@ -318,7 +333,7 @@ export class PiSessionFactory implements ExecutionFactory {
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         emit({ type: 'text', text: event.assistantMessageEvent.delta });
       } else if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') {
-        if (event.type === 'tool_execution_start') emit({ type: 'tool-start', name: event.toolName });
+        if (event.type === 'tool_execution_start') emit({ type: 'tool-start', name: event.toolName, detail: toolDetail(event.args) });
         else {
           const text = toolText(event.result);
           emit({ type: 'tool-end', name: event.toolName, text, isError: event.isError });
@@ -486,5 +501,10 @@ export class PiSessionFactory implements ExecutionFactory {
   async readEntries(ref: string) {
     if (!existsSync(ref)) throw new Error('原 Pi 会话文件不存在，无法读取历史');
     return historyEntries(SessionManager.open(ref));
+  }
+  async readSteps(ref: string) {
+    if (!existsSync(ref)) return { steps: [], changes: [] };
+    const entries = SessionManager.open(ref).getEntries();
+    return stepsFromMessages(entries.flatMap(entry => entry.type === 'message' ? [entry.message as Parameters<typeof stepsFromMessages>[0][number]] : []));
   }
 }

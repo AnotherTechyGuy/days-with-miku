@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 export async function sceneAssets({ checkSources = false } = {}) {
   const lock = JSON.parse(await readFile(join(root, 'scene-assets.lock.json'), 'utf8'));
-  if (lock.format !== 1 || !/^[a-f0-9]{64}$/.test(lock.bundle)) throw Error('Invalid scene asset lock');
+  if (lock.format !== 2 || !/^[a-f0-9]{64}$/.test(lock.bundle)) throw Error('Invalid scene asset lock');
   const directory = join(root, 'scene-assets', lock.bundle);
   const entries = Object.entries(lock.files);
   const sorted = Object.fromEntries(entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
   if (createHash('sha256').update(JSON.stringify(sorted)).digest('hex') !== lock.bundle) {
     throw Error('场景包编号与文件清单不符');
   }
-  for (const required of ['room.json', 'room-light.png', 'room.glb', 'materials.json', 'typing.glb', 'transitions.json']) {
+  for (const required of ['room.json', 'materials.json', 'transitions.json', 'surfaces.glb', 'performer.glb',
+    'phone.glb', 'performance.json', 'radio.json', 'fufu-idle.glb', 'message-bubble.glb']) {
     if (!Object.hasOwn(lock.files, required)) throw Error('Missing scene asset in lock: ' + required);
   }
   for (const [name, expected] of entries) {

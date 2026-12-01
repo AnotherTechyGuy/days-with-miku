@@ -1,4 +1,4 @@
-// Compare the currently served rehearsal packet with independently evaluated art sources.
+// Compare the locked scene bundle with independently evaluated art sources.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
@@ -13,10 +13,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const { values } = parseArgs({ options: { blender: { type: 'string' } } });
 if (!values.blender) throw Error('Usage: npm run scene:audit-actions -- --blender <Goo Blender executable>');
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
-const pointer = join(root, 'scene-assets/rehearsal/current.json');
-const { version } = await json(pointer);
-assert.match(version, /^[0-9a-f]{64}$/);
-const pack = join(root, 'scene-assets/rehearsal', version);
+const release = await json(join(root, 'scene-assets.lock.json'));
+assert.match(release.bundle, /^[0-9a-f]{64}$/);
+const pack = join(root, 'scene-assets', release.bundle);
 const temp = await mkdtemp(join(tmpdir(), 'miku-action-audit-'));
 let source;
 const output = join(temp, 'samples.json');
@@ -32,14 +31,13 @@ try {
 }
 
 const meta = await json(join(pack, 'performance.json'));
-const release = await json(join(root, 'scene-assets.lock.json'));
 async function loadModel(file) {
   const bytes = await readFile(file);
   return new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
 }
 const model = await loadModel(join(pack, 'performer.glb'));
 const bubble = await loadModel(join(pack, 'message-bubble.glb'));
-const fufu = await loadModel(join(root, 'scene-assets', release.bundle, 'fufu-idle.glb'));
+const fufu = await loadModel(join(pack, 'fufu-idle.glb'));
 assert(bubble.animations.some(clip => clip.name === '消息提示 · 弹出控制'));
 assert(fufu.animations.some(clip => clip.name === 'Fufu · 待机'));
 const clips = new Map(model.animations.map(clip => [clip.name, clip]));
@@ -49,7 +47,7 @@ const phone = await json(join(root, 'animation/phone-sequence.json'));
 for (const key of ['clips', 'prop', 'chair', 'typing', 'entry', 'camera', 'sequence']) {
   assert.deepEqual(meta.phone[key], phone[key], 'Phone table differs: ' + key);
 }
-console.log('Rehearsal', version, '| Fixed room', release.bundle);
+console.log('Scene bundle', release.bundle);
 console.log('Action IDs:', source.names.length, '| Performer clips:', clips.size, '| Cameras:', Object.keys(meta.cameras).length);
 
 // Measure each clip in isolation. Runtime blending would conceal a difference in the source trajectory.
@@ -113,5 +111,5 @@ for (const [key, rows] of Object.entries(source.cameras)) {
   compareTransforms(key, 'camera', meta.cameras[key].poses, rows);
 }
 console.table(records);
-assert.equal((await json(pointer)).version, version, 'Rehearsal packet changed during audit. Run again.');
+assert.equal((await json(join(root, 'scene-assets.lock.json'))).bundle, release.bundle, 'Scene bundle changed during audit. Run again.');
 if (process.exitCode) console.error('Source and packet differ at the listed probes (0.25 mm / 0.15 degrees).');

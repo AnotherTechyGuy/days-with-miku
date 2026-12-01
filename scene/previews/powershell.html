@@ -39,8 +39,8 @@
     <button id="toggle" type="button" title="暂停或继续（空格）"><span class="control-icon" aria-hidden="true">Ⅱ</span><span id="label">暂停</span></button>
   </header>
   <main aria-label="PowerShell 终端输出回放"><div id="history"></div></main>
-  <script src="../powershell-recording.js"></script>
-  <script>
+  <script type="module">
+  import {powershellRecording} from '../powershell-recording.js';
   const {sessions, events, promptText, commandParts, outputParts, fontSize, lineHeight} = powershellRecording;
   document.documentElement.style.setProperty('--font-size', fontSize+'px');
   document.documentElement.style.setProperty('--line-height', lineHeight+'px');

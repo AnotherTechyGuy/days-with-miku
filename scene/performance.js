@@ -1,8 +1,8 @@
 import * as T from 'three';
+import {pose} from './camera.js';
 
 const fps = 30;
 const smooth = t => (t = T.MathUtils.clamp(t, 0, 1), t*t*(3-2*t));
-const routeNames = {phone:'phone-camera-in', crt:'camera-crt', board:'camera-achievements'};
 export const actionTitles = {
   typing:'打字', 'seated-idle':'闲坐', 'startup-greeting':'启动问候', 'chin-rest':'托腮想词',
   'headphone-listen':'扶耳静听', 'recline-and-yawn':'靠回看屏幕、打哈欠',
@@ -23,58 +23,12 @@ function route(clip, to=clip, id=clip===to?clip:clip+'/'+to) {
 export const actionRoutes = {
   typing:[route('typing-to-idle','seated-idle','seated-idle'),route('chin-rest','typing'),route('headphone-listen','typing'),
     route('recline-and-yawn','typing'),route('phone-pickup','phone-reading')],
-  'seated-idle':[route('idle-to-typing','typing','typing'),route('startup-greeting','seated-idle'),route('handheld-pickup','handheld-play'),
+  'seated-idle':[route('idle-to-typing','typing','typing'),route('handheld-pickup','handheld-play'),
     route('fall-asleep','sleep-breathing'),route('idle-message','typing'),route('idle-message','phone-reading')],
   'handheld-play':[route('handheld-dock','seated-idle'),route('handheld-message','typing'),route('handheld-message','phone-reading')],
   'sleep-breathing':[route('wake-up','seated-idle'),route('sleep-message','typing'),route('sleep-message','phone-reading')],
   'phone-reading':[route('phone-putdown','typing'),route('phone-putdown','seated-idle')],
 };
-const poseA = new T.Quaternion(), poseB = new T.Quaternion();
-function pose(rows, frame, object) {
-  const f = T.MathUtils.clamp(frame-1, 0, rows.length-1);
-  const a = rows[Math.floor(f)], b = rows[Math.ceil(f)], w = f%1;
-  object.position.set(a[0]+(b[0]-a[0])*w, a[1]+(b[1]-a[1])*w, a[2]+(b[2]-a[2])*w);
-  object.quaternion.copy(poseA.fromArray(a,3)).slerp(poseB.fromArray(b,3),w);
-}
-
-export function cameraPlayer(camera, routes, light) {
-  let target='main', route=null, frame=1, dest='main';
-  let next=null;
-  function update(frames) {
-    if(next && !inTransit()){target=next;next=null;}
-    if (!route && target!=='main') {dest=target; route=routeNames[target]; frame=1;}
-    if (!route) return;
-    const end=routes[route].poses.length;
-    let dir=route==='phone-camera-out' ? (target==='phone'?-1:1) : (dest===target?1:-1);
-    if (route==='phone-camera-in' && dir<0 && frame>=end) {
-      route='phone-camera-out'; frame=1; dest='main'; dir=1;
-    }
-    const max=routes[route].poses.length;
-    frame=T.MathUtils.clamp(frame+dir*frames,1,max);
-    pose(routes[route].poses,frame,camera);
-    camera.updateMatrixWorld();
-    const lum=routes[route].light;
-    light.value=lum.length ? T.MathUtils.lerp(lum[Math.floor(frame)-1],lum[Math.ceil(frame)-1],frame%1) : 0;
-    if ((dir<0 && frame===1 && route!=='phone-camera-out') || (route==='phone-camera-out' && dir>0 && frame===max)) {
-      route=null; dest='main';
-    } else if (route==='phone-camera-out' && dir<0 && frame===1) {
-      route='phone-camera-in'; frame=routes[route].poses.length; dest='phone';
-    }
-  }
-  const inTransit=()=>route ? dest!==target || frame<routes[route].poses.length : target!=='main';
-  function replay(key) {
-    if(key==='phone-camera-out'){
-      target='phone';next='main';
-    }else{
-      const close=Object.keys(routeNames).find(id=>routeNames[id]===key);
-      if(route===key){target='main';next=close;}
-      else{target=close;next=null;}
-    }
-  }
-  return {set(which){target=which;next=null;}, replay,update,moving:()=>!!next||inTransit(),
-    state:()=>({target,route,frame:Math.round(frame)})};
-}
-
 function remapFrame(frame, pairs) {
   if (!pairs) return frame;
   let i=1;
@@ -122,7 +76,8 @@ function loopPhaseLayer(mixer, sourceTracks, targetTracks) {
   };
 }
 
-export function performancePlayer(model, meta, preset, props, onCamera, messages, popBubble, tickBubble) {
+// The startup greeting opens the scene once; no loop leads back into it.
+export function performancePlayer(model, meta, preset, props, onCamera, messages, popBubble, tickBubble, {start='typing'}={}) {
   const mixer=new T.AnimationMixer(model.scene);
   const edges=meta.phone.sequence, enter=meta.phone.entry.typing;
   const defaults={bodyBlendFrames:preset.bodyAndAccessories.body.durationSeconds*fps,
@@ -407,6 +362,7 @@ export function performancePlayer(model, meta, preset, props, onCamera, messages
     fire(edge);
     return true;
   }
+  if(start==='startup-greeting'){current={key:start,frame:1};destination='seated-idle';handoff=nextHandoff(start);}
   step(0);
   return {
     tick(seconds){
@@ -420,6 +376,7 @@ export function performancePlayer(model, meta, preset, props, onCamera, messages
     },
     trigger, cancel(){scheduled=null;},
     toggleReply(){if(ready() && current.key==='phone-reading') reply=!reply;},
+    setReply(value){reply=!!value;},
     setFollow(value){follow=value;},
     state:()=>({action:current.key,frame:local(current),period:meta.clips[current.key].period,destination,reply,follow,
       ready:ready(),pending:pendingMessage?.key||null,lastExit,

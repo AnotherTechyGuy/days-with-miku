@@ -56,3 +56,30 @@ function visit(file, chain = []) {
 for (const file of files) visit(file);
 if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }
 else console.log(`Module boundaries checked (${files.length} source files).`);
+
+// Desktop layers (plain ES modules): the page talks to the backend only through the preload
+// bridge, the scene engine knows nothing of the page, and the shell uses only the client transport.
+if (!process.argv[2]) {
+  const project = resolve(root, '..');
+  const rules = {
+    web: target => target.startsWith('web/') || ['scene/stage.js', 'scene/crt-screen.js'].includes(target),
+    scene: target => target.startsWith('scene/'),
+    desktop: target => target.startsWith('desktop/') || ['dist/client.js', 'dist/config.js'].includes(target),
+  };
+  const jsFiles = [];
+  const collect = dir => { for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = resolve(dir, entry.name);
+    if (entry.isDirectory()) collect(file); else if (/\.(m?js|cjs)$/.test(entry.name)) jsFiles.push(file);
+  } };
+  for (const layer of Object.keys(rules)) collect(resolve(project, layer));
+  const layerErrors = [];
+  for (const file of jsFiles) {
+    const from = relative(project, file).split(sep).join('/'), layer = from.split('/')[0];
+    for (const [, path] of readFileSync(file, 'utf8').matchAll(/(?:import|from)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const target = relative(project, resolve(dirname(file), path)).split(sep).join('/');
+      if (!rules[layer](target)) layerErrors.push(`${from} imports ${target}`);
+    }
+  }
+  if (layerErrors.length) { console.error(layerErrors.join('\n')); process.exitCode = 1; }
+  else console.log(`Desktop layers checked (${jsFiles.length} files).`);
+}
