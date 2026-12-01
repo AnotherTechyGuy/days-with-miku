@@ -7,7 +7,7 @@ import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import { createStore } from '../web/app/store.js';
 import { updateRunPreview } from '../src/preview.js';
-import { contextMessage } from '../src/companion/index.js';
+import { companionTools, contextMessage } from '../src/companion/index.js';
 import { stepsFromMessages, toolDetail } from '../src/harness/steps.js';
 import type { RunRecord, TaskRecord } from '../src/work/index.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
@@ -84,8 +84,17 @@ test('desktop routes: task steps, message context, notification task ids and the
     assert.match(sent, /1\. 蓝色/);
     const inputRun = app.work.snapshot().runs.find(run => run.input === sent)!;
     assert.deepEqual(inputRun.taskMessages?.[0], { title: '报表', text: '文件名用两位月份', taskId: task.id, step: 0, notes: ['蓝色'] });
-    await request(config.dataDir, '/messages', { text: '用户原话：保持不变', context: { taskId: task.id } });
+    const attachment = resolve(tmp.root, 'review.png');
+    await request(config.dataDir, '/messages', { text: '用户原话：保持不变', attachments: [attachment], context: { taskId: task.id, notes: ['保留留白'] } });
     assert.equal(app.work.getRun(inputRun.id).taskMessages?.[1]?.text, '用户原话：保持不变');
+    const forward = companionTools(app.work).find(tool => tool.name === 'work_message')!;
+    await forward.execute({ sessionId: task.sessionId, message: '修改报表' });
+    const delivered = app.work.taskResult(task.id).run;
+    assert.deepEqual(delivered.attachments, [attachment]);
+    assert.match(delivered.input, /保留留白/);
+    assert.match(delivered.input, /用户原话：用户原话：保持不变$/);
+    const unrelated = app.work.delegate('另一件事', '检查', tmp.dir('other'));
+    assert.equal(app.work.currentTaskInput(unrelated.sessionId), undefined);
 
     const original = await request<{ text: string; custom: boolean }>(config.dataDir, '/persona');
     assert.equal(original.custom, false);

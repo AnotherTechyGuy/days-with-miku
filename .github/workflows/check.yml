@@ -11,6 +11,12 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Check the tracked scene bundle against the lock
+        shell: pwsh
+        run: |
+          $lock = Get-Content -Raw scene-assets.lock.json | ConvertFrom-Json
+          $expected = $lock.files.PSObject.Properties.Name | ForEach-Object { "scene-assets/$($lock.bundle)/$_" }
+          if (Compare-Object $expected (git -c core.quotePath=false ls-files -- scene-assets)) { throw 'Tracked scene files differ from the lock' }
       - run: npm ci
       - run: npm run check
       - run: npm test

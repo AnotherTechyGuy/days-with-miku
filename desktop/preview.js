@@ -23,12 +23,12 @@ export async function openPreview(owner, request, taskId, selected) {
     const file = resolve(session.cwd, change.path);
     if (!inside(root, file) || !types.has(extname(file).toLowerCase())) continue;
     const path = '/' + relative(root, file).split(sep).map(encodeURIComponent).join('/');
-    files.set(path, file);
+    files.set(path, resolve(actualRoot, relative(root, file)));
     if (file === entry) entryPath = path;
   }
-  if (!entryPath || !inside(actualRoot, await realpath(entry))) throw Error('成果路径不可预览');
+  if (!entryPath || relative(files.get(entryPath), await realpath(entry))) throw Error('成果路径不可预览');
   const host = 'result-' + randomUUID();
-  openViews.set(host, { owner, files, actualRoot });
+  openViews.set(host, { owner, files });
   return 'miku://' + host + entryPath;
 }
 
@@ -45,7 +45,7 @@ export async function servePreview(url) {
     const file = view.files.get(url.pathname);
     if (!file) return new Response('此文件不在任务成果中', { status: 403 });
     const actual = await realpath(file);
-    if (!inside(view.actualRoot, actual)) return new Response('路径越界', { status: 403 });
+    if (relative(file, actual)) return new Response('路径越界', { status: 403 });
     if (/\.html?$/i.test(file)) {
       const html = await readFile(actual, 'utf8');
       const head = html.match(/^(\s*<!doctype[^>]*>)/i)?.[0] ?? '';

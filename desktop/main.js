@@ -1,6 +1,6 @@
 // Windows shell. Owns the window, starts or joins the user's backend, and relays the
 // product protocol to the page. The page never sees the backend token.
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -58,6 +58,11 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'miku', privileges: { standard: 
 
 function serve() {
   const base = mounts();
+  // Only the desktop document can use the ordinary copy-to-clipboard permission.
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) =>
+    permission === 'clipboard-sanitized-write' && origin === 'miku://app');
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, answer, details) =>
+    answer(permission === 'clipboard-sanitized-write' && details.isMainFrame && details.requestingUrl === 'miku://app/web/index.html'));
   protocol.handle('miku', async requestInfo => {
     const url = new URL(requestInfo.url);
     if (url.hostname !== 'app') return servePreview(url);

@@ -11,7 +11,7 @@ export function contextMessage(task: { id: string; title: string }, context: Mes
   const lines = [`（用户在看后台任务「${task.title}」，任务 ID：${task.id}。）`];
   if (context.step !== undefined && step) lines.push(`引用第 ${context.step + 1} 步：${step.tool} ${step.detail}`.trimEnd());
   if (context.notes?.length) lines.push('成果上的批注：', ...context.notes.map((note, i) => `${i + 1}. ${note || '（没写说明，见截图）'}`));
-  lines.push(text.trim() ? `用户原话：${text.trim()}` : '用户没有另外说话。');
+  lines.push(text.trim() ? `用户原话：${text}` : '用户没有另外说话。');
   return lines.join('\n');
 }
 
@@ -33,7 +33,7 @@ export function companionTools(work: WorkService): AppTool[] {
     {
       name: 'work_delegate',
       description: '在指定目录启动 worker，传入任务要求和相关材料。',
-      parameters: schema({ title: text, goal: text, cwd: directory, attachments }, ['title', 'goal', 'cwd']),
+      parameters: schema({ title: text, goal: { ...text, description: '用户原话，加上本次委托的执行背景。' }, cwd: directory, attachments }, ['title', 'goal', 'cwd']),
       execute: async args => {
         const { id, sessionId } = work.delegate(string(args, 'title'), string(args, 'goal'), string(args, 'cwd'), { attachments: args.attachments as string[] | undefined });
         return { id, sessionId };
@@ -55,7 +55,14 @@ export function companionTools(work: WorkService): AppTool[] {
         if (id === work.companionId) throw new Error('此工具用于工作会话，主对话直接回复用户');
         const mode = args.mode;
         if (mode !== undefined && mode !== 'steer' && mode !== 'followUp') throw new Error('未知消息模式');
-        return work.send(id, string(args, 'message'), mode ?? 'steer', 'delegation', args.attachments as string[] | undefined);
+        let message = string(args, 'message');
+        let files = args.attachments as string[] | undefined;
+        const input = work.currentTaskInput(id);
+        if (input) {
+          if (!message.includes(input.prompt)) message += '\n\n' + input.prompt;
+          if (input.attachments?.length) files = [...new Set([...(files ?? []), ...input.attachments])];
+        }
+        return work.send(id, message, mode ?? 'steer', 'delegation', files);
       },
     },
     {
