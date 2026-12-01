@@ -20,9 +20,7 @@ basis = Matrix.Rotation(-1.5707963267948966, 4, "X")
 def load_action(name):
     path = f"actions/{name}.blend"
     title = library[path]["action"]
-    source = (out.parent / "handheld" / (name + ".blend")
-              if name in ("handheld-pickup", "handheld-play", "handheld-dock") else art / path)
-    with bpy.data.libraries.load(str(source)) as (_, data):
+    with bpy.data.libraries.load(str(art / path)) as (_, data):
         data.actions = [title]
     return data.actions[0]
 

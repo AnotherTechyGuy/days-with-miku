@@ -323,15 +323,25 @@ for (const phase of [45, 225, 675, 900.5]) {
   }
 }
 console.log('Verified loop exits, reaction timing, grip, authored handoffs, thumb mask and both idle-message destinations at four reaction phases.');
-// Report the known source-time discontinuity independently of the route assertions.
+// The putdown hair keeps its authored clock when it becomes the outgoing clip.
 player.toggleReply();
 frame(22);
 go('phone-putdown/typing');
 const phoneBridge=meta.phone.sequence.putdownToKeyboardBridge;
 const tips=['左马尾_·_连续截面_37','右马尾_·_连续截面_37'].map(name=>model.scene.getObjectByName(name));
-frame(phoneBridge.whenSourceLocalFrame-1-.001);
+const [playFrame,hairFrame]=phoneBridge.sourceAccessoryTimeKeys.findLast(([f])=>f<phoneBridge.whenSourceLocalFrame);
+frame(playFrame-1);
+const putdown=model.animations.find(clip=>clip.name==='phone-putdown');
+for(const tip of tips){
+  const track=putdown.tracks.find(t=>t.name===tip.name+'.quaternion');
+  const pose=new Quaternion().fromArray(track.createInterpolant().evaluate((hairFrame-1)/30)).normalize();
+  assert(tip.quaternion.clone().normalize().angleTo(pose)<1e-5,'Wrong putdown hair frame for '+tip.name);
+}
+frame(phoneBridge.whenSourceLocalFrame-playFrame-.001);
 const beforeBridge=tips.map(tip=>tip.getWorldPosition(new Vector3()));
 frame(.001);
 assert.equal(player.state().action,phoneBridge.to);
-console.log('Measured ponytail displacement across the last 0.001 frame of the phone handoff (world mm, left/right):',
-  tips.map((tip,i)=>(1000*tip.getWorldPosition(new Vector3()).distanceTo(beforeBridge[i])).toFixed(3)).join(' / '));
+const tipTravel=tips.map((tip,i)=>1000*tip.getWorldPosition(new Vector3()).distanceTo(beforeBridge[i]));
+assert(tipTravel.every(mm=>mm<0.05),'Ponytail jumped at the phone-to-keyboard handoff (mm): '+tipTravel.join(' / '));
+console.log('Ponytail displacement across the last 0.001 frame of the phone handoff (world mm, left/right):',
+  tipTravel.map(mm=>mm.toFixed(4)).join(' / '));

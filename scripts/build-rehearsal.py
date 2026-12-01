@@ -16,9 +16,7 @@ args.add_argument("--work",type=Path,help="Retain intermediate captures for insp
 sources=[art/"scene/dayswithmiku.blend",art/"props/phone.blend",art/"characters/miku.blend",
     art/"transitions.json",art/"phone-sequence.json",art/"library.lock.json"]
 sources.extend(art/path for path in json.loads((art/"library.lock.json").read_text("utf8")) if path.startswith("actions/"))
-sources.extend(art/"tools"/name for name in ("sample_motion.py","solve_accessories.py","dynamics.py",
-    "isao_rig.py","isao_v4_rest.npz","chair.py","chair.json","contacts.py","bake.py"))
-sources.extend(root/"scripts"/name for name in ("prepare-handheld.py","export-performance.py","export-test-phone.py",
+sources.extend(root/"scripts"/name for name in ("export-performance.py","export-test-phone.py",
     "capture-room-surfaces.py","capture-exterior.py","bake-room-atlas.py","pack-performance.py","export-message-bubble.py"))
 def inputs():
     return {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
@@ -71,8 +69,6 @@ def build(work,opt):
         command.extend([str(art/source)] if source else ["--factory-startup"])
         subprocess.run([*command,"--python-exit-code","19","-P",str(root/"scripts"/script),
             "--",str(art),str(dest)],cwd=root,check=True)
-    if not all((work/"handheld"/(f"handheld-{phase}.blend")).is_file() for phase in ("pickup","play","dock")):
-        blender("actions/typing.blend","prepare-handheld.py",work/"handheld")
     blender("actions/typing.blend","export-performance.py",work/"motion")
     blender("scene/dayswithmiku.blend","capture-room-surfaces.py",work/"room")
     blender("scene/dayswithmiku.blend","capture-exterior.py",work/"room")

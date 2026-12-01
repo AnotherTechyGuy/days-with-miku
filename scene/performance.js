@@ -245,7 +245,9 @@ export function performancePlayer(model, meta, preset, props, onCamera, messages
   function local(state,accessory=false) {
     const spec=meta.clips[state.key];
     let f=state.frame;
-    if (accessory && state===previous && current.key==='phone-to-typing') f=remapFrame(f,blend.sourceAccessoryTimeKeys);
+    if (accessory && state.key==='phone-putdown' && destination==='typing') {
+      f=remapFrame(f,edges.putdownToKeyboardBridge.sourceAccessoryTimeKeys);
+    }
     if(!spec.period)return Math.min(f,accessory?spec.accessoryFrames:spec.frames);
     const phase=(f-1)%spec.period;
     return spec.period-phase<1e-7?1:1+phase;

@@ -99,16 +99,18 @@ function comparePositions(key, group, actual, expected) {
     frame: i + 1, part: group, error: position.fromArray(actual[i]).distanceTo(new Vector3().fromArray(v)) * 1000,
   })));
 }
-for (const [key, rows] of Object.entries(source.props)) {
-  comparePositions(key, 'handheld world (mm)', meta.clips[key].props['掌机演出 · 双屏机身'], rows);
-}
-for (const [key, rows] of Object.entries(source.cameras)) {
-  const poses = meta.cameras[key].poses;
-  comparePositions(key, 'camera world (mm)', poses, rows);
-  summarize(key, 'camera world (deg)', rows.map((row, i) => ({
+function compareTransforms(key, group, poses, rows) {
+  comparePositions(key, group + ' world (mm)', poses, rows);
+  summarize(key, group + ' world (deg)', rows.map((row, i) => ({
     frame: i + 1, part: key, error: rotation.fromArray(row, 3).normalize()
       .angleTo(new Quaternion().fromArray(poses[i], 3).normalize()) * 180 / Math.PI,
   })));
+}
+for (const [key, rows] of Object.entries(source.props)) {
+  compareTransforms(key, 'handheld', meta.clips[key].props['掌机演出 · 双屏机身'], rows);
+}
+for (const [key, rows] of Object.entries(source.cameras)) {
+  compareTransforms(key, 'camera', meta.cameras[key].poses, rows);
 }
 console.table(records);
 assert.equal((await json(pointer)).version, version, 'Rehearsal packet changed during audit. Run again.');
