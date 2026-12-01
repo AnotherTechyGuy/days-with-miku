@@ -297,7 +297,7 @@ npm run cli -- skills reject <候选ID>
 npm run cli -- skills undo <候选ID>
 ```
 
-配置文件中的 `skills.creation_nudge_interval` 默认为 15（Hermes 示例值），已有显式配置继续生效，设为 0 关闭自动触发。`auxiliary.background_review.enabled` 默认为 true，关掉仍可手动复盘。复盘默认沿用来源模型，可同时填写 `auxiliary.background_review.provider` 和 `model` 指定已注册的其他模型，找不到时提示并回到来源模型。不同模型复盘压缩较早历史，保留最近 24 条及必要的工具调用前文。`max_input_tokens` 控制单次后台复盘累计输入预算，默认按模型上下文的 75% 计算，上限 600,000，未知时 120,000，非正数关闭该项预算。同一次复盘最多 16 次模型迭代，抢占与显式续办沿用已用预算。通过关注设置排除的普通会话不参与复盘。重启后的中断复盘可从原工作会话用 `/refine` 继续。
+配置文件中的 `skills.creation_nudge_interval` 默认为 15（Hermes 示例值），已有显式配置继续生效，设为 0 关闭自动触发。`auxiliary.background_review.enabled` 默认为 true，关掉仍可手动复盘。复盘默认沿用来源模型，可同时填写 `auxiliary.background_review.provider` 和 `model` 指定已注册的其他模型，找不到时提示并回到来源模型。不同模型复盘压缩较早历史，保留最近 24 条及必要的工具调用前文。`max_input_tokens` 控制单次后台复盘累计输入预算，默认按模型上下文的 75% 计算，上限 600,000，未知时 120,000，非正数关闭该项预算。同一次复盘最多 16 次模型迭代，抢占与显式续办沿用已用预算。旧版本已排除的普通会话仍不参与复盘。重启后的中断复盘可从原工作会话用 `/refine` 继续。
 
 ## Skill、扩展与 MCP
 
@@ -385,9 +385,11 @@ npm run cli -- recover OPERATION_ID rollback
 
 新安装数据位于仓库外，升级保留的 .miku 仍被 Git 忽略；本机凭据、JSONL 记录、SQLite 文件、构建产物与日志也有忽略规则。仓库内临时放置的用户项目和导出记录可使用根目录的 workspaces/、transcripts/，配置示例 miku.example.json 仍纳入版本管理。自定义 MIKU_HOME 优先放在仓库外；若另选仓库内目录，应把该整个目录加入本地忽略规则，避免其他状态文件进入提交。worker 的工具仍具有当前系统用户的实际权限；本阶段的资源加载隔离不等于操作系统沙箱。允许应用使用什么目录和工具，须与实际交代的工作一致。
 
-HTTP 只监听 127.0.0.1，要求本机连接令牌；当前拒绝带 Origin 的浏览器请求。Web 界面接入时再明确配置同源连接，不直接开放任意来源。
+HTTP 仅监听 127.0.0.1，要求本机连接令牌并拒绝带 Origin 的浏览器请求。桌面页面通过 preload 请求 Electron 主进程，由主进程连接后台。
 
 ## 验证与下一步
+
+在全新应用检出中执行 `npm ci`、`npm run check`、`npm run build`、`npm test`。`npm run scene:check` 校验正式包并播放关键动作衔接。Windows 上的 `npm run desktop:check` 用临时数据打开真实窗口，检查房间、后台和任务列表。
 
 npm run check 检查类型、Pi 引用范围、模块公开入口、前后端依赖及循环依赖。Pi 执行 SDK 仅在 src/harness/，Pi TUI 仅在 src/terminal/；终端经 client/protocol 接后台，不嵌入 Pi InteractiveMode、不访问任务数据库。npm test 覆盖并发交流、全局排队、指定会话控制、通知汇总、会话恢复、定时创建／暂停／重启、共享目录、统一消息、下一轮顺序与停止边界、TUI 输入／列表／重连／结果、历史资料按需读取与应用／撤回、旧数据兼容、写入中断及子进程直接退出后的恢复，以及违反模块边界的反例。
 
