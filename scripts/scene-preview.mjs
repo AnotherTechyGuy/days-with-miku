@@ -7,6 +7,7 @@ import { sceneAssets } from './scene-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const mounts = [
+  ['/performance/', 'scene-assets/rehearsal'],
   ['/assets/', await sceneAssets()],
   ['/three/', 'node_modules/three/build'],
   ['/addons/', 'node_modules/three/examples/jsm'],
@@ -14,7 +15,7 @@ const mounts = [
 ];
 const types = { '.js': 'text/javascript', '.html': 'text/html; charset=utf-8',
   '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.glb': 'model/gltf-binary',
-  '.mp4': 'video/mp4' };
+  '.webp':'image/webp', '.mp4': 'video/mp4' };
 const port = Number(process.env.MIKU_SCENE_PORT || 4317);
 
 createServer(async (request, response) => {

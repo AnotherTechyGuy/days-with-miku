@@ -2,34 +2,22 @@ import * as T from 'three';
 
 // Reuse Three's skinning, morph and shadow chunks for the PMX material pass.
 const vertex = T.ShaderLib.shadow.vertexShader
-  .replace('void main()', 'varying vec2 authorUv; varying vec3 worldN; varying vec3 worldP; void main()')
+  .replace('void main()', `varying vec2 authorUv; varying vec3 worldN; varying vec3 worldP;
+    #ifdef GREETING_FACE
+      varying vec3 faceBind;
+    #endif
+    void main()`)
   .replace('#include <project_vertex>', `authorUv = uv;
+    #ifdef GREETING_FACE
+      faceBind = position;
+    #endif
     worldP = (modelMatrix * vec4(transformed, 1.)).xyz;
     worldN = inverseTransformDirection(normalize(transformedNormal), viewMatrix);
     #include <project_vertex>`);
 const shadowHeader = T.ShaderLib.shadow.fragmentShader.split('void main()')[0];
 const colorOutput = '\n#include <colorspace_fragment>\n}';
 
-export function roomMaterial(image, projector, shadowDepthRange, {chair = false, shadowPlate} = {}) {
-  return new T.ShaderMaterial({
-    defines: {...(chair && {CHAIR_SHADOW: 1}), ...(shadowPlate && {CHAIR_DARK_PLATE: 1})},
-    uniforms: {...T.UniformsUtils.clone(T.UniformsLib.lights), plate: {value:image},
-      ...(shadowPlate && {shadowPlate: {value:shadowPlate}}),
-      projector:{value:projector}, shadowDepthRange:{value:shadowDepthRange}},
-    lights:true, side:T.DoubleSide,
-    // The merged room has positions only. It receives the performer's shadow
-    // without a normal offset. A normal-based bias needs valid mesh normals.
-    vertexShader:vertex.replace('#include <shadowmap_vertex>', `
-      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
-        vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(worldP, 1.);
-      #endif`),
-    fragmentShader:shadowHeader + `
-      varying vec3 worldP;
-      uniform mat4 projector;
-      uniform sampler2D plate;
-      #ifdef CHAIR_DARK_PLATE
-      uniform sampler2D shadowPlate;
-      #endif
+const receiverVisibility = `
       uniform float shadowDepthRange;
       // Filter coverage at the shadow edge. The material supplies the shadow color.
       #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -61,6 +49,29 @@ export function roomMaterial(image, projector, shadowDepthRange, {chair = false,
           return 1.;
         #endif
       }
+`;
+
+export function roomMaterial(image, projector, shadowDepthRange, {chair = false, shadowPlate} = {}) {
+  return new T.ShaderMaterial({
+    defines: {...(chair && {CHAIR_SHADOW: 1}), ...(shadowPlate && {CHAIR_DARK_PLATE: 1})},
+    uniforms: {...T.UniformsUtils.clone(T.UniformsLib.lights), plate: {value:image},
+      ...(shadowPlate && {shadowPlate: {value:shadowPlate}}),
+      projector:{value:projector}, shadowDepthRange:{value:shadowDepthRange}},
+    lights:true, side:T.DoubleSide,
+    // The merged room has positions only. It receives the performer's shadow
+    // without a normal offset. A normal-based bias needs valid mesh normals.
+    vertexShader:vertex.replace('#include <shadowmap_vertex>', `
+      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+        vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(worldP, 1.);
+      #endif`),
+    fragmentShader:shadowHeader + `
+      varying vec3 worldP;
+      uniform mat4 projector;
+      uniform sampler2D plate;
+      #ifdef CHAIR_DARK_PLATE
+      uniform sampler2D shadowPlate;
+      #endif
+      ${receiverVisibility}
       void main() {
         vec4 clip = projector * vec4(worldP, 1.);
         vec2 st = clip.xy / clip.w * 0.5 + 0.5;
@@ -78,6 +89,84 @@ export function roomMaterial(image, projector, shadowDepthRange, {chair = false,
   });
 }
 
+// Surface light is baked in object space. Shadow lookup uses the deformed
+// world position so the same receiver works on the swivel chair and key morphs.
+export function surfaceMaterial({base, chairMap, boardDelta, boardPower, keyboard, printMask, inkColor, shadowDepthRange}) {
+  const defines = {};
+  if (chairMap) Object.assign(defines, {CHAIR_SHADOW:1, USE_UV1:1});
+  if (boardDelta) defines.BOARD_LIGHT = 1;
+  if (keyboard) defines.KEY_SURFACE = 1;
+  if (printMask) defines.KEY_INK = 1;
+  return new T.ShaderMaterial({
+    lights:true, side:T.DoubleSide, defines,
+    transparent:!!printMask, depthWrite:!printMask, forceSinglePass:true,
+    polygonOffset:!!printMask, polygonOffsetFactor:printMask ? -1 : 0,
+    uniforms:{
+      ...T.UniformsUtils.clone(T.UniformsLib.lights), base:{value:base},
+      shadowDepthRange:{value:shadowDepthRange}, chairMap:{value:chairMap},
+      boardDelta:{value:boardDelta}, boardPower, keyboard:{value:keyboard}, printMask:{value:printMask}, inkColor:{value:inkColor},
+    },
+    vertexShader:T.ShaderLib.shadow.vertexShader
+      .replace('void main()', `varying vec2 surfaceUv;
+        #ifdef CHAIR_SHADOW
+          varying vec2 chairUv;
+        #endif
+        #ifdef KEY_SURFACE
+          uniform vec4 keyboard;
+        #endif
+        void main()`)
+      .replace('#include <begin_vertex>', `
+        #ifdef KEY_SURFACE
+          surfaceUv = (position.xz - keyboard.xy) / keyboard.zw + 0.5;
+        #else
+          surfaceUv = uv;
+        #endif
+        #ifdef CHAIR_SHADOW
+          chairUv = uv1;
+        #endif
+        #include <begin_vertex>`)
+      .replace('#include <shadowmap_vertex>', `
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * worldPosition;
+        #endif`),
+    fragmentShader:shadowHeader + receiverVisibility + `
+      uniform sampler2D base;
+      varying vec2 surfaceUv;
+      #ifdef BOARD_LIGHT
+        uniform sampler2D boardDelta;
+        uniform float boardPower;
+      #endif
+      #ifdef CHAIR_SHADOW
+        uniform sampler2D chairMap;
+        varying vec2 chairUv;
+      #endif
+      #ifdef KEY_INK
+        uniform sampler2D printMask;
+        uniform vec3 inkColor;
+      #endif
+      void main() {
+        #ifdef KEY_INK
+          float alpha = texture2D(printMask, surfaceUv).a;
+          if (alpha < 0.003) discard;
+          vec3 lit = inkColor;
+        #else
+          float alpha = 1.;
+          vec3 lit = texture2D(base, surfaceUv).rgb;
+        #endif
+        #ifdef BOARD_LIGHT
+          vec3 delta = (texture2D(boardDelta,surfaceUv).rgb * 255. - 128.) / 127.;
+          lit = max(vec3(0.), lit + boardPower * delta * abs(delta));
+        #endif
+        float visibility = roomVisibility();
+        #ifdef CHAIR_SHADOW
+          vec3 shaded = mix(texture2D(chairMap, chairUv).rgb, lit, visibility);
+        #else
+          vec3 shaded = lit * visibility;
+        #endif
+        gl_FragColor = vec4(shaded, alpha);` + colorOutput,
+  });
+}
+
 const characterFragment = shadowHeader + `
   varying vec2 authorUv;
   varying vec3 worldN;
@@ -86,6 +175,10 @@ const characterFragment = shadowHeader + `
   uniform vec3 keyDirection, keyColor, bouncePos, bounceColor, lampPositions[5], lampColors[5], lampAxes[5];
   uniform vec3 windowPos, windowColor;
   uniform float sphereMode, hasShade, alpha;
+  #ifdef GREETING_FACE
+    varying vec3 faceBind;
+    uniform float faceShadowFade;
+  #endif
   void main() {
     vec4 base = texture2D(baseMap, authorUv);
     if (base.a * alpha < 0.045) discard;
@@ -106,6 +199,12 @@ const characterFragment = shadowHeader + `
       band = mix(band, smoothstep(-0.16, 0.59, light), 0.42);
     #endif
     float visibility = getShadowMask();
+    #ifdef GREETING_FACE
+      float mouthAndNose = (1. - smoothstep(.045,.065,abs(faceBind.x))) *
+        smoothstep(1.347,1.365,faceBind.y) * (1. - smoothstep(1.409,1.419,faceBind.y)) *
+        smoothstep(.052,.073,faceBind.z);
+      visibility = mix(visibility,1.,mouthAndNose*faceShadowFade);
+    #endif
     band *= smoothstep(0.15, 0.85, visibility);
     vec3 fill = vec3(0.);
     for (int i=0; i<5; ++i) {
@@ -150,13 +249,13 @@ const nightMaterialDefines = {
   'eye_shd.png': {PMX_EYE:1},
 };
 
-export function characterMaterial(spec, maps, lighting) {
+export function characterMaterial(spec, maps, lighting, faceShadowFade) {
   const material = new T.ShaderMaterial({
-    defines:nightMaterialDefines[spec.shd] || {},
+    defines:{...nightMaterialDefines[spec.shd], ...(faceShadowFade && {GREETING_FACE:1})},
     lights:true, side:spec.double ? T.DoubleSide : T.FrontSide,
     transparent:spec.alpha < 0.98, depthWrite:spec.alpha >= 0.98,
     uniforms:{
-      ...T.UniformsUtils.clone(T.UniformsLib.lights), ...lighting,
+      ...T.UniformsUtils.clone(T.UniformsLib.lights), ...lighting, ...(faceShadowFade && {faceShadowFade}),
       baseMap:{value:maps.get(spec.base)}, shadeMap:{value:maps.get(spec.shd || spec.base)},
       biasMap:{value:maps.get(spec.bias || 'shading_hint.png')}, ramp:{value:maps.get('shading_hint.png')},
       toonMap:{value:maps.get(spec.toon || null)}, sphereMap:{value:maps.get(spec.sphere || spec.base)}, sphereMode:{value:spec.sphereMode},

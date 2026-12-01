@@ -1,5 +1,6 @@
 {
   "bubbleAction": "message-bubble",
+  "bubbleExpandedFrame": 11,
   "reactionDelaySeconds": 0.45,
   "reactionByActivity": {
     "seated-idle": "idle-message",

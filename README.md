@@ -47,6 +47,16 @@ npm ci
 npm run scene
 ```
 
+同一预览服务提供[四镜头动作试演](http://127.0.0.1:4317/rehearsal.html)。有本地试演包时，直接打开即可。页面从打字循环开始，按钮随当前动作变化。「闲坐」里可以拿掌机或入睡，「打字」里可以托腮、扶耳、靠回看屏幕或拿手机。「动作关系」列出每个循环的出口，也能独立试播镜头、Fufu 和消息气泡。想从同一角度观察手机表演时，可以关闭「手机自动运镜」。
+
+打字与闲坐各有一个起手或收手过渡。闲坐、掌机和睡眠来信去手机各有取机动作。阅读后回闲坐使用独立的放回动作。气泡展开到正常宽度后 0.45 秒，人物才开始反应。拿掌机、入睡和拿手机各自接入循环，持续播放到你选择出口。掌机和睡眠各有三个出口，分别回闲坐、因来信去打字、因来信去看手机。手机可以放回去打字或闲坐，拇指回信可以在阅读中独立开关。「出口时机」可以选立即，也可以预约未来一个周期内的随机帧。预约后可以换出口或取消，页面会记下实际触发的循环帧。已生成试演包时，运行 `npm run scene:check-rehearsal` 可复核循环出口、来信时序和回座相位。
+
+试演包由本机的正式美术源生成，保存在 `scene-assets/rehearsal/`。首次制作需要下节的美术仓库和 Goo Blender 5.2.1，以及装有 NumPy、Numba、SciPy 和 Pillow 的 Python。使用 uv 时可以在应用根目录运行下面的命令，将最后一个参数替换为本机的 Goo Blender 程序路径。
+
+```powershell
+uv run --python 3.12 --with numpy --with numba --with scipy --with pillow python scripts/build-rehearsal.py --blender "D:\Download\GooBlender-5.2.1\blender-5.2.1-git.0051aee0-windows64\blender.exe"
+```
+
 ### 美术成员首次设置
 
 需要编辑动作、重烘头发和领带或运行 `npm run scene:check` 的成员，先安装 Git LFS，再从应用根目录运行下面两条命令。[美术仓库](https://github.com/freezinlove/days-with-miku-art)会克隆到工具约定的 `animation/` 位置。应用与美术各自在自己的分支提交和拉取。
@@ -73,7 +83,9 @@ npm run scene:check
 
 每个应用提交只跟踪一个已验收的场景包。回看已经随 Git 提交的包，检出相应应用版本即可。更早的应用提交仅有锁文件，对应的旧包保存在制作机的 `../archive/Days with Miku/scene-assets/`，按 `bundle` 编号取回即可。早期 Three.js 预览导出位于同一外部归档的 `animation-previews/three/`。
 
-前端的 [来信响应参数](scene/message-response.json) 指向三个独立人物反应和一个独立气泡。`scene:check` 对照美术索引实测的三组起播帧，也会检查当前打字制作源是否与网页锁定版本一致。真实聊天触发尚待接入。
+前端的[来信响应参数](scene/message-response.json)指向三个独立人物反应和一个独立气泡。`scene:check` 检查这些动作已登记，并核对固定房间包及制作源指纹。四镜头试演的事件时序由 `npm run scene:check-rehearsal` 验证；真实聊天触发尚待接入。
+
+有本地试演包和美术仓库时，运行 `npm run scene:audit-actions -- --blender $goo`，其中 `$goo` 为 Goo Blender 5.2.1 可执行文件。它把当前网页包与 Blender 同帧比较，输出动作、差异最大的抽查帧、部位和单位；超出采样容差时返回非零。掌机靠姿、配件版本、抽样范围和各路线的衔接定义见[动作衔接与素材一致性](docs/design/动作衔接与素材一致性.md)。
 
 ### 从美术源文件构建
 

@@ -8,6 +8,7 @@ import {createArcadeScreen} from './arcade-screen.js';
 const status = document.querySelector('[role=status]');
 const canvas = document.querySelector('canvas');
 const assets = '/assets/';
+const rehearsal = document.body.hasAttribute('data-rehearsal');
 async function json(file) {
   const response = await fetch(assets + file);
   if (!response.ok) throw new Error(file + ' 载入失败');
@@ -22,6 +23,25 @@ function displayGeometry(surface) {
   return geometry;
 }
 
+function addProjectedRoom(scene, camera, room, plate, shadowPlate, shadowCamera) {
+  plate.colorSpace = T.SRGBColorSpace;
+  if (shadowPlate) shadowPlate.colorSpace = T.SRGBColorSpace;
+  const projector = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse);
+  const depth = shadowCamera.far-shadowCamera.near;
+  const baked = roomMaterial(plate, projector, depth);
+  const chair = roomMaterial(plate, projector, depth, {chair:true, shadowPlate});
+  room.scene.traverse(obj => {
+    if (!obj.isMesh) return;
+    obj.material = obj.userData.chairShadow ? chair : baked;
+    obj.receiveShadow = true;
+  });
+  scene.add(room.scene);
+  const far = new T.Mesh(new T.SphereGeometry(20, 16, 12), baked);
+  far.position.copy(camera.position);
+  scene.add(far);
+  return baked;
+}
+
 async function start() {
   const renderer = new T.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
   renderer.shadowMap.enabled = true;
@@ -30,13 +50,19 @@ async function start() {
   const textures = new T.TextureLoader();
   const gltf = new GLTFLoader();
   const roomInfo = json('room.json');
-  const [info, specs, room, model, plate, shadowPlate, arcade, fufu] = await Promise.all([
-    roomInfo, json('materials.json'), gltf.loadAsync(assets + 'room.glb'),
-    gltf.loadAsync(assets + 'typing.glb'), textures.loadAsync(assets + 'room-light.png'),
-    roomInfo.then(info => info.chairShadowPlate && textures.loadAsync(assets + info.chairShadowPlate)),
-    roomInfo.then(({arcadeScreen}) => arcadeScreen &&
+  const setup = rehearsal ? await import('./rehearsal-room.js') : null;
+  const shadowNear=0.3, shadowFar=5;
+  const testRoom = rehearsal ? setup.loadRehearsal(scene,gltf,textures,displayGeometry,
+    renderer.capabilities.getMaxAnisotropy(),shadowFar-shadowNear) : null;
+  const [info, specs, room, model, plate, shadowPlate, arcade, fufu, testData] = await Promise.all([
+    roomInfo, json('materials.json'), !rehearsal && gltf.loadAsync(assets + 'room.glb'),
+    rehearsal ? testRoom.then(data=>data.model) : gltf.loadAsync(assets + 'typing.glb'),
+    !rehearsal && textures.loadAsync(assets + 'room-light.png'),
+    !rehearsal && roomInfo.then(info => info.chairShadowPlate && textures.loadAsync(assets + info.chairShadowPlate)),
+    rehearsal ? null : roomInfo.then(({arcadeScreen}) => arcadeScreen &&
       createArcadeScreen(displayGeometry(arcadeScreen), arcadeScreen, assets, textures)),
     roomInfo.then(({fufuMatrix}) => fufuMatrix && gltf.loadAsync(assets + 'fufu-idle.glb')),
+    testRoom,
   ]);
   const fileNames = new Set(['shading_hint.png']);
   for (const spec of Object.values(specs)) {
@@ -62,41 +88,39 @@ async function start() {
   const original = new T.Matrix4().set(...info.camera.projection.flat());
   camera.projectionMatrix.copy(original);
   camera.projectionMatrixInverse.copy(original).invert();
-  const projector = original.clone().multiply(camera.matrixWorldInverse);
   const areas = info.lights.filter(light => light.kind === 'AREA');
   const screen = areas.find(light => light.name.includes('屏幕'));
   const deskLamp = areas.find(light => light.name.includes('台灯'));
   const windowLight = areas.find(light => light.name.includes('窗侧'));
   const face = info.lights.find(light => light.name.includes('面部'));
   const center = new T.Vector3(0, 1, 0);
-  const directionTo = light => vec(light.pos).sub(center).normalize();
-  const keyDirection = directionTo(screen).multiplyScalar(night.screenDirection)
-    .addScaledVector(directionTo(deskLamp), night.deskDirection)
+  const directionTo = (light,point=center) => vec(light.pos).sub(point).normalize();
+  const keyDirectionAt = point => directionTo(screen,point).multiplyScalar(night.screenDirection)
+    .addScaledVector(directionTo(deskLamp,point), night.deskDirection)
     .addScaledVector(vec(face.toward), night.faceDirection).normalize();
+  const keyDirection=keyDirectionAt(center);
   // The desk lamp sets the lit band's warmth; screen spill softens its amber.
   const keyColor = color(deskLamp.color).lerp(color(screen.color), night.screenTint)
     .lerp(color(face.color), night.faceTint).multiplyScalar(night.keyIntensity);
   const key = new T.DirectionalLight(keyColor);
   key.target.position.copy(center);
-  key.position.copy(center).addScaledVector(keyDirection, 3);
+  // A single shadow frustum serves both the chair and the fingers. Sample
+  // the authored lamps between these receivers to avoid a grazing desk shadow.
+  let shadowDirection=keyDirection;
+  if (rehearsal) {
+    const {center:[x,y],surfaceHeight}=testData.meta.keyboard;
+    const receivers=center.clone().lerp(new T.Vector3(x,surfaceHeight,-y),.55);
+    shadowDirection=keyDirectionAt(receivers);
+  }
+  key.position.copy(center).addScaledVector(shadowDirection,3);
   key.castShadow = true;
   key.shadow.mapSize.set(1024,1024);
-  Object.assign(key.shadow.camera, {left:-0.9,right:0.9,top:0.9,bottom:-0.9,near:0.3,far:5});
+  Object.assign(key.shadow.camera, {left:-0.9,right:0.9,top:0.9,bottom:-0.9,near:shadowNear,far:shadowFar});
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.bias = -0.0003;
   key.shadow.normalBias = 0.0008;
   scene.add(key, key.target);
-  plate.colorSpace = T.SRGBColorSpace;
-  if (shadowPlate) shadowPlate.colorSpace = T.SRGBColorSpace;
-  const shadowDepth = key.shadow.camera.far - key.shadow.camera.near;
-  const baked = roomMaterial(plate, projector, shadowDepth);
-  const chair = roomMaterial(plate, projector, shadowDepth, {chair:true, shadowPlate});
-  room.scene.traverse(obj => {
-    if (!obj.isMesh) return;
-    obj.material = obj.userData.chairShadow ? chair : baked;
-    obj.receiveShadow = true;
-  });
-  scene.add(room.scene);
+  const baked = rehearsal ? null : addProjectedRoom(scene,camera,room,plate,shadowPlate,key.shadow.camera);
   let fufuMixer;
   if (fufu) {
     const rig = fufu.scene.getObjectByName('Fufu_Idle');
@@ -105,6 +129,7 @@ async function start() {
     if (!surface?.isSkinnedMesh || !clip || !(rig?.userData.sourceUnitMeters > 0)) {
       throw new Error('Fufu 的绑定、制作比例或待机动作缺失');
     }
+    if (rehearsal) setup.matchFufuToRoom(surface);
     // The action mesh already includes the author's bind-time scale in meters.
     const placement = new T.Matrix4().set(...info.fufuMatrix.flat());
     placement.scale(new T.Vector3().setScalar(1 / rig.userData.sourceUnitMeters));
@@ -116,10 +141,6 @@ async function start() {
   const terminal = info.terminalScreen && createTerminalScreen(displayGeometry(info.terminalScreen), powershellRecording, renderer.capabilities);
   if (terminal) scene.add(terminal.mesh);
   if (arcade) scene.add(arcade.mesh);
-  // Fill the distant sky and lit windows behind the depth-tested furniture.
-  const far = new T.Mesh(new T.SphereGeometry(20, 16, 12), baked);
-  far.position.copy(camera.position);
-  scene.add(far);
   const deskAxis = vec(deskLamp.toward);
   const bouncePos = vec(deskLamp.pos);
   bouncePos.addScaledVector(deskAxis, (0.74 - bouncePos.y) / deskAxis.y);
@@ -136,13 +157,24 @@ async function start() {
   for (const mesh of meshes) {
     const binding = model.parser.associations.get(mesh);
     const spec = specs[mesh.material.name] || (mesh.isSkinnedMesh && specs[names[binding.primitives]]);
-    if (!spec) {mesh.material=baked; mesh.receiveShadow=true; continue;}
+    if (!spec) {
+      const letters=mesh.name.includes('移印') || mesh.parent?.name.includes('移印');
+      mesh.material=rehearsal ? (letters ? testData.ink : testData.caps) : baked;
+      mesh.receiveShadow=true; continue;
+    }
     if (!spec.alpha) {mesh.visible=false; continue;}
-    const {material, depth} = characterMaterial(spec, maps, lighting);
+    const face=rehearsal && ['face','face_z','face_z2','face_z2b'].some(name=>specs[name]===spec);
+    const {material, depth} = characterMaterial(spec, maps, lighting,face?testData.faceShadowFade:null);
+    const hasCloth=rehearsal && mesh.geometry.attributes._greeting?.array.some(v=>v>0);
+    if(hasCloth){
+      setup.bindGreetingCloth(material,testData.cloth);
+      setup.bindGreetingCloth(depth,testData.cloth);
+    }
     mesh.material = material; mesh.customDepthMaterial = depth;
     mesh.castShadow = spec.cast; mesh.receiveShadow = spec.receive; mesh.frustumCulled=false;
     if (spec.edge && spec.alpha > 0.9) {
       const edge = new T.SkinnedMesh(mesh.geometry, edgeMaterial(spec));
+      if(hasCloth)setup.bindGreetingCloth(edge.material,testData.cloth);
       edge.bind(mesh.skeleton, mesh.bindMatrix);
       edge.position.copy(mesh.position); edge.quaternion.copy(mesh.quaternion); edge.scale.copy(mesh.scale);
       edge.morphTargetInfluences = mesh.morphTargetInfluences;
@@ -152,7 +184,7 @@ async function start() {
   scene.add(model.scene);
   const mixer = new T.AnimationMixer(model.scene);
   if (!model.animations.length) throw new Error('导出文件缺少打字动画');
-  for (const clip of model.animations) {
+  for (const clip of rehearsal ? [] : model.animations) {
     // Frame 1 is the beginning. Frame 451 closes the authored 450-frame cycle.
     for (const track of clip.tracks) track.times = track.times.map(time => time - 1 / 30);
     clip.duration = 15;
@@ -161,15 +193,17 @@ async function start() {
   let close = false, playing = true, dirty = true, last = 0;
   const syncArcade = () => arcade?.setPlaying(playing && !document.hidden);
   function resize() {
-    const width = Math.max(1, Math.min(innerWidth, innerHeight * 16 / 9));
+    const area=canvas.parentElement;
+    const width = Math.max(1, Math.min(area.clientWidth, area.clientHeight * 16 / 9));
     const height = Math.round(width * 9 / 16);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1920 / width));
     renderer.setSize(width, height);
     dirty = true;
   }
   addEventListener('resize', resize);
+  if (rehearsal) new ResizeObserver(resize).observe(canvas.parentElement);
   resize();
-  document.querySelector('#view').onclick = event => {
+  if (!rehearsal) document.querySelector('#view').onclick = event => {
     close = !close;
     const crop = new T.Matrix4();
     if (close) crop.set(2.05,0,0,-0.90, 0,2.05,0,-0.70, 0,0,1,0, 0,0,0,1);
@@ -184,17 +218,26 @@ async function start() {
   };
   document.addEventListener('visibilitychange', () => {last=0; dirty=true; syncArcade();});
   syncArcade();
-  mixer.setTime(103 / 30);
+  const resume=()=>{
+    playing=true;last=0;dirty=true;syncArcade();
+    document.querySelector('#play').textContent='暂停';
+  };
+  const controls = rehearsal && setup.rehearsalControls(camera,model,testData,await json('transitions.json'),
+    renderer,()=>renderer.render(scene,camera),resume,()=>fufuMixer.setTime(0));
+  const tick = rehearsal ? controls.tick : dt => mixer.update(dt);
+  if (!rehearsal) mixer.setTime(103 / 30);
   document.querySelector('footer').hidden = false;
   status.hidden = true;
   renderer.setAnimationLoop(now => {
-    if (document.hidden || (!playing && !dirty)) return;
+    const movingCamera=!playing && rehearsal && controls.cameraMoving();
+    if (document.hidden || (!playing && !dirty && !movingCamera)) {last=0; return;}
     if (last && now-last < 1000 / 60 - 1) return;
     if (playing && last) {
-      mixer.update((now-last) / 1000);
+      tick(rehearsal ? Math.min(.15,(now-last)/1000) : (now-last)/1000);
       fufuMixer?.update((now-last) / 1000);
       terminal?.advance(now-last);
     }
+    if (movingCamera && last) controls.moveCamera(Math.min(.15,(now-last)/1000));
     last=now; renderer.render(scene,camera); dirty=false;
   });
 }

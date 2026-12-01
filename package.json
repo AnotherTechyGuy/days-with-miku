@@ -15,7 +15,10 @@
     "test": "tsx --test tests/*.test.ts",
     "scene": "node scripts/scene-preview.mjs",
     "scene:build": "python scripts/build-scene-assets.py",
-    "scene:check": "node scripts/check-three-motion.mjs"
+    "scene:build-rehearsal": "python scripts/build-rehearsal.py",
+    "scene:check": "node scripts/check-three-motion.mjs",
+    "scene:check-rehearsal": "node scripts/check-rehearsal.mjs",
+    "scene:audit-actions": "node scripts/check-action-sources.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.5.2",

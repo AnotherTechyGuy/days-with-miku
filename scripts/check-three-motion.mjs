@@ -11,14 +11,9 @@ if (!process.argv[2]) {
   const response = await load('../scene/message-response.json');
   const library = await load('../animation/library.lock.json');
   assert.ok(library['actions/' + response.bubbleAction + '.blend']);
-  const previews = Object.values(library).map(row => row.preview).filter(Boolean);
   for (const [activity, reaction] of Object.entries(response.reactionByActivity)) {
     assert.ok(library['actions/' + activity + '.blend']);
     assert.ok(library['actions/' + reaction + '.blend']);
-    const preview = previews.find(item => item.reaction === reaction);
-    assert.ok(preview, 'Missing review for ' + reaction);
-    assert.equal((preview.reactionStartFrame - preview.bubbleStartFrame) / preview.fps,
-      response.reactionDelaySeconds, 'Refresh the demonstration timing for ' + reaction);
   }
 }
 const input = process.argv[2] ?? join(await sceneAssets({checkSources: true}), 'typing.glb');
