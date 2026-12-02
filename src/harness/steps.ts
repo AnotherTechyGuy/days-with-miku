@@ -21,7 +21,7 @@ interface Part { type: string; id?: string; name?: string; arguments?: Record<st
 interface Message { role: string; content?: unknown; toolCallId?: string; isError?: boolean; }
 type Edit = { oldText: string; newText: string };
 
-export function stepsFromMessages(messages: Message[]): SessionSteps {
+export function stepsFromMessages(messages: Message[], resultPath: (path: string) => string = path => path): SessionSteps {
   const steps: ToolStep[] = [], byCall = new Map<string, ToolStep>();
   const mutations: { call?: string; path: string; content?: string; edits?: Edit[] }[] = [];
   for (const message of messages) {
@@ -52,11 +52,12 @@ export function stepsFromMessages(messages: Message[]): SessionSteps {
   const changes = new Map<string, FileChange>();
   for (const mutation of mutations) {
     if (!mutation.call || byCall.get(mutation.call)?.isError !== false) continue;
-    const prior = changes.get(mutation.path);
-    if (mutation.content !== undefined) changes.set(mutation.path, { path: mutation.path, kind: 'write', content: mutation.content });
+    const path = resultPath(mutation.path);
+    const prior = changes.get(path);
+    if (mutation.content !== undefined) changes.set(path, { path, kind: 'write', content: mutation.content });
     else if (prior?.kind === 'write') {
       prior.content = mutation.edits!.reduce((text, edit) => text.replace(edit.oldText, () => edit.newText), prior.content ?? '');
-    } else changes.set(mutation.path, { path: mutation.path, kind: 'edit', edits: [...(prior?.edits ?? []), ...mutation.edits!] });
+    } else changes.set(path, { path, kind: 'edit', edits: [...(prior?.edits ?? []), ...mutation.edits!] });
   }
   return { steps, changes: [...changes.values()] };
 }

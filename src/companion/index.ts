@@ -1,5 +1,5 @@
 import type { AppTool } from '../harness/index.js';
-import type { WorkService } from '../work/index.js';
+import type { TaskRecord, WorkService } from '../work/index.js';
 export { companionRole, companionToolGuide, loadCompanionPrompt } from './prompt.js';
 export { PersonalNotes, reflectionPrompt, handoffPrompt, handoffInput, ownTimePrompt } from './memory.js';
 
@@ -7,8 +7,8 @@ export { PersonalNotes, reflectionPrompt, handoffPrompt, handoffInput, ownTimePr
 export interface MessageContext { taskId: string; step?: number; notes?: string[]; }
 
 // The companion receives the task reference and the user's original words together and forwards them.
-export function contextMessage(task: { id: string; title: string }, context: MessageContext, text: string, step?: { tool: string; detail: string }): string {
-  const lines = [`（用户在看后台任务「${task.title}」，任务 ID：${task.id}。）`];
+export function contextMessage(task: Pick<TaskRecord, 'id' | 'title' | 'sessionId'>, context: MessageContext, text: string, step?: { tool: string; detail: string }): string {
+  const lines = [`（本条消息关于已有任务「${task.title}」，任务 ID：${task.id}。继续这项工作时调用 work_message，原 worker 的 sessionId：${task.sessionId}。）`];
   if (context.step !== undefined && step) lines.push(`引用第 ${context.step + 1} 步：${step.tool} ${step.detail}`.trimEnd());
   if (context.notes?.length) lines.push('成果上的批注：', ...context.notes.map((note, i) => `${i + 1}. ${note || '（没写说明，见截图）'}`));
   lines.push(text.trim() ? `用户原话：${text}` : '用户没有另外说话。');
@@ -55,7 +55,7 @@ export function companionTools(work: WorkService): AppTool[] {
       parameters: schema({ taskId: text }), execute: async args => work.taskResult(string(args, 'taskId')),
     },
     {
-      name: 'work_message', description: '向已有 worker 或工作会话追加要求，可立即引导或留到下一轮。',
+      name: 'work_message', description: '继续已有任务与成果批注，使用该任务原 worker 的 sessionId。也可向普通工作会话追加要求。',
       parameters: schema({ sessionId: text, message: text, attachments, mode: { type: 'string', enum: ['steer', 'followUp'], description: '默认 steer。' } }, ['sessionId', 'message']),
       execute: async args => {
         const id = string(args, 'sessionId');

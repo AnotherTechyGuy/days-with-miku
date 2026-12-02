@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { describeModel, loadConfig, modelFromSettings, saveModelConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
@@ -8,6 +9,7 @@ import { request } from '../src/client.js';
 import { createStore } from '../web/app/store.js';
 import { updateRunPreview } from '../src/preview.js';
 import { companionTools, contextMessage } from '../src/companion/index.js';
+import { PiFactory } from '../src/harness/index.js';
 import { stepsFromMessages, toolDetail } from '../src/harness/steps.js';
 import type { RunRecord, TaskRecord } from '../src/work/index.js';
 import { ControlledFactory, temporary, until } from './helpers.js';
@@ -36,6 +38,34 @@ test('tool use becomes display steps; only successful write/edit calls list chan
   assert.equal(toolDetail(undefined), '');
 });
 
+test('saved Pi write and edit paths project to a single task result', async () => {
+  const tmp = temporary(), cwd = tmp.dir('project');
+  const factory = new PiFactory(loadConfig(tmp.dir('state')));
+  try {
+    const file = resolve(cwd, 'index.html');
+    const alias = process.platform === 'win32' && /^[a-z]:/i.test(file)
+      ? '/mnt/' + file[0]!.toLowerCase() + file.slice(2).replaceAll('\\', '/')
+      : pathToFileURL(file).href;
+    const writes = [
+      ['write', { path: alias, content: '<button>waiting</button>' }],
+      ['edit', { path: file, edits: [{ oldText: 'waiting', newText: '待确认' }] }],
+      ['edit', { path: './index.html', edits: [{ oldText: '待确认', newText: '待人工确认' }] }],
+    ] as const;
+    const messages = writes.flatMap(([name, args], index) => [
+      { role: 'assistant', content: [{ type: 'toolCall', id: String(index), name, arguments: args }] },
+      { role: 'toolResult', toolCallId: String(index), isError: false, content: [] },
+    ]);
+    const timestamp = new Date().toISOString();
+    const records = [{ type: 'session', version: 3, id: 'fixture', timestamp, cwd },
+      ...messages.map((message, i) => ({ type: 'message', id: String(i + 1), parentId: i ? String(i) : null, timestamp, message }))];
+    const ref = resolve(tmp.root, 'worker.jsonl');
+    writeFileSync(ref, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+    const { steps, changes } = await factory.readSteps(ref);
+    assert.deepEqual(steps.map(step => step.detail), [alias, file, './index.html']);
+    assert.deepEqual(changes, [{ path: 'index.html', kind: 'write', content: '<button>待人工确认</button>' }]);
+  } finally { await factory.close(); tmp.cleanup(); }
+});
+
 test('desktop reconnect replaces display state and queued messages promoted to steering appear only once', () => {
   const store = createStore(updateRunPreview);
   const snapshot = { type: 'snapshot', seq: 12, companionId: 'main', sessions: [], runs: [], tasks: [] };
@@ -53,9 +83,10 @@ test('desktop reconnect replaces display state and queued messages promoted to s
 });
 
 test('a message about a task carries the reference, quoted step, annotations and the original words', () => {
-  const text = contextMessage({ id: 'task-1', title: '报表按月筛选' }, { taskId: 'task-1', step: 1, notes: ['按钮换蓝色', ''] },
+  const text = contextMessage({ id: 'task-1', title: '报表按月筛选', sessionId: 'worker-1' }, { taskId: 'task-1', step: 1, notes: ['按钮换蓝色', ''] },
     '文件名用两位月份', { tool: 'bash', detail: 'npm test' });
   assert.match(text, /报表按月筛选.*task-1/);
+  assert.match(text, /work_message.*sessionId：worker-1/);
   assert.match(text, /引用第 2 步：bash npm test/);
   assert.match(text, /1\. 按钮换蓝色\n2\. （没写说明，见截图）/);
   assert.match(text, /用户原话：文件名用两位月份$/);

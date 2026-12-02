@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import {
@@ -511,7 +511,16 @@ export class PiSessionFactory implements ExecutionFactory {
   }
   async readSteps(ref: string) {
     if (!existsSync(ref)) return { steps: [], changes: [] };
-    const entries = SessionManager.open(ref).getEntries();
-    return stepsFromMessages(entries.flatMap(entry => entry.type === 'message' ? [entry.message as Parameters<typeof stepsFromMessages>[0][number]] : []));
+    const manager = SessionManager.open(ref);
+    const cwd = manager.getHeader()?.cwd;
+    const messages = manager.getEntries().flatMap(entry => entry.type === 'message' ? [entry.message as Parameters<typeof stepsFromMessages>[0][number]] : []);
+    if (!cwd) return stepsFromMessages(messages);
+    const { resolveToolPath } = await piNative();
+    return stepsFromMessages(messages, rawPath => {
+      const file = resolveToolPath(rawPath, cwd);
+      const local = relative(cwd, file);
+      const outside = local === '..' || local.startsWith('..' + sep) || isAbsolute(local);
+      return (outside ? file : local).split(sep).join('/');
+    });
   }
 }
