@@ -221,7 +221,7 @@ export class PiSessionFactory implements ExecutionFactory {
       }) } : undefined,
       resourceLoaderOptions: {
         extensionFactories: privateReview ? [] : isCompanion
-          ? [...native.extensions, companionContext(options.appendPrompt, options.tools, () => current.personalContext, () => outreachPrompt)] : native.extensions,
+          ? [...native.extensions, companionContext(options.appendPrompt, options.tools, () => current.personalContext, () => outreachPrompt, () => current.quoteInputs)] : native.extensions,
         ...(options.rolePrompt ? { systemPromptOverride:(base: string | undefined) => [options.rolePrompt,base].filter(Boolean).join('\n\n') } : {}),
         ...(privateReview ? { noExtensions: true, noPromptTemplates: true,
           systemPromptOverride: () => options.appendPrompt, appendSystemPrompt: [] } : {}),

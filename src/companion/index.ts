@@ -39,10 +39,14 @@ export function companionTools(work: WorkService): AppTool[] {
     {
       name: 'work_delegate',
       description: '在指定目录启动 worker，传入任务要求和相关材料。',
-      parameters: schema({ title: text, goal: text, cwd: directory, attachments }, ['title', 'goal', 'cwd']),
+      parameters: schema({ title: text, goal: text, cwd: directory, attachments, references: { type: 'array', items: text,
+        description: '从近期消息的 [u…] 标记选与本任务有关的用户原话，填标记内的 ID。' } }, ['title', 'goal', 'cwd']),
       execute: async args => {
         const input = workerInput(string(args, 'goal'), args.attachments as string[] | undefined);
-        const { id, sessionId } = work.delegate(string(args, 'title'), input.text, string(args, 'cwd'), { attachments: input.attachments });
+        const quotes = (await work.companionQuotes((args.references as string[] | undefined) ?? []))
+          .filter(quote => !input.text.includes(quote));
+        const goal = quotes.length ? `${input.text}\n\n引用的用户原话：\n${quotes.join('\n\n')}` : input.text;
+        const { id, sessionId } = work.delegate(string(args, 'title'), goal, string(args, 'cwd'), { attachments: input.attachments });
         return { id, sessionId };
       },
     },

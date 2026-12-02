@@ -203,6 +203,7 @@ export class WorkService {
     return this.options.factory.open({ id: session.id, cwd: session.cwd, ref: session.ref, model: session.model, thinking: session.thinking,
       rolePrompt:session.role === 'companion' ? companionRole + '\n- ' + directoryRule : undefined,
       speakingFirst: isOutreach(active?.record),
+      quoteInputs: session.role === 'companion' ? this.companionQuoteInputs() : undefined,
       personalContext: this.options.personalMemory && session.role === 'companion' ? this.personalContext(session.ref) : undefined,
       projectContext: session.role !== 'companion', appendPrompt: session.role === 'companion' ? this.options.companionPrompt : collaboration,
       tools: session.role === 'companion' ? this.companionTools : foreground?.tools(false) ?? [], onEvent: event => this.executionEvent(session.id, event) });
@@ -410,6 +411,28 @@ export class WorkService {
     const message = run.taskMessages?.[index];
     if (message && !this.store.tasks().some(task => task.id === message.taskId && task.sessionId === workerId)) return;
     return { prompt: index === 0 ? run.input : run.directives[index - 1]!, attachments: message?.attachments };
+  }
+
+  private companionQuoteInputs(): string[] {
+    const runs = this.store.memoryRuns(this.companionId);
+    const active = this.active.get(this.companionId)?.record;
+    if (active) runs.push(active);
+    return runs.flatMap(run =>
+      [run.source === 'user' ? run.input : '', ...run.directives]
+        .filter((text, index) => text.trim() && !run.taskMessages?.[index]));
+  }
+
+  async companionQuotes(references: readonly string[]): Promise<string[]> {
+    if (!references.length) return [];
+    const eligible = new Set(this.companionQuoteInputs());
+    const entries = await this.entries(this.companionId);
+    const quotes = new Map(entries.filter(entry => entry.role === 'user' && eligible.has(entry.text))
+      .map(entry => [`u${entry.id}`, entry.text]));
+    return [...new Set(references)].map(reference => {
+      const quote = quotes.get(reference);
+      if (quote === undefined) throw new Error(`找不到可引用的用户原话：${reference}`);
+      return quote;
+    });
   }
 
   listTasks() {
