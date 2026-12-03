@@ -4,7 +4,7 @@ import { Director } from '../director/director.js';
 import { createStore } from './store.js';
 import { createChat } from '../ui/chat.js';
 import { createPanel, icon } from '../ui/panel.js';
-import { tasksPanel, taskPanel } from '../ui/tasks.js';
+import { tasksPanel, taskPanel, localFilePanel } from '../ui/tasks.js';
 import { skillsPanel, skillPanel } from '../ui/skills.js';
 import { settingsPanel } from '../ui/settings.js';
 import { openTaskResult } from '../ui/result-tabs.js';
@@ -31,9 +31,15 @@ async function start() {
   let stage, crt;
   const chat = createChat({
     store, api, desktop,
-    onOpenTask: (id,file,runId,changes) => openTaskResult(nav,{ id,file,runId,changes }),
+    onOpenTask: params => openTaskResult(nav,params),
     onSent: () => { userSendAt = Date.now(); },
-    onLink: href => desktop.shell.open(href).catch(error => chat.system(error.message)),
+    onLink: href => {
+      if (/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(href)) {
+        let file = href;
+        try { file = decodeURIComponent(href); } catch { /* Literal filename. */ }
+        nav.open('localFile',{file},{replace:nav.current()?.kind === 'localFile'});
+      } else desktop.shell.open(href).catch(error => chat.system(error.message));
+    },
   });
   chat.setEnabled(false, '正在读取模型设置…');
   desktop.onEvent(event => { if (event.type === 'model-config') chat.setEnabled(true); });
@@ -42,6 +48,7 @@ async function start() {
   const nav = createPanel({
     panels: {
       tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate, onPlayback: music.duck }),
+      localFile: localFilePanel({desktop,chat,onPlayback:music.duck}),
       skills: skillsPanel({ api, onChanged: refreshSkills }), skill: skillPanel({ api, onChanged: refreshSkills }),
       settings: settingsPanel({ api, desktop, music, onModelReady: () => chat.setEnabled(true) }),
     },

@@ -12,8 +12,9 @@ export function trackFrom(file) {
 export function createMusic({ desktop, onChange, onOpenCrt }) {
   const row = document.getElementById('music');
   const audio = new Audio();
-  let volume = .6, ducked = false;
-  const applyVolume = () => { audio.volume = volume * (ducked ? .15 : 1); };
+  let volume = .6;
+  const playingPreviews = new Set();
+  const applyVolume = () => { audio.volume = volume * (playingPreviews.size ? .15 : 1); };
   let tracks = [], index = -1, folder = '';
   const state = () => ({ tracks, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder });
 
@@ -66,7 +67,10 @@ export function createMusic({ desktop, onChange, onOpenCrt }) {
   });
   return {
     reload, play, state,
-    duck(playing) { ducked = playing; applyVolume(); },
+    duck(playing, source = 'panel') {
+      if (playing) playingPreviews.add(source); else playingPreviews.delete(source);
+      applyVolume();
+    },
     setVolume(value) { volume = value; applyVolume(); void desktop.prefs.set({ volume: value }); },
   };
 }

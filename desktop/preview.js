@@ -16,6 +16,11 @@ const inside = (base, file) => { const part = relative(base, file); return part 
 const pathKey = (root, file) => '/' + relative(root,file).split(sep).map(encodeURIComponent).join('/');
 
 async function resultLocation(request, taskId, selected, runId) {
+  if (taskId == null) {
+    if (typeof selected !== 'string' || !isAbsolute(selected)) throw Error('请提供文件的绝对路径');
+    const entry = await resolveExisting(selected,selected), root = dirname(entry);
+    return { root, actualRoot:root, entry, expected:entry, changes:[] };
+  }
   const route = '/tasks/' + encodeURIComponent(taskId);
   const { session, run: latest } = await request(route);
   const run = runId && runId !== latest.id ? await request('/runs/' + encodeURIComponent(runId)) : latest;

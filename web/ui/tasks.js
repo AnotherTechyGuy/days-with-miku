@@ -158,6 +158,10 @@ export function taskPanel({ store, api, desktop, chat, annotate, onPlayback }) {
         }
         el.querySelector('.file-tab[data-current="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
         syncReference();
+        if (params.listFiles) {
+          params.listFiles = false;
+          el.querySelector('#result-picker')?.showPopover();
+        }
       }
       function select(tab) {
         if (tab && (tab.id !== id || tab.runId !== deliveryRunId && tab.runId !== currentTask().runId)) {
@@ -264,4 +268,24 @@ export function taskPanel({ store, api, desktop, chat, annotate, onPlayback }) {
       return () => { closed = true; delete params.openDelivery; remember(); stopContext(); stop(); el.onclick = el.onmouseup = null; };
     },
   };
+}
+
+// A companion can reference a known local file without a task or a worker run.
+export function localFilePanel({desktop,chat,onPlayback}) {
+  return { render(el,{file},nav) {
+    const tab = {file};
+    el.innerHTML = resultHeader({tabs:[tab],active:tab,files:[]}) + '<div class="wb" data-result></div>';
+    const close = showResult(el.querySelector('[data-result]'),{file,desktop,onPlayback,pagePosition:{},
+      onMissing(value) { el.querySelector('.file-tab').dataset.missing = String(value); }});
+    el.onclick = async event => {
+      const button = event.target.closest('button');
+      if (button?.hasAttribute('data-close-tab')) nav.close();
+      if (button?.hasAttribute('data-retry-file')) nav.refresh();
+      if (button?.dataset.fileOpen) {
+        try { await desktop.preview.openPath(null,file,null,button.dataset.fileOpen === 'folder'); }
+        catch (error) { chat.system(error.message); }
+      }
+    };
+    return () => { close(); el.onclick = null; };
+  }};
 }

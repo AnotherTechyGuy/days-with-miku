@@ -13,58 +13,11 @@ export function fileKind(path) {
   const ext = path.split('.').pop().toLowerCase();
   return Object.keys(groups).find(kind => groups[kind].includes(ext)) || 'file';
 }
-export function deliveryLinks(store,run) {
-  return (run.taskIds || []).map(id => {
-    const task = store.task(id);
-    if (!task) return '';
-    const runId = run.reportedRuns?.[id], reported = store.state.runs.get(runId);
-    const attrs = `data-task="${esc(id)}" data-run="${esc(runId || '')}"`;
-    if (reported?.files?.length) return reported.files.map(path => {
-      const kind = fileKind(path);
-      const thumb = ['image','page','video'].includes(kind) ? '<result-thumb aria-hidden="true"></result-thumb>' : icon(kind === 'audio' ? 'play' : 'file');
-      const name = reported.files.some(other => other !== path && fileName(other) === fileName(path)) ? path : fileName(path);
-      const action = kind === 'code' ? '查看' : '打开';
-      return `<button class="delivery" ${attrs} data-file="${esc(path)}">${thumb}<span>${action} ${esc(name)} ›</span></button>`;
-    }).join('');
-    if (reported?.changedFiles) return `<button class="delivery" ${attrs} data-changes>查看文件改动 ›</button>`;
-    if (!reported || reported.status !== 'returned') return `<button class="delivery" ${attrs}>查看 ${esc(task.title)} ›</button>`;
-    return '';
-  }).join('');
-}
-
-// A thumbnail exists only while its expanded message is visible. No page scripts or playback.
-export function registerThumbnails(desktop) {
-  if (customElements.get('result-thumb')) return;
-  customElements.define('result-thumb',class extends HTMLElement {
-    connectedCallback() {
-      this.observer = new IntersectionObserver(([entry]) => {
-        if (entry.isIntersecting) void this.load(); else this.release();
-      });
-      this.observer.observe(this);
-    }
-    async load() {
-      if (this.ticket) return;
-      const ticket = this.ticket = {};
-      const { task,file,run } = this.parentElement.dataset;
-      try {
-        const url = await desktop.preview.open(task,file,run);
-        if (ticket !== this.ticket) return desktop.preview.close(url);
-        this.url = url;
-        const kind = fileKind(file);
-        const media = document.createElement(kind === 'page' ? 'iframe' : kind === 'video' ? 'video' : 'img');
-        if (kind === 'page') { media.setAttribute('sandbox',''); media.tabIndex = -1; }
-        if (kind === 'video') { media.preload = 'metadata'; media.muted = true; }
-        media.src = kind === 'page' ? url + '?thumbnail' : url;
-        this.replaceChildren(media);
-      } catch { /* The filename remains usable when a thumbnail cannot be read. */ }
-    }
-    release() {
-      this.ticket = null; this.replaceChildren();
-      if (this.url) void desktop.preview.close(this.url);
-      this.url = null;
-    }
-    disconnectedCallback() { this.observer.disconnect(); this.release(); }
-  });
+export async function mountPlayer(holder,kind) {
+  const root = '/videojs/';
+  await Promise.all([import(root + kind + '-neutral.js'), import(root + 'locales/zh-CN.js')]);
+  holder.innerHTML = `<media-i18n lang="zh-CN"><${kind}-player><${kind}-neutral-skin><${kind} playsinline preload="metadata"></${kind}></${kind}-neutral-skin></${kind}-player></media-i18n>`;
+  return holder.querySelector(kind);
 }
 
 export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,scrollTop = 0, pagePosition,onMissing}) {
@@ -83,7 +36,7 @@ export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,s
       '</b><span>' + esc(file) + '</span><button data-retry-file>重试</button></div>';
   }
   async function load() {
-    url = await desktop.preview.open(task.id,file,runId);
+    url = await desktop.preview.open(task?.id,file,runId);
     if (closed) return desktop.preview.close(url);
     onMissing(false);
     if (kind === 'page' || kind === 'image') {
@@ -92,7 +45,7 @@ export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,s
       if (kind === 'image') {
         holder.innerHTML = '<div class="image-scroll"><div class="canvas"></div></div>';
         const actions = holder.parentElement.querySelector('.file-actions');
-        actions.querySelector('[data-reference]').insertAdjacentHTML('beforebegin','<button class="ib image-zoom" aria-label="放大图片" title="放大图片">'+icon('search')+'</button>');
+        actions.querySelector('[data-reference], [data-file-open]').insertAdjacentHTML('beforebegin','<button class="ib image-zoom" aria-label="放大图片" title="放大图片">'+icon('search')+'</button>');
         const viewport = holder.querySelector('.image-scroll'), zoom = actions.querySelector('.image-zoom');
         canvas = viewport.firstElementChild;
         const fit = () => {
@@ -111,8 +64,8 @@ export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,s
         holder.style.aspectRatio = surface.naturalWidth+' / '+surface.naturalHeight;
       });
       surface.addEventListener('error',() => failure('无法显示 ' + file));
-      const detachMarks = annotate(canvas,task,file,holder);
-      detach = () => { resize?.disconnect(); detachMarks(); };
+      const detachMarks = task && annotate(canvas,task,file,holder);
+      detach = () => { resize?.disconnect(); detachMarks?.(); };
       if (kind === 'page' && pagePosition) {
         const receive = e => {
           if (e.source !== surface.contentWindow || e.origin !== new URL(url).origin) return;
@@ -129,12 +82,9 @@ export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,s
       }
       surface.src = url;
     } else if (kind === 'video' || kind === 'audio') {
-      const playerRoot = '/videojs/';
-      await Promise.all([import(playerRoot + kind + '-neutral.js'), import(playerRoot + 'locales/zh-CN.js')]);
-      if (closed) return;
       holder.className = 'media-result ' + kind;
-      holder.innerHTML = `<media-i18n lang="zh-CN"><${kind}-player><${kind}-neutral-skin><${kind} playsinline preload="metadata"></${kind}></${kind}-neutral-skin></${kind}-player></media-i18n>`;
-      media = holder.querySelector(kind);
+      media = await mountPlayer(holder,kind);
+      if (closed) return;
       media.onplay = () => onPlayback(true);
       media.onpause = media.onended = () => onPlayback(false);
       media.onerror = () => { onPlayback(false); unsupported(); };

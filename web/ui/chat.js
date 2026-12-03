@@ -1,6 +1,6 @@
 // The one conversation: transcript from the companion's runs, her replies as they stream,
 // extension dialogs as plain system cards, and the composer with its optional context.
-import { deliveryLinks, registerThumbnails } from './results.js';
+import { deliveryReply } from './chat-results.js';
 import { escapeHtml as esc, markdown } from './markdown.js';
 
 const icon = id => `<svg class="i"><use href="#${id}"/></svg>`;
@@ -27,7 +27,6 @@ export function userWords(input, message) {
 export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) {
   const stream = document.getElementById('stream'), chat = document.getElementById('chat');
   const input = document.getElementById('input'), ctxRow = document.getElementById('ctx');
-  registerThumbnails(desktop);
   const nodes = new Map();
   let context = null, sending = false, expanded = false, full = false;
 
@@ -38,8 +37,8 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
       const words = userWords(input, context);
       list.push({ key, me: true, html: `<div class="av you">我</div><div class="bub">${words.ref ? `<span class="rf">${words.ref}</span>` : ''}${esc(words.text || '（看一下这些批注）')}</div>` });
     };
-    const reply = (key, text, extra = '') => list.push({ key, her: true,
-      html: `<div class="av"></div><div class="bub"><div class="sec say md">${markdown(text)}</div>${extra}</div>` });
+    const reply = (key, text, run) => list.push({ key, her: true,
+      html: `<div class="av"></div><div class="bub"><div class="sec say md">${run ? deliveryReply(store,run,text) : markdown(text)}</div></div>` });
     for (const run of store.companionRuns()) {
       const preview = store.preview(run.id);
       const liveRun = store.isLive(run);
@@ -47,11 +46,10 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
       if (run.source === 'user') user(run.id + '/in', run.input, run.taskMessages?.[0]);
       const text = liveRun ? (outreachLike ? '' : preview?.text) : run.result;
       const after = Math.min(preview?.after ?? run.replyAfter ?? run.directives.length, run.directives.length);
-      const cards = deliveryLinks(store,run);
       for (let i = 0; i <= run.directives.length; i++) {
         if (i) user(`${run.id}/d${i}`, run.directives[i - 1], run.taskMessages?.[i]);
         run.earlierReplies?.forEach((item, n) => { if (Math.min(item.after, run.directives.length) === i) reply(`${run.id}/e${n}`, item.text); });
-        if (after === i && text && !/^\s*NO_REPLY\s*$/.test(text)) reply(run.id + '/out', text, cards);
+        if (after === i && text && !/^\s*NO_REPLY\s*$/.test(text)) reply(run.id + '/out', text, run);
       }
       if (liveRun && !text && run.source !== 'review') {
         list.push({ key: run.id + '/typing', her: true, html: '<div class="av"></div><div class="bub"><div class="dots"><i></i><i></i><i></i></div></div>' });
@@ -87,7 +85,10 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
         nodes.set(item.key, el);
       }
       el.className = item.sys ? 'sys' : item.me ? 'm me' : 'm her';
-      if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+      if (el.dataset.html !== html) {
+        el.innerHTML = html;
+        el.dataset.html = html;
+      }
       if (previous ? previous.nextSibling !== el : stream.firstChild !== el) (previous ? previous.after(el) : stream.prepend(el));
       previous = el;
     }
@@ -106,26 +107,10 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
 
   stream.addEventListener('click', async event => {
     const task = event.target.closest('[data-task]');
-    if (task) return onOpenTask(task.dataset.task, task.dataset.file, task.dataset.run, task.hasAttribute('data-changes'));
+    if (task) return onOpenTask({id:task.dataset.task,file:task.dataset.file,runId:task.dataset.run,
+      changes:task.hasAttribute('data-changes'),listFiles:task.hasAttribute('data-list-files')});
     const link = event.target.closest('[data-href]');
-    if (link) {
-      const href = link.dataset.href;
-      if (!/^https?:\/\//i.test(href)) {
-        let path = href;
-        try { path = decodeURIComponent(path); } catch { /* use the literal filename */ }
-        path = path.replaceAll('\\','/').replace(/^\.\//,'');
-        const button = [...link.closest('.bub').querySelectorAll('.delivery[data-file]')].find(b => {
-          const {file,task} = b.dataset;
-          if (file === path) return true;
-          const cwd = store.state.sessions.get(store.task(task)?.sessionId)?.cwd;
-          if (!cwd) return false;
-          const absolute = cwd.replaceAll('\\','/').replace(/\/$/,'') + '/' + file;
-          return /^[a-z]:\//i.test(absolute) ? absolute.toLowerCase() === path.toLowerCase() : absolute === path;
-        });
-        if (button) return onOpenTask(button.dataset.task,button.dataset.file,button.dataset.run,false);
-      }
-      return onLink(href);
-    }
+    if (link) return onLink(link.dataset.href);
     const ask = event.target.closest('[data-ask]');
     if (ask) {
       const button = event.target.closest('[data-answer], [data-answer-field]');

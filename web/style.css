@@ -70,13 +70,9 @@ body.panel-open .chat{width:28rem}
 .chat.short .stream>*{display:none}
 .chat.short .stream>.last{display:flex;margin-top:0}
 .chat.short .stream>.last .bub{cursor:pointer}
-.chat.short result-thumb,.chat.short .delivery>.i{display:none}
-.delivery{display:flex;align-items:center;gap:.65rem;padding:.42rem 0;text-align:left;color:var(--teal-ink);font-weight:550;overflow-wrap:anywhere}
-.delivery:hover span,.delivery:focus-visible span{text-decoration:underline;text-underline-offset:.2em}
-.bub>.delivery{margin:0 1rem}
-result-thumb{position:relative;display:block;width:5rem;height:3.2rem;flex:none;overflow:hidden;border-radius:.3rem;background:#dddcd3;pointer-events:none}
-result-thumb img,result-thumb video{width:100%;height:100%;object-fit:cover}
-result-thumb iframe{width:600px;height:384px;border:0;transform:scale(.13);transform-origin:top left;background:white}
+.say .delivery,.say.md a[data-href]{color:var(--teal-ink);font:inherit;text-align:left;overflow-wrap:anywhere}
+.say .delivery:hover,.say .delivery:focus-visible,.say.md a[data-href]:hover{text-decoration:underline}
+.delivery-entry{display:block;margin:.4rem 0}
 /* Result panes size to their content up to the available window height. */
 .media-result{min-height:0;min-width:0;overflow:hidden}
 .media-result media-i18n{display:block}
