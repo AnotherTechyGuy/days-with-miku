@@ -7,7 +7,7 @@ function inline(text) {
   let html = escapeHtml(text);
   const codes = [];
   html = html.replace(/`([^`]+)`/g, (_, code) => `\u0000${codes.push(code) - 1}\u0000`);
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => `<a data-href="${href}">${label}</a>`);
+  html = html.replace(/\[([^\]]+)\]\((?:&lt;([^<>]*?)&gt;|([^)\s]+))\)/g, (_, label, spaced, plain) => `<a data-href="${spaced ?? plain}">${label}</a>`);
   html = html.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, (_, pre, url) => `${pre}<a data-href="${url}">${url}</a>`);
   html = html.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
   return html.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);

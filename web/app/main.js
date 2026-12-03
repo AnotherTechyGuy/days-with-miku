@@ -7,6 +7,7 @@ import { createPanel, icon } from '../ui/panel.js';
 import { tasksPanel, taskPanel } from '../ui/tasks.js';
 import { skillsPanel, skillPanel } from '../ui/skills.js';
 import { settingsPanel } from '../ui/settings.js';
+import { openTaskResult } from '../ui/result-tabs.js';
 import { createAnnotator } from '../ui/annotate.js';
 import { createMusic } from '../ui/music.js';
 
@@ -30,7 +31,7 @@ async function start() {
   let stage, crt;
   const chat = createChat({
     store, api, desktop,
-    onOpenTask: id => nav.open('task', { id }, { replace: true }),
+    onOpenTask: (id,file,runId,changes) => openTaskResult(nav,{ id,file,runId,changes }),
     onSent: () => { userSendAt = Date.now(); },
     onLink: href => desktop.shell.open(href).catch(error => chat.system(error.message)),
   });
@@ -40,7 +41,7 @@ async function start() {
   const annotate = createAnnotator({ chat, desktop });
   const nav = createPanel({
     panels: {
-      tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate }),
+      tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate, onPlayback: music.duck }),
       skills: skillsPanel({ api, onChanged: refreshSkills }), skill: skillPanel({ api, onChanged: refreshSkills }),
       settings: settingsPanel({ api, desktop, music, onModelReady: () => chat.setEnabled(true) }),
     },
@@ -111,7 +112,7 @@ async function start() {
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if (document.body.classList.contains('ui-hidden')) return hideUi(false);
-    if (document.querySelector('.cm.open')) return;
+    if (document.querySelector('.cm.open, :popover-open')) return;
     if (nav.current()) return nav.current().kind === 'task' || nav.current().kind === 'skill' ? nav.back() : nav.close();
     if (shot === 'crt') return leaveCrt();
   });

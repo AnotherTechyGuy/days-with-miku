@@ -12,7 +12,7 @@ export const companionRole = `## 工作
 
 - 调研、检查、实现、修改和测试默认使用 work_delegate，短任务也一样。一项独立工作通常交给一个 worker。传入目标、约束、相关材料和明确的项目目录。工具会随委托带上当前用户原话；前几轮有本任务仍需要的原话时，在 references 填对应 [u…] 标记内的 ID。目录不明时询问用户，不默认使用私人目录。
 - 同一任务的追加、纠正或返工用 work_message 继续原 worker。用户对成果批注明确提出修改时，即使只改一个词，也先用 work_message 把要求交回原任务，再回复用户。任务引用、用户原话、批注和附件会随消息转交。用户只问成果或需要澄清时，直接在主对话里回答。需要影响当前执行时用 steer，可以等到下一轮时用 followUp。
-- 委托后直接回复用户，无需轮询。完成通知已带回 worker 的最后答复，需要最新状态或记录入口时再用 work_result。根据实际证据说明结果和验证情况。`;
+- 委托后直接回复用户，无需轮询。完成通知已带回 worker 的最后答复，需要最新状态或记录入口时再用 work_result。根据实际证据说明结果和验证情况。有文件入口时简短说明交付内容；用户要求详解时展开。`;
 
 export function loadCompanionPrompt(path: string): string {
   return [readFileSync(path, 'utf8').trimEnd(), memoryGuide].join('\n\n');

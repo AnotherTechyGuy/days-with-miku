@@ -19,7 +19,8 @@ test('tool use becomes display steps; only successful write/edit calls list chan
   const result = (id: string, isError = false, text = 'ok') => ({ role: 'toolResult', toolCallId: id, isError, content: [{ type: 'text', text }] });
   const { steps, changes } = stepsFromMessages([
     { role: 'assistant', content: [{ type: 'text', text: '先看看' }, call('a', 'read', { path: 'src/a.ts' })] }, result('a'),
-    { role: 'assistant', content: [call('b', 'edit', { path: 'src/a.ts', edits: [{ oldText: 'x', newText: 'y' }] })] }, result('b'),
+    { role: 'assistant', content: [call('b', 'edit', { path: 'src/a.ts', edits: [{ oldText: 'x', newText: 'y' }] })] },
+    { ...result('b'), details:{diff:'-17 x\n+17 y'} },
     { role: 'assistant', content: [call('c', 'edit', { path: 'src/b.ts', edits: [{ oldText: 'q', newText: 'r' }] })] }, result('c', true, 'not found'),
     { role: 'assistant', content: [call('d', 'write', { path: 'notes.md', content: 'one two' })] }, result('d'),
     { role: 'assistant', content: [call('e', 'edit', { path: 'notes.md', edits: [{ oldText: 'two', newText: 'three' }] })] }, result('e'),
@@ -30,7 +31,7 @@ test('tool use becomes display steps; only successful write/edit calls list chan
   assert.equal(steps[2]!.isError, true);
   assert.equal(steps[5]!.output, '14 passed');
   assert.deepEqual(changes, [
-    { path: 'src/a.ts', kind: 'edit', edits: [{ oldText: 'x', newText: 'y' }] },
+    { path: 'src/a.ts', kind: 'edit', edits: [{ oldText: 'x', newText: 'y' }], diff:'-17 x\n+17 y' },
     { path: 'notes.md', kind: 'write', content: 'one three' },
   ]);
   assert.equal(toolDetail({ url: 'https://example.com' }), 'https://example.com');
@@ -108,13 +109,14 @@ test('desktop routes: task steps, message context, notification task ids and the
     assert.deepEqual(notice.taskIds, [task.id]);
 
     await assert.rejects(request(config.dataDir, '/messages', { text: 'x', context: { taskId: task.id, step: 4 } }), /步骤不存在/);
-    await request(config.dataDir, '/messages', { text: '文件名用两位月份', context: { taskId: task.id, step: 0, notes: ['蓝色'] } });
+    await request(config.dataDir, '/messages', { text: '文件名用两位月份', context: { taskId: task.id, file:'月报.csv', step: 0, notes: ['蓝色'] } });
     await until(() => factory.inputs.some(input => input.text.includes('用户原话：文件名用两位月份')));
     const sent = factory.inputs.findLast(input => input.text.includes('用户原话'))!.text;
+    assert.match(sent, /用户引用的文件：月报\.csv/);
     assert.match(sent, /引用第 1 步：bash npm test/);
     assert.match(sent, /1\. 蓝色/);
     const inputRun = app.work.snapshot().runs.find(run => run.input === sent)!;
-    assert.deepEqual(inputRun.taskMessages?.[0], { title: '报表', text: '文件名用两位月份', taskId: task.id, step: 0, notes: ['蓝色'] });
+    assert.deepEqual(inputRun.taskMessages?.[0], { title: '报表', text: '文件名用两位月份', taskId: task.id, file:'月报.csv', step: 0, notes: ['蓝色'] });
     const attachment = resolve(tmp.root, 'review.png');
     await request(config.dataDir, '/messages', { text: '用户原话：保持不变', attachments: [attachment], context: { taskId: task.id, notes: ['保留留白'] } });
     assert.equal(app.work.getRun(inputRun.id).taskMessages?.[1]?.text, '用户原话：保持不变');

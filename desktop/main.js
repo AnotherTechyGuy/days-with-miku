@@ -8,7 +8,7 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { loadConfig } from '../dist/config.js';
-import { closePreview, openPreview, servePreview } from './preview.js';
+import { closePreview, openPreview, resultOpenPath, servePreview } from './preview.js';
 import { events, request } from '../dist/client.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -52,6 +52,8 @@ function mounts() {
   return {
     web: join(root, 'web'), scene: join(root, 'scene'), assets: join(root, 'scene-assets', lock.bundle),
     three: join(root, 'node_modules/three/build'), addons: join(root, 'node_modules/three/examples/jsm'),
+    pdfjs: join(root, 'node_modules/pdfjs-dist'), syntax: join(root,'node_modules/@highlightjs/cdn-assets/es'),
+    videojs: join(root, 'node_modules/@videojs/cdn'), csv: join(root, 'node_modules/papaparse'),
     fonts: join(root, 'node_modules/@fontsource/noto-sans-sc'),
   };
 }
@@ -66,7 +68,7 @@ function serve() {
     answer(permission === 'clipboard-sanitized-write' && details.isMainFrame && details.requestingUrl === 'miku://app/web/index.html'));
   protocol.handle('miku', async requestInfo => {
     const url = new URL(requestInfo.url);
-    if (url.hostname !== 'app') return servePreview(url);
+    if (url.hostname !== 'app') return servePreview(requestInfo);
     const [mount, ...rest] = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     const dir = url.pathname === '/dist/preview.js' ? join(root, 'dist') :
       mount === 'music' ? musicFolder() : Object.hasOwn(base, mount) && base[mount];
@@ -128,7 +130,13 @@ handle('files:capture', async (event, rect) => {
   writeFileSync(file, image.toPNG());
   return file;
 });
-handle('preview:open', (event, taskId, selected) => openPreview(event.sender.id, path => request(config.dataDir, path), taskId, selected));
+handle('preview:open', (event, taskId, selected, runId) => openPreview(event.sender.id, path => request(config.dataDir, path), taskId, selected, runId));
+handle('preview:open-path', async (_event, taskId, file, runId, folder) => {
+  const target = await resultOpenPath(path => request(config.dataDir,path),taskId,file,runId);
+  if (folder) return shell.showItemInFolder(target);
+  const error = await shell.openPath(target);
+  if (error) throw Error(error);
+});
 handle('preview:close', (_event, url) => closePreview(url));
 handle('shell:open', async (_event, target) => {
   if (typeof target !== 'string') return;

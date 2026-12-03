@@ -1,5 +1,6 @@
 // The one conversation: transcript from the companion's runs, her replies as they stream,
 // extension dialogs as plain system cards, and the composer with its optional context.
+import { deliveryLinks, registerThumbnails } from './results.js';
 import { escapeHtml as esc, markdown } from './markdown.js';
 
 const icon = id => `<svg class="i"><use href="#${id}"/></svg>`;
@@ -9,8 +10,9 @@ const failed = { failed: '这一轮没有完成', stopped: '已停止', interrup
 export function userWords(input, message) {
   if (message) {
     const step = message.step === undefined ? '' : ' · 第 ' + (message.step + 1) + ' 步';
+    const file = message.file ? ' · ' + esc(message.file) : '';
     const notes = message.notes?.length ? ' · ' + message.notes.length + ' 条批注' : '';
-    return { text: message.text, ref: '关于 <b>' + esc(message.title) + '</b>' + step + notes };
+    return { text: message.text, ref: '关于 <b>' + esc(message.title) + '</b>' + file + step + notes };
   }
   // Older histories stored the task context only in the model input.
   if (!input.startsWith('（用户在看后台任务「')) return { text: input };
@@ -25,6 +27,7 @@ export function userWords(input, message) {
 export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) {
   const stream = document.getElementById('stream'), chat = document.getElementById('chat');
   const input = document.getElementById('input'), ctxRow = document.getElementById('ctx');
+  registerThumbnails(desktop);
   const nodes = new Map();
   let context = null, sending = false, expanded = false, full = false;
 
@@ -44,7 +47,7 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
       if (run.source === 'user') user(run.id + '/in', run.input, run.taskMessages?.[0]);
       const text = liveRun ? (outreachLike ? '' : preview?.text) : run.result;
       const after = Math.min(preview?.after ?? run.replyAfter ?? run.directives.length, run.directives.length);
-      const cards = run.taskIds?.length ? taskCards(run.taskIds) : '';
+      const cards = deliveryLinks(store,run);
       for (let i = 0; i <= run.directives.length; i++) {
         if (i) user(`${run.id}/d${i}`, run.directives[i - 1], run.taskMessages?.[i]);
         run.earlierReplies?.forEach((item, n) => { if (Math.min(item.after, run.directives.length) === i) reply(`${run.id}/e${n}`, item.text); });
@@ -61,9 +64,6 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
     if (state.storageError) list.push({ key: 'storage-error', sys: true, html: esc(state.storageError) });
     for (const [id, { sessionId, request }] of state.interactions) list.push({ key: 'ask/' + id, sys: true, ask: { id, sessionId, request } });
     return list;
-  }
-  function taskCards(ids) {
-    return ids.map(id => store.task(id)).filter(Boolean).map(task => `<div class="sec att"><div class="ah">${icon('list')}<b>${esc(task.title)}</b><em>${statusLabel(task.run.status)}</em></div><div class="acts"><button data-task="${task.id}">看成果 ›</button></div></div>`).join('');
   }
   function askHtml({ id, sessionId, request }) {
     const owner = sessionId === store.state.companionId ? '' : `（${esc(store.tasks().find(t => t.sessionId === sessionId)?.title ?? '后台任务')}）`;
@@ -106,9 +106,26 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
 
   stream.addEventListener('click', async event => {
     const task = event.target.closest('[data-task]');
-    if (task) return onOpenTask(task.dataset.task);
+    if (task) return onOpenTask(task.dataset.task, task.dataset.file, task.dataset.run, task.hasAttribute('data-changes'));
     const link = event.target.closest('[data-href]');
-    if (link) return onLink(link.dataset.href);
+    if (link) {
+      const href = link.dataset.href;
+      if (!/^https?:\/\//i.test(href)) {
+        let path = href;
+        try { path = decodeURIComponent(path); } catch { /* use the literal filename */ }
+        path = path.replaceAll('\\','/').replace(/^\.\//,'');
+        const button = [...link.closest('.bub').querySelectorAll('.delivery[data-file]')].find(b => {
+          const {file,task} = b.dataset;
+          if (file === path) return true;
+          const cwd = store.state.sessions.get(store.task(task)?.sessionId)?.cwd;
+          if (!cwd) return false;
+          const absolute = cwd.replaceAll('\\','/').replace(/\/$/,'') + '/' + file;
+          return /^[a-z]:\//i.test(absolute) ? absolute.toLowerCase() === path.toLowerCase() : absolute === path;
+        });
+        if (button) return onOpenTask(button.dataset.task,button.dataset.file,button.dataset.run,false);
+      }
+      return onLink(href);
+    }
     const ask = event.target.closest('[data-ask]');
     if (ask) {
       const button = event.target.closest('[data-answer], [data-answer-field]');
@@ -137,25 +154,47 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
   }
 
   // ---- composer ----
-  function statusLabel(status) {
-    return { queued: '排队中', steered: '在做', running: '在做', returned: '完成', failed: '没有完成', stopped: '停下了', interrupted: '中断了' }[status] || status;
-  }
-  let openTask, attachments = [];
+  let attachments = [];
   function renderContext() {
     ctxRow.hidden = !context && !attachments.length;
     if (ctxRow.hidden) { input.placeholder = '和 Miku 说点什么'; return; }
     let label = '', mark = 'list';
-    if (context?.taskId) {
+    if (context?.taskId && (context.file || context.step !== undefined || !context.annotations?.length)) {
       const task = store.task(context.taskId);
-      label = `关于 <b>${esc(task?.title ?? '任务')}</b>` + (context.step !== undefined ? ` · 第 ${context.step + 1} 步` : '') + (context.annotation?.notes.length ? ` · ${context.annotation.notes.length} 条批注` : '');
+      label = `关于 <b>${esc(context.file || task?.title || '任务')}</b>` + (context.step !== undefined ? ` · 第 ${context.step + 1} 步` : '');
     }
     if (context?.quote) { mark = 'quote'; label = (label ? label + ' · ' : '') + `引用 <b>${esc(context.quote.slice(0, 22))}${context.quote.length > 22 ? '…' : ''}</b>`; }
-    if (attachments.length) { mark = context?.taskId ? mark : 'file'; label = (label ? label + ' · ' : '') + `附件 <b>${esc(attachments.map(f => f.path.split(/[\\/]/).pop()).join('、'))}</b>`; }
-    ctxRow.innerHTML = `${icon(mark)}<span class="tx">${label}</span><button class="x" title="不带这件事">${icon('x')}</button>`;
-    ctxRow.querySelector('.x').onclick = () => { attachments = []; context?.annotation?.consume([...context.annotation.notes]); setContext(null); };
-    input.placeholder = context?.annotation?.notes.length ? '再补一句（可以不写）' : '和 Miku 说点什么';
+    if (attachments.length && !context) mark = 'file';
+    const attachmentRow = attachments.length ? '<div class="annotation-item"><span>附件 <b>' +
+      esc(attachments.map(f => f.path.split(/[\\/]/).pop()).join('、')) +
+      '</b></span><button class="x" data-clear-files aria-label="移除附件">'+icon('x')+'</button></div>' : '';
+    const groups = context?.annotations || [];
+    const rows = groups.map((draft,i) => `<div class="annotation-item"><span><b>${esc(draft.file)}</b> · ${draft.notes.length} 条批注</span><button class="x" data-remove="${i}" aria-label="移除 ${esc(draft.file)} 的批注">${icon('x')}</button></div>`).join('');
+    const ordinary = label ? `<div class="annotation-item"><span class="tx">${label}</span><button class="x" data-clear title="移除引用">${icon('x')}</button></div>` : '';
+    ctxRow.innerHTML = icon(mark) + '<div class="annotation-list">'+rows+ordinary+attachmentRow+'</div>';
+    ctxRow.onclick = event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-remove')) return removeAnnotation(groups[Number(button.dataset.remove)]);
+      if (button.hasAttribute('data-clear-files')) { attachments = []; renderContext(); return; }
+      if (context) setContext(groups.length ? {taskId:context.taskId,annotations:groups} : null);
+    };
+    input.placeholder = groups.length ? '再补一句（可以不写）' : '和 Miku 说点什么';
   }
-  function setContext(next) { context = next; renderContext(); }
+  function removeAnnotation(draft) {
+    if (!context?.annotations?.includes(draft)) return;
+    const annotations = context.annotations.filter(item => item !== draft);
+    setContext(annotations.length || context.file || context.quote || context.step !== undefined ? {...context,annotations} : null);
+  }
+  function updateAnnotation(taskId,draft) {
+    if (!draft.notes.length) return removeAnnotation(draft);
+    const base = context?.taskId === taskId ? context : {taskId};
+    const annotations = [...(base.annotations || [])];
+    if (!annotations.includes(draft)) annotations.push(draft);
+    setContext({...base,file:base.file === draft.file ? undefined : base.file,annotations});
+  }
+  const contextListeners = new Set();
+  function setContext(next) { context = next; renderContext(); for (const notify of contextListeners) notify(); }
   function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * .2) + 'px'; }
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', event => {
@@ -174,31 +213,32 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
     let text = original.trim();
     const ctx = context;
     if (ctx?.quote) text = `「${ctx.quote}」\n${text}`;
-    const annotation = ctx?.annotation, marks = [...(annotation?.notes || [])];
+    const groups = (ctx?.annotations || []).map(draft => ({draft, marks:[...draft.notes], shot:draft.shot}));
     const submitted = attachments.slice();
     const files = submitted.map(file => file.path);
-    if (!text && !marks.length && !files.length) return;
+    if (!text && !groups.length && !files.length) return;
     sending = true;
     try {
-      const shot = marks.length ? await annotation.shot : null;
-      if (marks.length && !shot) throw new Error('未能截取批注画面，请打开成果后重试。');
-      const notes = marks.map(n => annotation.file + (n.sel ? ' [' + n.sel + ']' : '') + '：' + (n.text || '见截图'));
-      const body = { text: text || '看一下这些附件', attachments: shot ? [...files, shot] : files };
+      const shots = await Promise.all(groups.map(group => group.shot));
+      if (shots.some(shot => !shot)) throw new Error('未能截取批注画面，请打开成果后重试。');
+      const notes = groups.flatMap(({draft,marks},i) => marks.map(n => draft.file +
+        (groups.length > 1 ? '（截图 '+shots[i].split(/[\\/]/).pop()+'）' : '') +
+        (n.sel ? ' [' + n.sel + ']' : '') + '：' + (n.text || '见截图')));
+      const body = { text: text || '看一下这些附件', attachments:[...files,...shots] };
       if (!body.attachments.length) delete body.attachments;
-      if (ctx?.taskId) body.context = { taskId: ctx.taskId, step: ctx.step, notes };
+      if (ctx?.taskId) body.context = { taskId: ctx.taskId, file: ctx.file || (groups.length === 1 ? groups[0].draft.file : undefined), step: ctx.step, notes };
       if (ctx?.taskId) body.text = text;
       await api('/messages', body);
       if (input.value.startsWith(original)) { input.value = input.value.slice(original.length); autosize(); }
       attachments = attachments.filter(file => !submitted.includes(file));
-      if (marks.length) annotation.consume(marks);
-      if (context && context.taskId === ctx?.taskId) {
-        const next = { ...context };
-        if (next.quote === ctx?.quote) delete next.quote;
-        if (next.step === ctx?.step) delete next.step;
-        if (!next.annotation?.notes.length) delete next.annotation;
-        if (next.taskId !== openTask && !next.annotation) delete next.taskId;
-        setContext(next.taskId || next.quote ? next : null);
-      } else renderContext();
+      for (const {draft,marks} of groups) draft.consume(marks);
+      if (context === ctx) {
+        const remaining = groups.filter(({draft}) => draft.notes.length).map(({draft}) => draft);
+        setContext(remaining.length ? {taskId:ctx.taskId,annotations:remaining} : null);
+      } else {
+        for (const {draft} of groups) if (!draft.notes.length) removeAnnotation(draft);
+        renderContext();
+      }
       onSent(ctx);
     } catch (error) { system(error.message); }
     finally { sending = false; }
@@ -215,7 +255,11 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink }) 
 
   return {
     setFull(value) { full = value; if (value) expanded = false; layout(); },
-    setContext, context: () => context, viewTask(id) { openTask = id; }, system,
+    reference(next) {
+      setContext({...next,annotations:context?.taskId === next.taskId ? context.annotations : undefined});
+    },
+    updateAnnotation, context: () => context, system,
+    onContextChange(fn) { contextListeners.add(fn); return () => contextListeners.delete(fn); },
     busy: () => !!input.value.trim(),
     focus: () => input.focus(),
     setEnabled(on, placeholder) {

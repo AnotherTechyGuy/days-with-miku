@@ -12,6 +12,8 @@ export function trackFrom(file) {
 export function createMusic({ desktop, onChange, onOpenCrt }) {
   const row = document.getElementById('music');
   const audio = new Audio();
+  let volume = .6, ducked = false;
+  const applyVolume = () => { audio.volume = volume * (ducked ? .15 : 1); };
   let tracks = [], index = -1, folder = '';
   const state = () => ({ tracks, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder });
 
@@ -36,7 +38,7 @@ export function createMusic({ desktop, onChange, onOpenCrt }) {
     folder = listing.folder;
     tracks = listing.files.map(trackFrom);
     const prefs = await desktop.prefs.get();
-    audio.volume = prefs.volume ?? .6;
+    volume = prefs.volume ?? .6; applyVolume();
     const remembered = tracks.findIndex(t => t.file === prefs.track);
     index = tracks.length ? Math.max(0, remembered) : -1;
     if (index >= 0) {
@@ -64,6 +66,7 @@ export function createMusic({ desktop, onChange, onOpenCrt }) {
   });
   return {
     reload, play, state,
-    setVolume(value) { audio.volume = value; void desktop.prefs.set({ volume: value }); },
+    duck(playing) { ducked = playing; applyVolume(); },
+    setVolume(value) { volume = value; applyVolume(); void desktop.prefs.set({ volume: value }); },
   };
 }
