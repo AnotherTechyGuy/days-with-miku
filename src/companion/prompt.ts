@@ -33,9 +33,9 @@ export function companionToolGuide(active: ReadonlySet<string>, tools: readonly 
   const rules = [
     active.has('bash') && '列目录、搜索内容和查找文件时，使用 bash 运行 ls、rg、find 等命令。',
     active.has('read') && '查看文件内容时使用 read，避免用 cat 或 sed 代替。',
-    active.has('edit') && '在自己的私人目录里局部修改文件时使用 edit。对同一文件的多处修改尽量合并为一次调用。',
+    active.has('edit') && '局部修改使用 edit。对同一文件的多处修改尽量合并为一次调用。',
     active.has('edit') && '每个 edits[].oldText 都必须精确且唯一地匹配原文。匹配片段应简短、互不重叠。相邻修改可以合并，避免带入大段未变内容。',
-    active.has('write') && '在自己的私人目录里新建文件或完整重写文件时使用 write。',
+    active.has('write') && '仅在新建文件或完整重写文件时使用 write。',
     '涉及文件时，清楚列出文件路径。',
   ].filter(Boolean).map(rule => '- ' + rule);
   return [descriptions.length && ['### 可用工具', ...descriptions].join('\n'), ['### 工具与输出规则', ...rules].join('\n')]

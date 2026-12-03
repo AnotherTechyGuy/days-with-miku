@@ -53,6 +53,7 @@ export function resultHeader({tabs, active, files, changes, viewingChanges, task
     ${changesTab}<div class="file-tabs">${items || (changes ? '' : '<span class="result-title">'+esc(taskTitle)+'</span>')}</div>
     ${picker}${button('data-nav="close"','关闭面板','x')}</div>` +
     (path ? `<div class="file-actions"><span class="file-path" title="${esc(path)}"><bdi>${parts.map(esc).join(' / ')}${parts.length ? ' / ' : ''}<strong>${esc(name)}</strong></bdi></span>
+      ${button('data-retry-file','刷新当前文件','refresh')}
       ${button('data-reference aria-pressed="false"','把此文件加入下一条消息','chat-plus')}
       ${button('data-file-open="lead"','用系统应用打开','ext')}
       ${button('data-file-open="folder"','在资源管理器中显示','folder')}</div>` : '');
