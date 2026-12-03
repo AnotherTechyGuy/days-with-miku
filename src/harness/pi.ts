@@ -15,7 +15,7 @@ import { piNative } from './native.js';
 import { configurePiDirectory } from './resources.js';
 import { configureModel } from './models.js';
 import { stepsFromMessages, toolDetail } from './steps.js';
-import { companionContext, companionMaintenance, promptReview } from './companion-context.js';
+import { companionContext, companionMaintenance, promptReview, restoreLegacyOutreachTools } from './companion-context.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 const fileContent = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : '';
@@ -288,6 +288,7 @@ export class PiSessionFactory implements ExecutionFactory {
         },
         onError: error => notice(`扩展错误：${error.error}`, 'error'),
       });
+      if (isCompanion && options.ref) restoreLegacyOutreachTools(session, native.defaultTools);
     } catch (error) { await dispose(); throw error; }
     const toolText = (result: unknown) => {
       const content = (result as { content?: unknown } | null)?.content;
@@ -372,12 +373,6 @@ export class PiSessionFactory implements ExecutionFactory {
       return native.files.processFileArguments(attachments, { autoResizeImages: false });
     };
     const maintenance = options.personalContext !== undefined ? companionMaintenance(session, runtime) : undefined;
-    let beforeOutreach: string[] | undefined;
-    const restoreTools = () => {
-      if (beforeOutreach) session.setActiveToolsByName(beforeOutreach);
-      beforeOutreach = undefined;
-      outreachPrompt = undefined;
-    };
     const handle: ExecutionSession = {
       ref,
       ...maintenance,
@@ -398,18 +393,15 @@ export class PiSessionFactory implements ExecutionFactory {
             native.http.configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
             return { text: '已重新加载 Pi 资源；原工作记录保留，工具连接已重新建立。' };
           }
-          if (current.speakingFirst) {
-            outreachPrompt = text;
-            beforeOutreach = session.getActiveToolNames();
-            session.setActiveToolsByName(beforeOutreach.filter(name => name === 'read'));
-          }
           if (routedReview) text = digestReviewInput(text);
           const files = await filesFor(attachments);
           if (options.memoryReview) await promptReview(session,text);
-          else if (current.speakingFirst) await session.sendCustomMessage({
-            customType:'miku-outreach', content:'[Miku 主动发言]', display:false,
-          }, { triggerTurn:true });
-          else await session.prompt((files?.text ?? '') + text, { images: files?.images });
+          else if (current.speakingFirst) {
+            outreachPrompt = text;
+            await session.sendCustomMessage({
+              customType:'miku-outreach-message', content:'[Miku 主动发言]', display:false,
+            }, { triggerTurn:true });
+          } else await session.prompt((files?.text ?? '') + text, { images: files?.images });
           const last = lastAssistant as Extract<(typeof session.messages)[number], { role: 'assistant' }> | undefined;
           if (exhaustedReview) return { reviewLimit: exhaustedReview, text: '复盘达到 Hermes 的' + exhaustedReview + '预算，保留已完成的候选。' };
           if (last?.stopReason === 'error' || last?.stopReason === 'aborted') throw new Error(last.errorMessage ?? `模型运行 ${last.stopReason}`);
@@ -418,14 +410,13 @@ export class PiSessionFactory implements ExecutionFactory {
           const end = manager.getLeafId();
           return { text: output, evidence: end && !options.skillReview && end !== start ? { start, end, toolIterations, modelIterations: iterations, skillManaged,
             model: session.model ? { provider: session.model.provider, id: session.model.id } : undefined } : undefined };
-        } finally { restoreTools(); running = false; }
+        } finally { outreachPrompt = undefined; running = false; }
       },
       steer: async (text, attachments) => {
         if (!running) return false;
         const files = await filesFor(attachments);
-        if (!running || !session.isStreaming) return false;
+        if (!running || outreachPrompt !== undefined || !session.isStreaming) return false;
         text = (files?.text ?? '') + text;
-        restoreTools();
         const disposition = await session.steer(text, files?.images);
         // Input preprocessing may finish after prompt(). A message still in Pi's
         // queue at that point was not consumed; work persists it for the next turn.
