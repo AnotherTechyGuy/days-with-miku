@@ -450,7 +450,7 @@ export class WorkService {
     }
     if (active.record.stopRequested) throw new Error('该会话正在停止；停止完成后可继续发送消息');
     const enqueue = () => this.queueMessage(sessionId, text, queued?.source ?? source, queued?.id, attachments, message);
-    if (mode === 'followUp' || !active.accepting) return enqueue();
+    if (mode === 'followUp' || !active.accepting || isOutreach(active.record)) return enqueue();
     // Serialize input delivery only, never other sessions or the shared directory.
     const delivery = active.deliveries.then(async (): Promise<MessageReceipt> => {
       if (this.closing) throw new Error('后台正在关闭');
@@ -743,12 +743,13 @@ export class WorkService {
         const task = this.store.tasks().find(item => item.sessionId === session.id);
         if (task) this.store.saveTask({ ...task, noticePending: true });
       });
-      if (isOutreach(run)) this.outreach?.turnFinished();
+      const outreach = isOutreach(run);
+      if (outreach) this.outreach?.turnFinished();
       this.active.delete(session.id);
       for (const [id, item] of this.interactions) if (item.sessionId === session.id) this.interactions.delete(id);
       this.updateOutreachBusy();
       this.emit({ type: 'run', sessionId: session.id, runId: run.id });
-      if (this.closing || run.status === 'failed' || run.status === 'interrupted') {
+      if (this.closing || (!outreach && (run.status === 'failed' || run.status === 'interrupted'))) {
         this.endQueued(session.id, 'interrupted', '前一轮未正常完成，排队消息未执行；核对记录后显式继续。');
       }
       this.pumpQueue();
