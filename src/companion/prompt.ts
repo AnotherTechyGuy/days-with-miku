@@ -36,7 +36,7 @@ export function companionToolGuide(active: ReadonlySet<string>, tools: readonly 
     active.has('edit') && '局部修改使用 edit。对同一文件的多处修改尽量合并为一次调用。',
     active.has('edit') && '每个 edits[].oldText 都必须精确且唯一地匹配原文。匹配片段应简短、互不重叠。相邻修改可以合并，避免带入大段未变内容。',
     active.has('write') && '仅在新建文件或完整重写文件时使用 write。',
-    '交付或引用文件、网页时，先说明结果，再把简短标题作为 Markdown 链接附在相关段末。任务交付可用登记路径，直接引用本地文件用已知绝对路径。示例：交接事项都在看板里。 [交接看板](<X:/项目目录/final.html>)。路径和标题取自实际文件。用户询问路径时列出完整路径。',
+    '引用文件或网页时可以使用 Markdown 链接；直接引用本地文件时，链接目标用绝对路径。',
   ].filter(Boolean).map(rule => '- ' + rule);
   return [descriptions.length && ['### 可用工具', ...descriptions].join('\n'), ['### 工具与输出规则', ...rules].join('\n')]
     .filter(Boolean).join('\n\n');
