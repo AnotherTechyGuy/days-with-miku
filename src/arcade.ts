@@ -6,9 +6,9 @@ import type { ArcadeBoard, ArcadeGame, ArcadeResult, ArcadeScore } from './proto
 import type { PendingItem } from './companion/index.js';
 
 const games = {
-  beat: { name: '节拍', lo: 1500, hi: 4500, step: 60, starter: 40 },
-  solder: { name: '焊点', lo: 300, hi: 1400, step: 25, starter: 15 },
-  'tape-run': { name: '磁带跑', lo: 120, hi: 600, step: 10, starter: 15 },
+  'leek-loop': { name: '葱葱蛇', lo: 80, hi: 250, step: 5, starter: 50 },
+  'beat-wing': { name: '音浪飞行', lo: 80, hi: 250, step: 5, starter: 50 },
+  'echo-rush': { name: '回声突围', lo: 490, hi: 2510, step: 25, starter: 390 },
 } satisfies Record<ArcadeGame, { name: string; lo: number; hi: number; step: number; starter: number }>;
 const ids = Object.keys(games) as ArcadeGame[];
 type Player = 'user' | 'her';
@@ -60,7 +60,7 @@ export class Arcade {
       game = ids[Math.floor(this.random() * ids.length)]!;
       const { lo, hi, step } = games[game];
       const n = Number(this.db.prepare('SELECT COUNT(*) AS n FROM scores WHERE game=? AND who=?').get(game, who)!.n);
-      score = lo + step * Math.min(n, 60) + Math.floor(this.random() * (hi - lo + 1));
+      score = Math.round((lo + step * Math.min(n, 60) + this.random() * (hi - lo)) / 10) * 10;
     } else {
       if (typeof input.game !== 'string' || !Object.hasOwn(games, input.game)) throw new Error('无效的小游戏');
       if (typeof input.score !== 'number' || !Number.isInteger(input.score) || input.score < 0 || input.score > 10_000_000) throw new Error('无效的游戏分数');

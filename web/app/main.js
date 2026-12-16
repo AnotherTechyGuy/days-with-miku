@@ -196,7 +196,7 @@ async function start() {
 
   // ---- arcade: the CRT's games and both players' boards ----
   let board = { games: [] };
-  const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help,
+  const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help, icon: def.icon,
     ...(board.games.find(item => item.id === def.id) ?? { you: [], her: [] }) }));
   function receiveBoard(next) { if (next?.games) board = next; crt?.update({ games: boardRows() }); }
   const refreshBoard = () => api('/arcade').then(receiveBoard, () => {});
@@ -233,6 +233,7 @@ async function start() {
 
   // ---- pointer on the room: the CRT opens radio and games; in the CRT shot tabs, songs and games ----
   function select(target) {
+    if (target.key) { crt.key(target.key, true); crt.key(target.key, false); return; }
     sounds.play('click');
     if (target.tab) { crt.show(target.tab); if (target.tab === 'games') void refreshBoard(); }
     else if (target.track !== undefined) void music.play(target.track);
@@ -380,7 +381,8 @@ async function start() {
 
   // Handles for the desktop check script (scripts/check-desktop-companion.mjs) only.
   window.mikuCheck = {
-    openCrt, leaveCrt, playGame: id => crt?.play(games.find(game => game.id === id)), playing: () => !!crt?.playing(),
+    openCrt, leaveCrt, playGame: id => crt?.play(games.find(game => game.id === id)),
+    playing: () => !!crt?.playing(), gameState: () => crt?.gameState(), crtHit: (x,y) => crt?.hit(x,y),
     music: music.state,
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
     frames: () => stage?.renderer.info.render.frame,
@@ -424,7 +426,7 @@ async function start() {
         // Apply its enabled cue at that instant without re-entering it at now.
         onCameraCue: shot => paused ? stage.shot(shot) : direct(),
       });
-      crt = createCrtScreen(stage, { onScore: submitScore });
+      crt = createCrtScreen(stage, { onScore: submitScore, volume: () => music.volume() });
       crt.update({ ...music.state(), focus, games: boardRows() });
       tour = createTours(stage, () => !nav.current() && shot === 'main' && !chat.expanded() &&
         !chat.busy() && !store.companionRun() && !chat.revealing() && visibility.mode === 'visible');

@@ -7,6 +7,7 @@ import { app } from 'electron';
 import { request } from '../dist/client.js';
 import { checkDiary } from './check-desktop-diary.mjs';
 import { checkPomodoroFlow } from './check-desktop-pomodoro.mjs';
+import { checkArcade } from './check-desktop-arcade.mjs';
 import { checkCompanionFlow } from './check-desktop-companion.mjs';
 import { checkDesktopWrite } from './check-desktop-write.mjs';
 import { checkWelcome, checkResume } from './check-desktop-welcome.mjs';
@@ -115,6 +116,9 @@ app.once('browser-window-created', async (_event, window) => {
       stage = '模型服务商检测、错误提示和删除';
       await checkProviderFlow(window, process.env.MIKU_HOME, providerFixture,
         shots ? async name => writeFileSync(join(shots, name + '.png'), (await page.capturePage()).toPNG()) : undefined);
+    } else if (process.argv.includes('--arcade')) {
+      stage = 'CRT 游戏、键盘与排行榜';
+      await checkArcade(window, capture);
     } else if (process.argv.includes('--companion')) {
       stage = '陪伴：专注、在场、CRT 游戏、她自己的时间、回复等待';
       await checkCompanionFlow(window, process.env.MIKU_CHECK_SHOTS || join(tmpdir(), 'miku-check-shots'));

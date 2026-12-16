@@ -12,7 +12,7 @@ const tabs = [{ id: 'radio', label: '电台', x: 27, w: 52 }, { id: 'games', lab
 const pad = n => String(n).padStart(2, '0');
 const clock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return pad(Math.floor(s / 60)) + ':' + pad(s % 60); };
 
-export function createCrtScreen(stage, { onScore } = {}) {
+export function createCrtScreen(stage, { onScore, volume } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
@@ -115,10 +115,15 @@ export function createCrtScreen(stage, { onScore } = {}) {
     state.games.forEach((game, i) => {
       const y = (gameTop + i * gameHeight) * S;
       if (i === shown) { g.fillStyle = select; g.fillRect(26 * S, y, 150 * S, (gameHeight - 6) * S); }
-      g.fillStyle = i === shown ? '#dfeae6' : ink; g.font = font(14, 700);
-      g.fillText(game.name, 34 * S, y + 20 * S);
-      g.fillStyle = dim; g.font = font(9);
-      g.fillText(fit(game.help, 136 * S), 34 * S, y + 36 * S);
+      if (game.icon) {
+        g.save(); g.imageSmoothingEnabled = false;
+        g.drawImage(game.icon, 31 * S, y + 9 * S, 26 * S, 26 * S);
+        g.restore();
+      }
+      g.fillStyle = i === shown ? '#f4fffb' : '#ccdedb'; g.font = font(14, 700);
+      g.fillText(game.name, 62 * S, y + 20 * S);
+      g.fillStyle = '#97b3b3'; g.font = font(9);
+      g.fillText(fit(game.help, 111 * S), 62 * S, y + 36 * S);
     });
     const game = state.games[shown];
     g.fillStyle = frame; g.fillRect(186 * S, 58 * S, S, 180 * S);
@@ -136,19 +141,16 @@ export function createCrtScreen(stage, { onScore } = {}) {
     g.fillText('点一个游戏开始，Esc 退出', 27 * S, 258 * S);
   }
   function playing() {
-    chrome('ESC 退出', false, play.def.name);
+    const mode = play.game.mode();
+    const keys = mode === 'home' || mode === 'pick' ? 'ESC 退出' : mode === 'paused' ? 'P 继续    ESC 退出' : 'P 暂停    ESC 退出';
+    chrome(keys, false, play.def.name);
     gc.setTransform(1, 0, 0, 1, 0, 0);
     play.game.draw(gc, gameCanvas.width, gameCanvas.height);
     g.drawImage(gameCanvas, 26 * S, 56 * S);
   }
   function finished() {
     chrome('ARCADE', true);
-    g.textAlign = 'center';
-    g.fillStyle = accent; g.font = font(14, 700); g.fillText(result.name, 192 * S, 92 * S);
-    g.fillStyle = '#f1ead8'; g.font = font(44, 700); g.fillText(String(result.score), 192 * S, 156 * S);
-    g.fillStyle = result.record ? accent : dim; g.font = font(13, 700);
-    g.fillText(result.record ? 'NEW RECORD' : 'GAME OVER', 192 * S, 196 * S);
-    g.textAlign = 'left';
+    g.drawImage(gameCanvas, 26 * S, 56 * S);
   }
   function draw() {
     if (paused) return;
@@ -171,10 +173,11 @@ export function createCrtScreen(stage, { onScore } = {}) {
     if (!play) return;
     cancelAnimationFrame(play.frame);
     const { def, game } = play;
+    if (scored) game.draw(gc, gameCanvas.width, gameCanvas.height);
+    game.dispose();
     play = null; tab = 'games';
     if (scored) {
-      const best = state.games.find(item => item.id === def.id)?.you[0]?.score ?? -1;
-      result = { name: def.name, score: game.score, record: game.score > best };
+      result = true;
       onScore?.(def.id, game.score);
       clearTimeout(resultTimer);
       resultTimer = setTimeout(() => { result = null; draw(); }, 3500);
@@ -197,7 +200,11 @@ export function createCrtScreen(stage, { onScore } = {}) {
     }
     if (!found?.uv) return null;
     const x = found.uv.x * 384, y = (1 - found.uv.y) * 288;
-    if (state.mode !== 'list' || play) return { glass: true };
+    if (state.mode !== 'list') return { glass: true };
+    if (play) {
+      const key = x >= 26 && x < 354 && y >= 56 && y < 268 && play.game.click(x-26, y-56);
+      return key ? { key } : { glass: true };
+    }
     const t = y >= 17 && y <= 43 && tabs.find(item => x >= item.x && x <= item.x + item.w);
     if (t) return { tab: t.id };
     if (result) return { glass: true };
@@ -222,7 +229,7 @@ export function createCrtScreen(stage, { onScore } = {}) {
       }
       if (!play) draw();
     },
-    /** What is under the pointer: {tab}, {track}, {game}, {glass}, or null off the screen. */
+    /** What is under the pointer: {tab}, {track}, {game}, {key}, {glass}, or null off the screen. */
     hit,
     hover(target) {
       const index = target?.track ?? target?.game ?? -1;
@@ -240,10 +247,13 @@ export function createCrtScreen(stage, { onScore } = {}) {
     play(def) {
       end(false); result = null;
       picked = Math.max(0, state.games.findIndex(item => item.id === def.id));
-      play = { def, game: def.create(), input: { down: new Set(), pressed: new Set() } };
+      const row = state.games[picked];
+      const game = def.create(Math.random, { bestScore: row?.you[0]?.score, herScore: row?.her[0]?.score, volume });
+      play = { def, game, input: { down: new Set(), pressed: new Set() } };
       play.frame = requestAnimationFrame(frameLoop);
     },
     playing: () => !!play,
+    gameState: () => play?.game.snapshot(),
     pause(value) {
       paused = value;
       if (!play) { if (!paused) draw(); return; }

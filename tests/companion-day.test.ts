@@ -179,7 +179,7 @@ function day(id: string, random = seededRandom()) {
     add(next, next === 'here' ? 'window visible' : 'window away');
   }
   function record() {
-    work.playArcade({ game: 'beat', score: 5000 });
+    work.playArcade({ game: 'leek-loop', score: 5000 });
   }
   const contacts = () => [...turns.values()].filter(turn => turn.run.trigger || turn.run.source === 'notification');
   const outreach = () => contacts().filter(turn => turn.run.trigger === 'outreach');
@@ -329,7 +329,7 @@ scenario('03-away-and-back', '一早打开就离开，晚上才回来', async d 
   const handedOut = d.contacts().filter(turn => turn.at >= greeting.at && turn.run.pendingItemId);
   const firstSummary = d.own[0]?.summary;
   assert.ok(firstSummary && handedOut.some(turn => turn.input?.includes(firstSummary)), 'the return must surface the first own-time summary');
-  assert.ok(!d.contacts().some(turn => turn.run.trigger === 'arcade' || turn.input?.includes('节拍')),
+  assert.ok(!d.contacts().some(turn => turn.run.trigger === 'arcade' || turn.input?.includes('葱葱蛇')),
     'a score from the morning must not start a conversation that evening');
   assert.ok(d.own[0]!.entry.at >= local('20:50'), 'time spent away cannot unlock her own time');
 });

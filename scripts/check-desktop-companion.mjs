@@ -131,8 +131,8 @@ export async function checkCompanionFlow(window, shotsDir) {
       } else if (last?.role === 'tool' && mode === 'worker') {
         if (tools.includes('task_start')) result = '已经交给她啦。';
         else { await hold('worker', 30_000); result = 'Worker finished.'; }
-      } else if (text.includes('小游戏「磁带跑」') && text.includes('超过了我的最高')) {
-        result = '哎！\n\n[表情:10]\n\n我的磁带跑纪录被你抢走了！';
+      } else if (text.includes('小游戏「葱葱蛇」') && text.includes('超过了我的最高')) {
+        result = '哎！\n\n[表情:10]\n\n我的葱葱蛇纪录被你抢走了！';
       } else if (text.includes('R2-FIRST')) {
         const id = ++sequence;
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -343,17 +343,22 @@ export async function checkCompanionFlow(window, shotsDir) {
       const avatar = 'document.querySelector("#chat-open").checkVisibility()';
       const playing = 'window.mikuCheck.playing()';
       try {
-        await read("window.mikuCheck.openCrt('games', 'tape-run')");
+        await read("window.mikuCheck.openCrt('games', 'leek-loop')");
         await until(scene + '.camera.target==="crt" && ' + scene + '.camera.arrived && !' + avatar, '排行榜隐藏聊天头像');
-        await read("window.mikuCheck.playGame('tape-run')");
+        await read("window.mikuCheck.playGame('leek-loop')");
         await until(playing + ' && !' + avatar, '游玩时隐藏头像');
+        await shot('arcade-title');
+        key('Enter');
+        await wait(1600);
         await shot('arcade-play');
         await until('!' + playing + ' && !' + avatar, '结算时隐藏头像');
         await shot('arcade-score');
-        const score = (await http('/arcade')).games.find(g => g.id === 'tape-run').you[0];
-        assert.ok(score.score > 15);
+        const score = (await http('/arcade')).games.find(g => g.id === 'leek-loop').you[0];
+        assert.ok(score.score >= 10);
+        // The first leek is straight ahead. Exercise the lead notification separately.
+        if (score.score <= 50) await http('/arcade', { game: 'leek-loop', score: 60 });
         await wait(3600);
-        await read("window.mikuCheck.playGame('solder')");
+        await read("window.mikuCheck.playGame('beat-wing')");
         // During this round there are no other UI sounds. Count actual Web Audio starts.
         await read(`(() => {
           const proto = AudioBufferSourceNode.prototype, start = proto.start;
@@ -363,7 +368,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         })()`);
         const run = await until(async () => (await main()).find(r => r.trigger === 'arcade' && r.result), '收到反超消息', 45_000);
         console.log('反超到搭话启动', Date.parse(run.startedAt) - Date.parse(score.at), 'ms');
-        await until(has(say, '磁带跑纪录'), '取机后收到消息');
+        await until(has(say, '葱葱蛇纪录'), '取机后收到消息');
         await wait(6200);
         assert.equal(await read('window.r2Obs.cues'), 1, '主动消息的三个气泡只响一次');
         const during = await read('({playing:' + playing + ',avatar:' + avatar + ',shot:' + scene + '.camera.target,panel:document.querySelector(".rb.on")?.dataset.open ?? null})');
@@ -372,7 +377,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         await until('!' + playing + ' && !' + avatar + ' && !document.querySelector("#chat-peek").checkVisibility()', '回到排行榜仍隐藏头像和预览');
         await click('#back-scene');
         await until(avatar + ' && document.querySelector("#chat-peek").checkVisibility() && ' +
-          has('#chat-peek', '磁带跑纪录'), '退出 CRT 后才开始显示预览');
+          has('#chat-peek', '葱葱蛇纪录'), '退出 CRT 后才开始显示预览');
         await wait(250);
         await shot('arcade-peek');
         await click('#chat-open');

@@ -115,7 +115,7 @@ export interface ActivityState {
   /** First sentence of the latest finished summary. */
   latest?: string;
 }
-export type ArcadeGame = 'beat' | 'solder' | 'tape-run';
+export type ArcadeGame = 'leek-loop' | 'beat-wing' | 'echo-rush';
 export interface ArcadeScore { score: number; at: string }
 /** GET /arcade: the best five of each player, per game, highest first. */
 export interface ArcadeBoard { games: { id: ArcadeGame; you: ArcadeScore[]; her: ArcadeScore[] }[] }
