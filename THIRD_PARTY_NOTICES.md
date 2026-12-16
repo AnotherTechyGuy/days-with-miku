@@ -8,6 +8,7 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 
 | 使用内容 | 创作者及来源 | 项目中的使用方式 |
 | --- | --- | --- |
+| CRT 小游戏封面与局内像素图 | [Zwdmw001 提交的三款独立小游戏](https://github.com/freezinlove/days-with-miku/commit/6685c527773d9236653bdb188dac086e02030baf) | 直接使用该版本内嵌的 PNG，保存在 [web/games/art/](web/games/art/)。原图作者与对外分发许可待核实 |
 | Miku V4 | [ISAO · WITCH★CRAFT](https://booth.pm/ja/items/5381802) | 角色外观、贴图与模型。项目制作了动画绑定、动作和实时材质 |
 | 头像、聊天表情与应用图标原画 | [miratsu（みらつ）](https://x.com/miratsu169) | 用于聊天界面、表情选择和应用图标 |
 | Hatsune Miku Plushie | [revsworks](https://sketchfab.com/3d-models/hatsune-miku-plushie-22e25b5fbd444102a175c088e14eb541) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 桌上布偶 Fufu，调整布面着色与摆位，加入绑定和待机动作 |

@@ -164,16 +164,15 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
     draw();
     play.frame = requestAnimationFrame(frameLoop);
   }
-  function end(scored) {
+  function end(showResult) {
     if (!play) return;
     cancelAnimationFrame(play.frame);
-    const { def, game } = play;
-    if (scored) game.draw(gc, gameCanvas.width, gameCanvas.height);
+    const { game } = play;
+    if (showResult) game.draw(gc, gameCanvas.width, gameCanvas.height);
     game.dispose();
     play = null; tab = 'games';
-    if (scored) {
+    if (showResult) {
       result = true;
-      onScore?.(def.id, game.score);
       clearTimeout(resultTimer);
       resultTimer = setTimeout(() => { result = null; draw(); }, 3500);
     }
@@ -243,7 +242,10 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
       end(false); result = null;
       picked = Math.max(0, state.games.findIndex(item => item.id === def.id));
       const row = state.games[picked];
-      const game = def.create(Math.random, { bestScore: row?.you[0]?.score, herScore: row?.her[0]?.score, volume });
+      const game = def.create(Math.random, {
+        bestScore: row?.you[0]?.score, herScore: row?.her[0]?.score, volume,
+        onScore: score => onScore?.(def.id, score),
+      });
       play = { def, game, input: { down: new Set(), pressed: new Set() } };
       play.frame = requestAnimationFrame(frameLoop);
     },

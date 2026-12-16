@@ -72,7 +72,7 @@ main{width:min(100%,1080px,148vh);width:min(100%,1080px,148dvh);box-shadow:0 0 0
           <div data-value="stats"></div>
           <div class="er-loadout" aria-label="本局强化"></div>
           <button type="button" class="ll-play" data-act="resume"><i></i>继续游戏</button>
-          <button type="button" class="ll-back" data-act="exit">结束本局并返回</button>
+          <button type="button" class="ll-back" data-act="exit">结算本局</button>
         </div>
       </section>
       <section class="ll-dim" data-screen="help" hidden>
@@ -81,10 +81,10 @@ main{width:min(100%,1080px,148vh);width:min(100%,1080px,148dvh);box-shadow:0 0 0
           <button type="button" class="ll-close" data-act="close" aria-label="关闭说明"></button>
           <div><canvas data-item="coin" width="16" height="16"></canvas><b>走位</b><span>拖动或用方向键移动，自动发出音符</span></div>
           <div><canvas data-item="gem" width="16" height="16"></canvas><b>升级</b><span>拾取晶片，升级时选择一项强化</span></div>
-          <div><canvas data-item="star" width="16" height="16"></canvas><b>安可</b><span>能量满时自动清场</span></div>
-          <div><canvas data-item="ghost" width="16" height="16"></canvas><b>通关</b><span>撑过 3 波，击败首领「失真之王」</span></div>
-          <p>避开红色预警和粉色光弹。每波结束回复 1 点生命。</p>
-          <p>WASD 也能移动。按 P 或 Esc 暂停，查看已选强化。</p>
+          <div><canvas data-item="star" width="16" height="16"></canvas><b>安可</b><span>4 秒内射速 +50%，移速 +25%</span></div>
+          <div><canvas data-item="ghost" width="16" height="16"></canvas><b>闯关</b><span>每层 3 波小怪和 1 场首领战</span></div>
+          <p>清空本波再前进，层数不限，敌人逐层变强。</p>
+          <p>按 P 或 Esc 暂停，可查看强化或结算积分。</p>
         </div>
       </section>
       <section class="ll-dim" data-screen="rank" hidden>
@@ -193,7 +193,11 @@ main{width:min(100%,1080px,148vh);width:min(100%,1080px,148dvh);box-shadow:0 0 0
 #echo-rush .er-options span{font-size:2.39cqw;color:#fff2df;min-height:6.6cqw;line-height:1.45;text-align:center;white-space:pre-line}
 #echo-rush .er-options em{position:absolute;left:1.8cqw;top:1.8cqw;font:bold 2.55cqw Consolas,monospace;color:#aca6ed}
 #echo-rush .er-prompt{color:#ded9ff;font-size:2.35cqw}
-#echo-rush .ll-pause{width:68%;gap:2cqw}
+#echo-rush .ll-pause{width:84%;gap:1.6cqw}
+#echo-rush .ll-panel.ll-pause:has(.er-loadout span:nth-child(9)){width:92%}
+#echo-rush .er-loadout:has(span:nth-child(9)){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:.7cqw;font-size:2.15cqw}
+#echo-rush .er-loadout:has(span:nth-child(9)) canvas{width:3.6cqw}
+#echo-rush .er-loadout:has(span:nth-child(9)) span{white-space:nowrap}
 #echo-rush .ll-pause h2{margin-bottom:.3cqw}
 #echo-rush .ll-pause [data-value="stats"]{font-size:2.4cqw}
 #echo-rush .er-loadout{display:flex;max-width:100%;gap:1.2cqw;flex-wrap:wrap;justify-content:center;font-size:2.2cqw;color:#cecbed}

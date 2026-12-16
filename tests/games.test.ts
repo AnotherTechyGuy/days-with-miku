@@ -14,7 +14,8 @@ const seeded = (seed = 7) => () => (seed = (seed * 16807) % 2147483647) / 214748
 test('the CRT games match the arcade ids and each one ends', () => {
   assert.deepEqual(games.map(g => g.id), ['leek-loop', 'beat-wing', 'echo-rush']);
   for (const def of games) {
-    const game = def.create(seeded());
+    const reported: number[] = [];
+    const game = def.create(seeded(), {onScore: (value: number) => reported.push(value)});
     assert.equal(game.snapshot().mode, 'home');
     assert.equal(game.click(84, 170), 'Enter');
     game.update(1 / 60, press('Enter'));
@@ -30,6 +31,8 @@ test('the CRT games match the arcade ids and each one ends', () => {
     for (let i = 0; i < 60 * 200 && !game.done; i++) game.update(1 / 60, i % 15 ? none() : press('Digit1'));
     assert.equal(game.done, true, def.id);
     assert(Number.isInteger(game.score) && game.score >= 0, def.id);
+    game.dispose();
+    assert.deepEqual(reported, [game.score], 'each natural ending reports exactly once, including zero');
   }
 });
 
@@ -116,4 +119,84 @@ test('replacing games preserves retired scores without exposing them on the new 
     assert.deepEqual(arcade.board().games.map(g => g.you), [[], [], []]);
     assert.equal(disk.prepare('SELECT count(*) AS n FROM scores').get()?.n, 3);
   } finally { disk.close(); arcade.close(); tmp.cleanup(); }
+});
+
+test('beat-wing accelerates with actual flight time, excluding the title, ready and pause', () => {
+  const wing = games[1]!.create(seeded(1));
+  wing.update(0, press('Enter'));
+  for (let i = 0; i < 600; i++) wing.update(1 / 60, none());
+  assert.equal(wing.snapshot().flightTime, 0);
+  assert.equal(wing.snapshot().speed, 56);
+  for (let i = 0; i < 720; i++) {
+    const s = wing.snapshot();
+    const next = s.gates.find((gate: {x: number}) => gate.x > 62);
+    const flap = !i || (s.player.y > next.center + 6 && s.player.vy > 0);
+    wing.update(1 / 60, flap ? press('Space') : none());
+  }
+  const flying = wing.snapshot();
+  assert.equal(flying.mode, 'running');
+  assert.equal(flying.level, 3);
+  assert.ok(Math.abs(flying.speed - 82.5) < .01);
+  wing.update(0, press('KeyP'));
+  for (let i = 0; i < 120; i++) wing.update(1 / 60, none());
+  assert.equal(wing.snapshot().flightTime, flying.flightTime);
+  wing.dispose();
+});
+
+test('echo-rush carries its score across the boss and settles once into the persistent arcade', () => {
+  const tmp = temporary();
+  const events: PendingItem[] = [];
+  const backend = () => new Arcade(tmp.root, event => events.push(event));
+  let arcade = backend();
+  const def = games[2]!;
+  const onScore = (score: number) => arcade.play({ game: def.id, score });
+  const echo = def.create(seeded(3), {onScore, bestScore: 30, herScore: 390});
+  const prefer = ['多重和声','高音爆发','加快节拍','穿透音阶','电音连锁','护盾','活力应援','环绕唱片','低音震荡'];
+  try {
+    assert.equal(echo.snapshot().best, 30);
+    assert.equal(echo.snapshot().rival, 390);
+    echo.update(0, press('Enter'));
+    const goals = new Map<number,number|null>();
+    let bossScore = 0, boosted = false;
+    for (let frame = 0; frame < 60 * 140 && !echo.done; frame++) {
+      const s = echo.snapshot(false);
+      if (s.floor === 2 && s.mode === 'run') break;
+      if (s.floor === 1) goals.set(s.wave, s.goal);
+      if (s.wave === 4 && !bossScore) bossScore = s.score;
+      if (s.encoreLeft > 0) boosted = true;
+      let input = none();
+      if (s.mode === 'pick' && frame % 16 === 0) {
+        const names: string[] = s.choices.map((choice: {name: string}) => choice.name);
+        const pick = prefer.find(name => names.includes(name)) ?? names[0]!;
+        input = press('Digit' + (names.indexOf(pick) + 1));
+      }
+      echo.update(1 / 60, input);
+    }
+    assert.deepEqual([...goals.values()], [45,105,220,null]);
+    assert.equal(boosted, true);
+    assert.equal(echo.snapshot().floor, 2);
+    assert.ok(echo.score >= bossScore + 1500);
+    assert.equal(arcade.board().games[2]!.you.length, 0, 'no intermediate high scores');
+    echo.update(0, press('KeyP'));
+    const score = echo.score;
+    assert.equal(echo.click(227,125), 'Enter');
+    assert.equal(echo.click(101,125), 'KeyP');
+    echo.update(0, press('Enter'));
+    assert.equal(echo.mode(), 'ending');
+    assert.equal(arcade.board().games[2]!.you[0]!.score, score, 'record before the animation ends');
+    echo.update(0, press('Enter'));
+    for (let i = 0; i < 60; i++) echo.update(1 / 60, none());
+    assert.equal(echo.done, true);
+    assert.equal(events.length, 1);
+    assert.ok(events[0]?.kind === 'arcade' && events[0].game === def.id && events[0].who === 'user');
+    const abandoned = def.create(seeded(), {onScore});
+    abandoned.update(0, press('Enter'));
+    abandoned.update(0, press('KeyP'));
+    abandoned.dispose();
+    arcade.close();
+    arcade = backend();
+    assert.deepEqual(arcade.board().games[2]!.you.map(entry => entry.score), [score]);
+  } finally {
+    echo.dispose(); arcade.close(); tmp.cleanup();
+  }
 });

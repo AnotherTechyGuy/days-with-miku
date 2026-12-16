@@ -2,7 +2,7 @@
 'use strict';
 globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W 喷气', 50, ({
   root,screen,stage,$,all,random,reduced,fields,set,announce,records,record,best,rival,pad,
-  wake,chirp,chime,sound,simulate,pixels,art,item
+  wake,chirp,chime,sound,simulate,pixels,art,item,image
 }) => {
   const W=328,H=212, ink='#100e30', aqua='#75ffe1', butter='#fff4cb', pink='#ff76a7',sun='#ffdc66';
   const round=Math.round, sin=Math.sin, cos=Math.cos, pi=Math.PI;
@@ -27,10 +27,26 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   const topEdge=26,bottomEdge=190,birdX=72,hitRadius=6,impulse=-88,gravity=218;
   const step=1/120,flyKeys=['Space','ArrowUp','KeyW'];
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-  const speeds=[56,61,68,76,86,97,109,121,132];
-  const levelFor=n=>Math.min(speeds.length-1,Math.floor(n/5));
-  const spacing=115,boostSeconds=4,boostFactor=1.30;
+  // The speed curve advances only in active flight. Ready time and pauses are free.
+  const speeds=[56,65,76,89,103,119,141,165,190,215,240];
+  const boostSeconds=4,boostFactor=1.30;
+  const progressAt=t=>clamp((t-2)/4,0,speeds.length-1);
+  const levelFor=t=>Math.floor(progressAt(t));
+  function speedAt(t){
+    const progress=progressAt(t),i=Math.floor(progress);
+    if(i===speeds.length-1)return speeds[i];
+    return speeds[i]+(speeds[i+1]-speeds[i])*(progress-i);
+  }
   const randInt=(lo,hi)=>lo+Math.floor(random()*(hi-lo+1));
+  function nextSpacing(s,level){
+    if(s.generated<=2)return randInt(106,136);
+    // Draw without replacement to mix close pairs and longer breaks.
+    if(!s.gaps.length)s.gaps=['tight','normal','normal','wide'];
+    const choice=s.gaps.splice(randInt(0,s.gaps.length-1),1)[0];
+    if(choice==='tight')return randInt(64+level,80+level);
+    if(choice==='wide')return randInt(144,182);
+    return randInt(94,124);
+  }
   // Sample an integer outside the previous opening's immediate neighbourhood.
   function varied(lo,hi,previous,change){
     const left=Math.max(0,Math.min(hi,previous-change)-lo+1);
@@ -40,21 +56,22 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   }
   const tune=[523,659,784,880,988,1047,1175,1319];
   const go=$('[data-act="go"]');
-  function placePower(prev,gate,peak){
+  function placePower(prev,gate,peak,spacing){
     const s=game;
     // Leave the next gate's approach clear. In open air the further we are
     // from both gates, the more height we can safely ask the player to change.
     let offset,y;
-    if(random()<.5){
+    if(spacing>=78&&random()<.5){
+      const dx=randInt(37,spacing-37);
+      const from=5+Math.floor((spacing-dx)*58/peak),to=5+Math.floor(dx*58/peak);
+      const lo=Math.max(topEdge+16,prev.center-from,gate.center-to);
+      const hi=Math.min(bottomEdge-16,prev.center+from,gate.center+to);
+      if(lo<=hi){offset=-dx;y=randInt(lo,hi)}
+    }
+    if(offset===undefined){
       offset=randInt(-5,5);
       const spread=Math.min(gate.half-16,Math.floor(2080/peak));
       y=gate.center+randInt(-spread,spread);
-    }else{
-      offset=-randInt(37,spacing-37);
-      const from=5+Math.floor((spacing+offset)*58/peak),to=5+Math.floor(-offset*58/peak);
-      const lo=Math.max(topEdge+16,prev.center-from,gate.center-to);
-      const hi=Math.min(bottomEdge-16,prev.center+from,gate.center+to);
-      y=randInt(lo,hi);
     }
     const type=(s.shield||random()<.5)?'boost':'shield';
     gate.power={type,offset,y};
@@ -62,15 +79,27 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   }
   function addGate(){
     const s=game,prev=s.gates.at(-1),i=s.generated++;
-    const level=levelFor(i),peak=speeds[level]*boostFactor;
+    // Higher top speeds keep the same minimum opening and spacing.
+    const level=Math.min(8,levelFor(s.flightTime));
+    const spacing=prev?nextSpacing(s,level):0;
+    const x=prev?prev.x+spacing:170;
+    // Budget for the maximum possible speed at the far edge, including a boost.
+    const latest=s.flightTime+(x-birdX+14+hitRadius)/s.baseSpeed;
+    const peak=speedAt(latest)*boostFactor;
     const half=prev?varied(40-2*level,56-2*level,prev.half,5):51;
-    const margin=12+half;
-    // The 40 px reserved here cover both end caps and the bird's collision radius.
-    const reach=Math.min(i<3?32:52,Math.floor((spacing-40)*60/peak)+10);
-    const center=prev?varied(Math.max(topEdge+margin,prev.center-reach),
-      Math.min(bottomEdge-margin,prev.center+reach),prev.center,11):108;
-    const gate={x:prev?prev.x+spacing:170,center,half,power:null,note:false,taken:false,cleared:false,broken:false};
-    if(i===s.nextPower)placePower(prev,gate,peak);
+    let center=108;
+    if(prev){
+      const margin=12+half;
+      const freeTime=(spacing-2*(14+hitRadius))/peak;
+      const close=spacing<94;
+      const shift=Math.floor(freeTime*(close?44:56))+(close?5:9);
+      const reach=Math.max(half-prev.half,Math.min(close?21:i<3?32:52,shift));
+      const lo=Math.max(topEdge+margin,prev.center-reach);
+      const hi=Math.min(bottomEdge-margin,prev.center+reach);
+      center=varied(lo,hi,prev.center,close?4:11);
+    }
+    const gate={x,center,half,power:null,note:false,taken:false,cleared:false,broken:false};
+    if(i===s.nextPower)placePower(prev,gate,peak,spacing);
     const freeLane=!gate.power||gate.power.offset<-14;
     gate.note=freeLane&&(i===0||i>=2&&(s.emptyNotes>=3||s.noteRun<2&&random()<.48));
     s.noteRun=gate.note?s.noteRun+1:0;
@@ -78,7 +107,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     s.gates.push(gate);
   }
   function begin(){
-    game={y:113,vy:0,clock:0,distance:0,elapsed:0,beat:0,jetTime:0,trail:[],spark:[],gates:[],generated:0,
+    game={y:113,vy:0,clock:0,flightTime:0,gaps:[],distance:0,elapsed:0,beat:0,jetTime:0,trail:[],spark:[],gates:[],generated:0,
       speed:speeds[0],baseSpeed:speeds[0],passed:0,notes:0,score:0,best:best(),target:rival(),combo:0,
       noteRun:0,emptyNotes:0,nextPower:randInt(1,2),shield:false,shatter:0,boost:0,thrust:0,
       news:'',notice:0,crash:0,delay:0};
@@ -128,7 +157,6 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     if(prev<=s.target&&s.score>s.target){
       s.news='超过 Miku 啦！';s.notice=2.3;announce(s.news);chime([659,784,988,1319],.075);
     }else if(gate.taken&&s.combo>=3){s.news='连续收集 × '+s.combo;s.notice=1.1}
-    else if(s.passed%5===0&&s.passed<=40){s.news='飞行加速';s.notice=1.25}
     if(!gate.taken)chirp(588,.13,0,'triangle',.24);
   }
   // Circle vs. the cabinet and the slightly wider end cap. Decorative feathers are safe.
@@ -180,7 +208,12 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     s.jetTime=Math.max(0,s.jetTime-dt);s.notice=Math.max(0,s.notice-dt);
     s.shatter=Math.max(0,s.shatter-dt);
     s.boost=Math.max(0,s.boost-dt);
-    s.baseSpeed=Math.min(speeds[levelFor(s.passed)],s.baseSpeed+dt*7);
+    const before=levelFor(s.flightTime);
+    s.flightTime+=dt;
+    s.baseSpeed=speedAt(s.flightTime);
+    if(levelFor(s.flightTime)>before&&s.notice===0){
+      s.news='飞行加速';s.notice=1.25;
+    }
     // Refreshing the timer keeps the current thrust, even during the ease-out.
     s.thrust=Math.min(1,s.thrust+dt/.25,s.boost/.4);
     s.speed=s.baseSpeed*(1+(boostFactor-1)*s.thrust);
@@ -225,8 +258,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   }
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral}=pixels(screen);
     const big={
     B:['1111110','1111111','1100011','1111110','1111110','1100011','1111111','1111110'],
     A:['0111110','1111111','1100011','1100011','1111111','1111111','1100011','1100011'],
@@ -369,80 +401,32 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
     });
-    function largeJet(t,stunned){
-      const pulse=reduced?0:round(sin(t*23)*3);
-      // Exhaust points aft and down. Both nozzles have their own hot core.
-      if(!stunned){
-        for(const [x,y,len] of [[187,125,19+pulse],[197,136,26-pulse]]){
-          const part=(pts,col,outline=null)=>shape(pts.map(([u,v])=>[x+u,y+v]),col,outline);
-          part([[0,-7],[-10,-3],[-len,6],[-len+6,6],[-len-4,14],[-11,11],[-14,15],[-4,9],[5,0]],'#f45665','#8f315c');
-          part([[2,-6],[-9,-1],[-len+6,5],[-11,5],[-len+1,11],[-8,8],[4,0]],'#ffad38');
-          part([[1,-4],[-12,3],[-7,3],[-15,7],[-3,4],[4,-1]],'#fff6a3');
-          rect(x-len-5,y+6,3,2,butter);
-        }
-        dotStar(159,154+pulse,2,sun);
-        rect(167,140-pulse,3,2,'#ff793b');
-      }else{
-        for(let j=0;j<3;j++){
-          const f=(t*.7+j/3)%1,r=2+Math.floor(f*4);
-          g.globalAlpha=1-f;
-          oval(round(179-12*f),round(127-24*f),r+2,r,'#d8e6ff');
-        }
-        g.globalAlpha=1;
-      }
-      // Two compact thrusters bolted to a light grey pack.
-      shape([[181,122],[185,115],[197,117],[198,124],[188,130]],slate);
-      shape([[182,121],[185,119],[190,126],[187,128]],aqua,null);
-      shape([[190,108],[203,97],[219,100],[229,118],[217,134],[202,138],[191,128]],slate);
-      shape([[191,108],[201,100],[215,101],[219,118],[203,129],[194,125]],steel,null);
-      shape([[193,109],[201,102],[211,102],[208,107],[198,113]],white,null);
-      shape([[190,111],[199,120],[198,128],[186,120],[186,115]],charcoal);
-      shape([[202,123],[211,135],[198,144],[190,141],[186,133]],charcoal);
-      shape([[190,132],[202,126],[207,133],[197,139]],slate,null);
-      shape([[189,134],[192,133],[198,140],[195,142]],aqua,null);
-      shape([[201,115],[209,109],[213,115],[205,122]],charcoal);
-      line(g,204,116,209,112,2,aqua);
-      rect(197,115,2,2,red);
-    }
-    function suit(t){
-      const d=reduced?0:round(2*sin(3.15*t-.6));
-      // One knee is bent, the other foot trails the pack.
-      shape([[228,146],[211,147+d],[204,145+d],[194,155+d],[195,162+d],[203,164+d],[209,159+d],[225,161]],charcoal);
-      shape([[198,154+d],[204,148+d],[212,150+d],[207,156+d],[201,155+d]],slate,null);
-      line(g,195,157+d,202,161+d,2,aqua);
-      shape([[223,149],[241,151],[234,167-d],[237,173-d],[232,178-d],[222,177-d],[218,173-d]],charcoal);
-      shape([[225,151],[234,154],[230,166-d],[224,169-d]],slate,null);
-      line(g,221,172-d,233,170-d,2,hairMid);
-      shape([[221,144],[227,152],[218,157],[214,147]],warm);
-      shape([[230,144],[241,146],[238,157],[225,153]],warm);
-      // Leading sleeve and raised fist.
-      shape([[254,113],[263,117],[277,111],[282,123],[267,135],[251,129]],charcoal);
-      shape([[260,118],[273,115],[264,123],[256,124]],slate,null);
-      shape([[271,113],[276,110],[282,122],[278,125]],hairLight);
-      oval(283,113,8,8,ink);oval(283,113,6,6,rose);oval(284,111,5,4,warm);
-      // Pleated hem, light blouse, mint tie.
-      shape([[224,126],[245,137],[246,151],[241,155],[227,154],[211,147],[210,142]],charcoal);
-      shape([[211,142],[229,149],[245,150],[242,153],[226,152],[212,146]],hairLight,null);
-      shape([[224,132],[225,138],[219,145],[215,142]],slate,null);
-      shape([[234,137],[239,139],[235,148],[229,148]],slate,null);
-      shape([[230,108],[251,108],[260,118],[246,141],[229,139],[219,132]],steel);
-      shape([[238,113],[251,115],[256,119],[244,137],[232,135]],white,null);
-      shape([[242,115],[249,114],[247,121],[236,136],[230,134],[241,119]],hairMid,hairDeep);
-      line(g,242,119,246,121,1,glint);
-      // Forward strap and the near hand, in front of the pack.
-      shape([[223,108],[231,108],[232,115],[225,129],[219,126]],slate);
-      shape([[222,115],[232,119],[229,128],[227,140],[214,134]],charcoal);
-      shape([[218,124],[222,119],[226,121],[222,133],[217,130]],slate,null);
-      shape([[215,130],[228,135],[226,139],[213,134]],hairLight);
-      oval(219,140,8,7,ink);oval(219,140,6,5,rose);oval(218,139,5,4,warm);
-    }
+    const portrait=image('portrait'),pawn=image('pawn');
+    // Draw only the tips one pixel at a time. The face, equipment and hit circle
+    // stay fixed relative to the approved sprite's origin.
     function hero(t,dizzy){
-      const bob=reduced?0:round(sin(3.15*t)*2);
-      g.save();g.translate(0,bob);
-      locks(t);
-      largeJet(t,dizzy);
-      suit(t);
-      plushFace(t,dizzy);
+      const wave=reduced?0:sin(3.15*t);
+      g.save();
+      g.translate(157,36+round(2*wave));
+      if(dizzy){
+        // Cut the two jets at their sloping nozzle rims on the results screen.
+        g.beginPath();g.rect(0,0,163,145);
+        [46,48,50,51,54,58,60,62,64].forEach((end,i)=>g.rect(37,109+i,end-37,1));
+        g.rect(37,118,28,15);g.clip('evenodd');
+      }
+      const tip=(x,w,dy)=>g.drawImage(portrait,x,0,w,145,x,dy,w,145);
+      tip(0,12,round(-3*wave));tip(12,12,round(-2*wave));tip(24,12,round(-wave));
+      tip(36,112,0);tip(148,7,round(wave));tip(155,8,round(2*wave));
+      if(dizzy){
+        for(const [x,y,r] of [[99,71,11],[129,68,10]]){
+          oval(x,y,r,r,ink);oval(x,y,r-1,r-1,'#fff4cd');spiral(x,y,t);
+        }
+      }else if(!reduced&&t%4.2>4.04){
+        for(const [x,y,r] of [[99,70,12],[129,67,11]]){
+          oval(x,y,r,r,'#ffe9e2');
+          line(g,x-r+3,y+2,x-1,y-1,2,ink);line(g,x-1,y-1,x+r-4,y+2,2,ink);
+        }
+      }
       g.restore();
     }
     function titleWorld(t,finish){
@@ -479,7 +463,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     function hud(){
       const s=game;
       set('score',pad(s.score));set('best',pad(Math.max(best(),s.score)));
-      set('level','LV.'+pad(1+levelFor(s.passed),2));
+      set('level','LV.'+pad(1+levelFor(s.flightTime),2));
       set('count','通过 '+s.passed+' 组');
       shieldBadge.hidden=!s.shield;
       boostBadge.hidden=s.boost<=0;
@@ -559,92 +543,35 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
         dotStar(x-7,y+5,round(1-sin(5*t)),butter);
       }
     }
-    // Small, separately drawn flight pose. The pack, hair and boots are decorative.
-    const suitPixels={k:ink,b:charcoal,g:slate,s:steel,w:white,m:hairMid,a:aqua,p:warm,c:hairBlue,r:red};
-    const boots=[
-      ['..kkk...kkk.','.kbabkk.kabk','kggbk..kgbk.','.kkk..kbgk..','......kak...','......kkk...'],
-      ['...kkk..kkk.','..kabkk.kabk','.kgbk..kgbk.','kbgk...kgbk.','.kk....kak..','.......kkk..'],
-      ['..kkkk..kkk.','.kgabkk.kabk','kbbkk..kgbk.','.kk...kbbk..','......kakk..','.......kk...']
-    ];
-    const vest=[
-      '.....kkwwkkk..',
-      '...kkbgwaawkbk',
-      '..kggbkswmwkbk',
-      '..kgbbksmcskk.',
-      '..kmakwwggbk..',
-      '..kppkbbbgk...',
-      '...kkkaammk...',
-      '......kkkkk...'
-    ];
-    const packPixels=[
-      '.....kkkk.',
-      '...kkwwsgk',
-      '..ksswsgbk',
-      '.kbgsbggk.',
-      'kaabgaabk.',
-      '.kkakbgk..',
-      '..kaabk...',
-      '...kkk....'
-    ];
     function jetSprite(y,t){
       const s=game,hurt=scene==='crash',ready=scene==='ready'||(scene==='paused'&&frozen==='ready');
       const tilt=ready||reduced?0:clamp(round(s.vy/70),-1,1);
-      const bob=reduced?0:round(sin(7*t)),wave=reduced?0:round(sin(t*8-2));
-      const pulse=ready ? .5 : s.jetTime/.32;
-      const hot=s.boost>0;
-      g.save();g.translate(birdX,round(y));
-      // The two locks follow different arcs and lag behind a tap.
-      const left=(v,col,border=null)=>shape(v.map(([x,h])=>[x,h+round(clamp((-x-6)/11,0,1)*(bob-tilt+pulse))]),col,border);
-      const right=(v,col,border=null)=>shape(v.map(([x,h])=>[x+round(clamp((h+5)/12,0,1)*(wave-tilt)),h]),col,border);
-      right([[7,-7],[11,-6],[13,-3],[13,4],[10,7],[8,7],[9,1]],hairDeep,ink);
-      right([[8,-6],[11,-5],[12,-3],[12,4],[10,5],[10,0]],hairMid);
-      left([[-5,-8],[-10,-8],[-13,-6],[-17,-3],[-20,-3],[-17,0],[-12,0],[-8,-3],[-6,-2]],hairDeep,ink);
-      left([[-6,-8],[-10,-8],[-14,-5],[-17,-3],[-19,-3],[-16,-1],[-13,-1],[-8,-5]],hairMid);
-      left([[-7,-8],[-11,-8],[-15,-4],[-12,-5]],hairLight);
-      sprite(g,boots[tilt+1],suitPixels,-11,6);
-      sprite(g,vest,suitPixels,-9,2);
-      if(!hurt){
-        const extra=reduced?0:round(sin(28*t)),n=3+round(6*pulse)+(hot?4:0)+extra;
-        for(const [x,h] of [[-13,3],[-10,5]]){
-          const k=round(n*.46);
-          poly(g,[[x+1,h-2],[x-n,h+k-1],[x-4,h+k],[x-n+2,h+k+2],[x+2,h+1]],hot?'#f94d45':'#ff8b38');
-          line(g,x,h,x-n+2,h+k-1,2,hot?sun:'#ffe49a');
-          rect(x-2,h,3,1,'#fff');
-        }
-      }
-      sprite(g,packPixels,suitPixels,-15,-1);
-      // A mitten out front, silver blouse and cyan tie.
-      box(2,4,6,4,1,ink);rect(3,4,3,2,slate);rect(5,4,1,3,aqua);
-      box(6,2,4,4,1,ink);rect(7,3,2,2,warm);
-      rect(-3,4,4,2,white);rect(-2,5,2,3,hairMid);rect(-6,7,2,2,warm);
-      oval(2,-3,8,7,ink);oval(2,-3,7,6,hairBlue);
-      oval(2,-4,7,5,hairMid);
-      oval(3,-1,6,5,rose);oval(4,-1,5,4,warm);span(1,3,6,warm);
-      for(const x of [-6,8]){
-        rect(x,-9,3,4,ink);rect(x+1,-9,1,3,red);
-      }
-      sprite(g,[
-        '..mmmmm......',
-        'mmmmmmmmmm...',
-        'mmmmmmmmmmmcc',
-        'mmmmmmmcmmmmc',
-        'mmmccmmmccmmc',
-        'mcdppdcmmddcc',
-        'cdppppddpppdd'
-      ],{...suitPixels,d:hairDeep},-3,-9);
-      span(-2,-8,5,hairLight);span(-3,-7,2,glint);rect(5,-7,1,1,aqua);
-      box(-6,-5,4,7,1,ink);rect(-5,-4,2,5,slate);rect(-5,-3,1,3,red);rect(-4,-2,1,2,pink);
+      const tail=reduced?0:clamp(round(sin(t*7))-tilt,-1,1);
+      g.save();g.translate(birdX-21,round(y)-10);
       if(hurt){
-        for(const x of [1,6]){
-          oval(x,-1,2,2,ink);span(x-1,-2,3,white);rect(x+1,-1,1,2,white);rect(x-1,0,2,1,white);
-        }
-        dotStar(-5,-11,2,sun);dotStar(6,-13,2,sun);
+        g.beginPath();g.rect(-2,-5,42,30);g.rect(0,15,6,2);g.rect(0,17,8,4);g.clip('evenodd');
       }else{
-        for(const x of [1,6]){
-          if(ready&&t%3.7>3.53){span(x-1,0,3,ink);continue}
-          rect(x-1,-2,2,3,ink);rect(x,-2,1,1,white);rect(x,0,1,1,hairBlue);
+        const hot=s.boost>0,thrust=ready?0:s.jetTime/.32;
+        if(hot||thrust>0){
+          const len=Math.max(0,round(thrust*5)+(hot?4:0)+(reduced?0:round(sin(t*27))));
+          for(const [x,h] of [[4,16],[7,18]]){
+            const dx=x-len,dy=h+round(len*.5);
+            line(g,x,h,dx,dy,3,hot?'#f94d45':'#ff9136');
+            line(g,x,h,dx+1,dy,2,sun);
+          }
         }
-        span(-2,1,2,rose);span(7,1,2,rose);span(3,1,2,'#873151');span(3,2,2,red);
+      }
+      g.drawImage(pawn,0,0,8,13,0,tail,8,13);
+      g.drawImage(pawn,0,13,8,9,0,13,8,9);
+      g.drawImage(pawn,8,0,28,22,8,0,28,22);
+      // Retain the pale upper glint and lower iris reflection.
+      if(!hurt)for(const x of [19,27])rect(x,9,2,2,'#075561');
+      if(hurt){
+        for(const x of [19,27]){
+          oval(x,10,3,3,ink);oval(x,10,2,2,butter);
+          span(x-1,8,3,ink);rect(x+1,9,1,3,ink);span(x-1,11,3,ink);rect(x-1,10,1,1,ink);
+        }
+        dotStar(15,-1,2,sun);dotStar(30,-2,2,sun);
       }
       g.restore();
     }
@@ -796,7 +723,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     if(!game)return state;
     const s=game;
     return {...state,player:{x:birdX,y:s.y,vy:s.vy},gates:s.gates,shield:s.shield,boost:s.boost,passed:s.passed,notes:s.notes,
-      level:levelFor(s.passed)+1,notice:s.notice?s.news:''};
+      flightTime:s.flightTime,speed:s.speed,level:levelFor(s.flightTime)+1,notice:s.notice?s.news:''};
   }
   return {mount,render,snapshot,active,begin,pause,resume,update,input,
     mode:()=>scene,score:()=>game?.score??0,resetClock:()=>{last=performance.now()}};

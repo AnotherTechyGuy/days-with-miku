@@ -2,7 +2,7 @@
 'use strict';
 globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1–3 强化', 390, ({
   root,screen,stage,$,all,random,reduced,fields,set,announce,records,record,best,rival,pad,
-  wake,chirp,chime,sound,simulate,pixels,art,item
+  wake,chirp,chime,sound,simulate,pixels,art,item,image
 }) => {
   const W=328,H=212, ink='#100e30', aqua='#75ffe1', butter='#fff4cb', pink='#ff76a7',sun='#ffdc66';
   const round=Math.round, sin=Math.sin, cos=Math.cos, pi=Math.PI;
@@ -10,7 +10,13 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const randInt=(lo,hi)=>lo+Math.floor(random()*(hi-lo+1));
   // One run. All simulation coordinates are logical screen pixels.
-  const STEP=1/60,TAU=2*pi,stageTimes=[24,28,32,36],topY=28,baseY=186;
+  const STEP=1/60,TAU=2*pi,topY=28,baseY=186;
+  const waves=[
+    {goal:45,opening:5,batch:1,interval:.60,pace:1},
+    {goal:105,opening:9,batch:2,interval:.52,pace:1.2},
+    {goal:220,opening:17,batch:4,interval:.41,pace:1.60},
+    {goal:null,opening:6,batch:3,interval:.50,pace:1.65}
+  ];
   const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   const fmtTime=t=>pad(Math.floor(t/60),2)+':'+pad(Math.floor(t%60),2);
   const keys=new Set();
@@ -29,20 +35,57 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     vitality:['活力应援','heart',4,'生命上限 +1','回复 2 点生命',pink],
     crowd:['热烈返场','ghost',3,'安可充能','速度提升 25%',sun],
   };
+  // Attribute cards can be taken repeatedly, but only fill vacant choices.
+  const statData={
+    strength:['音量微调','star',null,'全伤害','+5%',sun],
+    cadence:['节拍微调','duet',null,'音符射速','+4%',pink],
+    stepUp:['轻盈步伐','speed',null,'移动速度','+3%',aqua],
+    pull:['磁场延伸','magnet',null,'拾取范围','+4 像素','#c5acff'],
+    heartUp:['体力储备','heart',null,'生命上限 +1','回复 1 点生命',pink],
+  };
+  const statKeys=Object.keys(statData);
+  const cards={...skillData,...statData};
+  const encoreDuration=4;
   const skillKeys=Object.keys(skillData);
   const attacks=skillKeys.slice(0,7);
-  const delayFor=s=>.34*Math.pow(.84,s.perks.tempo);
-  const needed=s=>9+10*(s.level-1);
+  const delayFor=s=>.34*Math.pow(.84,s.perks.tempo)/(1+.04*s.perks.cadence);
+  const needed=s=>12*s.level;
   const manaGain=s=>1+s.perks.crowd*.25;
-  const pickOne=xs=>xs[Math.floor(random()*xs.length)];
+  // Only the three gold skills are rarer early on. Fallback attributes stay uniform.
+  const goldSkills=new Set(['power','surge','crowd']);
+  function pickOne(ids,goldWeight=1){
+    if(goldWeight===1)return ids[Math.floor(random()*ids.length)];
+    const weight=id=>goldSkills.has(id)?goldWeight:1;
+    let draw=random()*ids.reduce((sum,id)=>sum+weight(id),0);
+    for(const id of ids){
+      draw-=weight(id);
+      if(draw<0)return id;
+    }
+    return ids.at(-1);
+  }
   const palette=[aqua,pink,sun,'#afa3ff'];
   const soundScale=[523.25,587.33,659.25,783.99,880,1046.5,880,783.99];
   const news=$('.er-news'),choicePane=$('.er-options'),encoreBtn=$('.encore'),xpFill=$('.er-xp i'),energyFill=$('.encore i');
   function message(text,life=1.35){
     game.message=text;game.messageTime=life;announce(text);
   }
+  function rollSkills(s){
+    let eligible=skillKeys.filter(id=>s.perks[id]<skillData[id][2]);
+    // Keep the original bonus, but only include the charge card in one pool out of four.
+    if(eligible.length>3&&eligible.includes('crowd')&&random()<.75)
+      eligible=eligible.filter(id=>id!=='crowd');
+    // A quarter of normal weight through Lv.4, then restore it by Lv.9.
+    const goldWeight=Math.min(1,.25+.15*Math.max(0,s.level-4));
+    const offensive=eligible.filter(id=>attacks.includes(id));
+    const bag=offensive.length?[pickOne(offensive,goldWeight)]:[];
+    while(bag.length<Math.min(3,eligible.length)){
+      bag.push(pickOne(eligible.filter(id=>!bag.includes(id)),goldWeight));
+    }
+    while(bag.length<3)bag.push(pickOne(statKeys.filter(id=>!bag.includes(id))));
+    return bag;
+  }
   function choiceInfo(id) {
-    const [name,iconId,max,a,b,tint]=skillData[id],rank=game.perks[id]+1;
+    const [name,iconId,max,a,b,tint]=cards[id],rank=game.perks[id]+1;
     let descA=a,descB=b;
     if(id==='bass'){descA='每 '+(4.2-.5*rank).toFixed(1)+' 秒震荡';descB='范围伤害 '+(4+3*rank)}
     if(id==='surge'){descA='命中时传导';descB='最多 '+rank+' 个目标'}
@@ -51,11 +94,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   }
   function showChoices(){
     const s=game;
-    const eligible=skillKeys.filter(id=>s.perks[id]<skillData[id][2]);
-    if(!eligible.length){s.hp=Math.min(s.maxHp,s.hp+1);return}
-    const offensive=eligible.filter(id=>attacks.includes(id));
-    const bag=offensive.length?[pickOne(offensive)]:[];
-    while(bag.length<Math.min(3,eligible.length))bag.push(pickOne(eligible.filter(id=>!bag.includes(id))));
+    const bag=rollSkills(s);
     s.choices=bag;scene='pick';unlock=root?performance.now()+200:.2;resetInputs();
     if(!root){chime([659,880,1047],.066);return}
     choicePane.replaceChildren();
@@ -68,7 +107,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       if(iconId==='heart')artBox.width=artBox.height=10;
       item(artBox.getContext('2d'),iconId,0,0);
       btn.querySelector('strong').textContent=name;
-      btn.querySelector('small').textContent=(rank===1?'NEW':'LV.'+(rank-1)+' →')+' '+rank+'/'+max;
+      btn.querySelector('small').textContent=max===null?'属性 · 第 '+rank+' 次':(rank===1?'NEW':'LV.'+(rank-1)+' →')+' '+rank+'/'+max;
       const desc=btn.querySelector('span');
       desc.append(descA,document.createElement('br'),descB);
       btn.addEventListener('click',()=>choose(i));
@@ -81,6 +120,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     const s=game,id=s.choices[i];
     if(!id)return;
     s.perks[id]++;
+    if(id==='heartUp'){s.maxHp++;s.hp++}
     if(id==='vitality'){s.maxHp++;s.hp=Math.min(s.maxHp,s.hp+2)}
     if(id==='guard')s.guard=0;
     if(id==='bass')s.bassCD=.12;
@@ -91,35 +131,47 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     game={
       x:164,y:107,face:1,r:5,hp:6,maxHp:6,inv:1.7,guard:0,walk:0,moving:false,
       score:0,best:best(),rival:rival(),kills:0,xp:0,level:1,energy:0,damage:0,win:false,
-      t:0,acc:0,wave:0,clock:0,spawnCD:0,serial:0,fireCD:.25,bassCD:0,selectLock:0,
-      enemies:[],tones:[],noise:[],loot:[],fx:[],perks:Object.fromEntries(skillKeys.map(k=>[k,0])),
+      t:0,acc:0,floor:1,wave:0,clock:0,spawnCD:0,serial:0,encoreLeft:0,rest:0,fireCD:.25,bassCD:0,selectLock:0,
+      enemies:[],tones:[],noise:[],loot:[],fx:[],perks:Object.fromEntries(Object.keys(cards).map(k=>[k,0])),
       choices:[],message:'',messageTime:0,magnet:0,beat:0,freeze:0,shake:0,ending:0
     };
     scene='run';modal='';resetInputs();sync();nextWave();chime([392,523,659,784],.075);
   }
   function nextWave(){
     const s=game;
-    s.wave++;s.clock=0;s.spawnCD=1.1;s.inv=Math.max(s.inv,1.1);
-    s.enemies=[];s.noise=[];s.tones=[];s.fx=[];s.boss=null;
-    if(s.wave>1){
+    if(s.enemies.length)return;
+    if(s.wave===waves.length){s.floor++;s.wave=0}
+    s.wave++;s.waveStart=s.kills;s.spawned=0;s.clock=0;s.spawnCD=1.1;
+    s.inv=Math.max(s.inv,1.1);s.noise=[];s.tones=[];s.fx=[];s.boss=null;
+    const extra=s.floor-1;
+    s.hpScale=1.25**extra;
+    // Gradually reduce the pace increments to leave room for dodging.
+    s.speedScale=1+.7*extra/(6+extra);
+    const first=s.floor===1&&s.wave===1;
+    if(!first){
       s.hp=Math.min(s.hp+1,s.maxHp);
       s.magnet=1.4;s.energy=Math.min(100,s.energy+10);
       chime([659,784,1047],.06);
     }
-    if(s.wave===4){
-      message('最终曲 · 击败失真之王',1.9);
-      spawn(5, s.x>164?54:274,106);s.spawnCD=2.4;
+    if(s.wave===waves.length){
+      message('第 '+s.floor+' 层 · 失真之王',1.9);
+      spawn(5,s.x>164?54:274,106);s.spawnCD=1;
     }else{
-      message(s.wave===1?'移动走位 · 自动发出音符':'第 '+s.wave+' 波　生命 +1',1.8);
-      for(let i=0;i<4+s.wave;i++)spawn(i<3?0:enemyKind());
+      message(first?'移动走位 · 自动发出音符':'第 '+s.floor+' 层 · 第 '+s.wave+' 波',1.65);
     }
+    spawnBatch(waves[s.wave-1].opening,true);
+  }
+  function spawnBatch(requested,opening=false){
+    const s=game,goal=waves[s.wave-1].goal;
+    if(s.boss?.hp<=0)return;
+    const count=Math.min(requested,72-s.enemies.length,goal===null?Infinity:goal-s.spawned);
+    for(let i=0;i<count;i++)spawn(opening&&!s.boss&&i<3?0:enemyKind());
   }
   function finish(win,reason){
-    const s=game;if(scene!=='run')return;
-    s.win=win;s.ending=win?1.2:.72;
-    if(win)s.score+=1000+Math.max(0,Math.floor(36-s.clock))*10;
+    const s=game;if(scene!=='run'&&scene!=='paused')return;
+    s.win=win;s.ending=win ? .55 : .72;
     record(s.score);resetInputs();
-    set('cause',reason+(s.score>s.best?' · 新纪录！':''));set('total',pad(s.score));
+    set('cause','第 '+s.floor+' 层 · '+(s.score>s.best?'新纪录！':reason));set('total',pad(s.score));
     set('cleared',s.kills);set('duration',fmtTime(s.t));set('finalLevel',s.level);
     scene='ending';s.messageTime=0;
     spray(s.x,s.y,win?sun:pink,30,80);sync();
@@ -144,13 +196,13 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         if(distance({x,y},s)>83)break;
       }
     }
-    const hp=[1+w,Math.ceil((1+w)*.72),(1+w)*2.6,2+w,2*w,185][kind];
+    const hp=[1+w,Math.ceil((1+w)*.72),(1+w)*2.6,2+w,2*w,185][kind]*s.hpScale;
     const e={id,kind,x,y,hp,maxHp:hp,r:[5,4,8,6,6,15][kind],
-      speed:[13+2.25*w,26+w*2.3,10+w*1.45,15+w,20+w*2,14][kind],
+      speed:[13+2.25*w,26+w*2.3,10+w*1.45,15+w,20+w*2,14][kind]*(kind===5?1:waves[s.wave-1].pace)*s.speedScale,
       t:0,flash:0,contact:0,wait:kind===5?2:1.3+random()*1.7,warning:0,
       rush:0,angle:0,pattern:0,vx:0,vy:0};
     s.enemies.push(e);
-    if(kind===5)s.boss=e;
+    if(kind===5)s.boss=e;else s.spawned++;
   }
   function spray(x,y,color,count,speed=45){
     const s=game;if(reduced)return;
@@ -161,15 +213,18 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   }
   function damage(e,value,dir=0,push=0){
     if(e.hp<=0)return;
-    e.hp-=value;e.flash=.07;
+    e.hp-=value*(1+.05*game.perks.strength);e.flash=.07;
     if(push&&e.kind!==5){e.vx+=cos(dir)*push;e.vy+=sin(dir)*push}
     if(e.hp>0)return;
     const s=game,prev=s.score;
-    s.kills++;s.score+=[10,10,30,20,20,500][e.kind];
+    s.kills++;s.score+=[10,10,30,20,20,1500][e.kind];
     if(prev<=s.rival&&s.score>s.rival)message('超过 Miku！',1.3);
-    s.energy=Math.min(100,s.energy+1.65*manaGain(s));
+    if(!s.encoreLeft)s.energy=Math.min(100,s.energy+1.65*manaGain(s));
     spray(e.x,e.y,e.kind===0?pink:e.kind===1?'#be98ff':sun,e.kind===5?30:5);
-    if(e.kind===5)return;
+    if(e.kind===5){
+      if(s.enemies.some(m=>m.hp>0))message('首领已倒下 · 清除剩余小怪',1.4);
+      return;
+    }
     const x=clamp(e.x,10,318),y=clamp(e.y,37,177);
     s.loot.push({x,y,age:0,kind:0,value:[1,1,3,2,2][e.kind]});
     if(s.kills%63===0||s.kills%46===0&&s.hp<=2)s.loot.push({x,y:y-4,age:0,kind:1});
@@ -260,7 +315,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   function hitTone(note,e){
     const s=game,k=s.perks;
     note.hit.push(e.id);
-    damage(e,3+k.power,note.angle,22);
+    damage(e,2.7+k.power,note.angle,22);
     if(k.surge){
       let prior=e;const affected=[e.id];
       for(let i=0;i<k.surge;i++){
@@ -274,24 +329,21 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   }
   function cast(dt){
     const s=game,k=s.perks;
-    s.fireCD-=dt;s.bassCD-=dt;
+    s.fireCD-=dt*(s.encoreLeft>0?1.5:1);s.bassCD-=dt;
     if(s.fireCD<=0){
       const chosen=[];
       for(let i=0;i<=k.chord;i++){
         const e=nearest(s,chosen)||nearest(s);
         if(!e)break;
         chosen.push(e.id);
+        // Aim once at launch, even if the target disappears mid-flight.
         const a=Math.atan2(e.y-s.y,e.x-s.x);
-        s.tones.push({x:s.x,y:s.y,angle:a,target:e,hit:[],life:1.85});
+        s.tones.push({x:s.x,y:s.y,angle:a,hit:[],life:1.85});
       }
       if(chosen.length)s.fireCD=delayFor(s);
     }
     for(const b of s.tones){
       b.life-=dt;
-      if(!b.hit.length){
-        if(b.target.hp<=0)b.target=nearest(b)||b.target;
-        if(b.target.hp>0)b.angle=Math.atan2(b.target.y-b.y,b.target.x-b.x);
-      }
       b.x+=cos(b.angle)*192*dt;b.y+=sin(b.angle)*192*dt;
       for(const e of s.enemies){
         if(e.hp<=0||b.hit.includes(e.id)||Math.abs(e.x-b.x)>e.r+3)continue;
@@ -321,11 +373,10 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     return {x:game.x+cos(a)*27,y:game.y+sin(a)*27};
   }
   function encore(){
-    const s=game;if(scene!=='run'||s.energy<100)return;
-    s.energy=0;s.inv=Math.max(s.inv,1.6);s.magnet=1.75;s.noise=[];s.shake=.14;
-    for(const e of s.enemies)damage(e,e.kind===5?75:50);
-    for(const color of [aqua,pink,butter])s.fx.push({circle:true,x:s.x,y:s.y,t:.35,r:color===aqua?340:color===pink?266:210,color});
-    message('安可！',1);chime([523,659,784,988,1047],.053);
+    const s=game;
+    if(scene!=='run'||s.energy<100||s.encoreLeft>0||!s.enemies.length)return;
+    s.energy=0;s.encoreLeft=encoreDuration;
+    message('安可 · 射速 +50%  移速 +25%',1.2);chime([523,659,784,988,1047],.053);
   }
   function gather(dt){
     const s=game;
@@ -337,7 +388,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         if(a.kind===1){s.hp=Math.min(s.maxHp,s.hp+1);chime([1047,1319]);spray(s.x,s.y,pink,6)}
         else if(a.kind===2){s.magnet=2;chirp(880,.19)}
         else{s.xp+=a.value*(1+.1*s.perks.reach)}
-      }else if(a.moving||d<65+22*s.perks.reach||s.magnet>0){
+      }else if(a.moving||d<65+22*s.perks.reach+4*s.perks.pull||s.magnet>0){
         a.moving=true;const m=Math.min(1,(s.magnet>0?328:142)*dt/d);
         a.x+=(s.x-a.x)*m;a.y+=(s.y-a.y)*m;
       }
@@ -371,7 +422,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       x=(stick.x-stick.bx)/14;y=(stick.y-stick.by)/14;
       if(Math.hypot(x,y)<.14){x=0;y=0}
     }
-    const amount=dt*68*(1+.12*s.perks.speed)/Math.max(1,Math.hypot(x,y));
+    const amount=dt*68*(1+.12*s.perks.speed)*(1+.03*s.perks.stepUp)*(s.encoreLeft>0?1.25:1)/Math.max(1,Math.hypot(x,y));
     s.moving=!!(x||y);if(x)s.face=Math.sign(x);
     if(s.moving)s.walk+=dt*12;
     s.x=clamp(s.x+amount*x,12,316);s.y=clamp(s.y+amount*y,39,174);
@@ -387,11 +438,12 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     }
     s.fx=s.fx.filter(f=>f.t>0);
     movement(dt);
-    if(s.boss?.hp<=0){finish(true,'全场通关');return}
-    if(s.clock>=stageTimes[s.wave-1]){
-      if(s.wave===4)finish(false,'终曲超时');else nextWave();
+    if(s.rest>0){
+      s.rest=Math.max(0,s.rest-dt);
+      if(s.rest===0)nextWave();else gather(dt);
       return;
     }
+    const wave=waves[s.wave-1];
     if(s.beat<=0){
       s.beat=60/Math.min(155,98+s.wave*8);
       const k=Math.floor(s.t/s.beat)%8;
@@ -399,12 +451,12 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       if(k%2===0)chirp(soundScale[(k+s.wave)%8]/2,.16,.055,'triangle',.046);
     }
     s.beat-=dt;
-    s.energy=Math.min(100,s.energy+dt*1.45*manaGain(s));
+    if(!s.encoreLeft)s.energy=Math.min(100,s.energy+dt*1.45*manaGain(s));
     s.spawnCD-=dt;
     if(s.spawnCD<=0){
-      const count=s.wave===4?2:Math.min(5,Math.ceil(s.wave/2)+Number(s.clock%9<1.1));
-      for(let i=0;i<count&&s.enemies.length<72;i++)spawn(enemyKind());
-      s.spawnCD=[0,.6,.37,.48,1.85][s.wave]*(.94+random()*.18);
+      const count=wave.batch+Number(!s.boss&&s.clock%9<1.1);
+      spawnBatch(count);
+      s.spawnCD=wave.interval*(.94+random()*.18);
     }
     for(const e of s.enemies){
       if(e.hp>0)moveEnemy(e,dt);
@@ -418,8 +470,13 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     }
     s.noise=s.noise.filter(b=>b.t>0&&b.x>0&&b.x<W&&b.y>topY&&b.y<baseY);
     cast(dt);s.enemies=s.enemies.filter(e=>e.hp>0);
-    if(s.boss?.hp<=0){finish(true,'全场通关');return}
-    if(s.energy>=100)encore();
+    if(s.encoreLeft>0)s.encoreLeft=s.encoreLeft<=dt+1e-8?0:s.encoreLeft-dt;
+    // Depleting the spawn budget only stops new arrivals. Wait for the last survivor.
+    const exhausted=s.boss?s.boss.hp<=0:s.spawned===wave.goal;
+    if(exhausted&&!s.enemies.length){
+      s.rest=1;s.noise=[];s.tones=[];s.magnet=1.4;
+      message(s.boss?'第 '+s.floor+' 层完成 · 下一层':'本波清空',.95);
+    }else if(s.energy>=100)encore();
     gather(dt);
   }
   function update(dt){
@@ -433,16 +490,25 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     s.acc+=dt;
     while(s.acc>=STEP&&scene==='run'){s.acc-=STEP;tick(STEP)}
   }
+  function waveText(s) {
+    const status=s.boss
+      ? (s.boss.hp>0?'首领 '+Math.ceil(100*s.boss.hp/s.boss.maxHp)+'%':'剩余 '+s.enemies.length)
+      : s.wave+' 波 · '+(s.kills-s.waveStart)+'/'+waves[s.wave-1].goal;
+    return s.floor+' 层 · '+status;
+  }
+  function encoreText(s) {
+    return s.encoreLeft>0?'安可 '+(Math.ceil(s.encoreLeft*10)/10).toFixed(1)+'s':'安可 '+Math.floor(s.energy)+'%';
+  }
   function resetInputs(){stick=null;keys.clear()}
   function pause(){
     if(scene!=='run')return;
     resetInputs();scene='paused';
     if(!root)return;
     const s=game,panel=$('.er-loadout');panel.replaceChildren();
-    set('stats','等级 '+s.level+'　·　清除 '+s.kills+'　·　Miku '+rival()+' 分');
-    for(const id of skillKeys){
+    set('stats','第 '+s.floor+' 层 · 等级 '+s.level+' · 清除 '+s.kills+' · Miku '+rival()+' 分');
+    for(const id of Object.keys(cards)){
       const k=s.perks[id];if(!k)continue;
-      const [name,key]=skillData[id],span=document.createElement('span'),canvas=document.createElement('canvas');
+      const [name,key]=cards[id],span=document.createElement('span'),canvas=document.createElement('canvas');
       canvas.width=canvas.height=key==='heart'?10:16;
       item(canvas.getContext('2d'),key,0,0);
       span.append(canvas,name+' '+k);panel.append(span);
@@ -458,8 +524,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   const directions=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD'];
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral}=pixels(screen);
     const big={
     B:['1111110','1111111','1100011','1111110','1111110','1100011','1111111','1111110'],
     A:['0111110','1111111','1100011','1100011','1111111','1111111','1100011','1100011'],
@@ -492,6 +557,8 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
     });
+    const portrait=image('portrait'),pawn=image('pawn');
+    const hairDeep='#10486a',slate='#514c79',white='#f5f6fa',red='#ed3776';
     // Neon concert stage and the singer on the title screen.
     const venue=makeLayer(c=>{
       const gradient=c.createLinearGradient(0,0,0,185);
@@ -535,47 +602,35 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       }
     }
     function singer(t,lose){
-      const dy=round(2*sin(t*4)),bounce=round(sin(t*4+.8)*2);
+      const beat=reduced?0:sin(t*4),lift=Math.max(0,round(beat*2));
       oval(242,180,39,5,'#241331');
       g.save();
-      g.translate(0,dy-1);
-      // Hair and face turn toward the stage microphone.
-      g.save();g.translate(486,0);g.scale(-1,1);locks(t);g.restore();
-      for(const side of [-1,1]){
-        const x=241+side*10,b=side===1?bounce+4:0;
-        shape([[x-6,144],[x+6,144],[x+6,163-b],[x-6,163-b]],warm);
-        shape([[x-6,154-b],[x+6,154-b],[x+8,171-b],[x-8,171-b]],charcoal);
-        rect(x-6,155-b,12,2,hairMid);
-        box(x-9,167-b,18,10,3,ink);box(x-7,168-b,14,6,2,slate);
-        rect(x-6,174-b,12,2,aqua);rect(x-5,169-b,5,1,white);
+      g.translate(166,35+round(beat*2));
+      if(!lift)g.drawImage(portrait,0,0);
+      else{
+        // Only move the boot. Keep the hem and both hair tips intact.
+        g.drawImage(portrait,0,0,162,138,0,0,162,138);
+        g.drawImage(portrait,0,138,84,13,0,138,84,13);
+        g.drawImage(portrait,84,138,19,13,84,138-lift,19,13);
+        g.drawImage(portrait,103,138,59,13,103,138,59,13);
       }
-      shape([[225,126],[256,126],[267,148],[245,152],[212,147]],charcoal);
-      shape([[214,143],[243,148],[265,144],[266,147],[245,151],[213,146]],aqua,null);
-      shape([[230,133],[235,134],[230,144],[223,143]],slate,null);
-      shape([[245,137],[250,135],[255,146],[247,147]],slate,null);
-      shape([[221,115],[238,101],[257,113],[254,128],[258,136],[239,141],[222,135]],steel);
-      shape([[226,114],[246,110],[250,129],[252,135],[233,138],[226,133]],white,null);
-      shape([[234,111],[244,111],[241,118],[243,134],[238,138],[232,134],[237,118]],hairMid,hairDeep);
-      // Raised sleeve, little fist and a light stick.
-      shape([[252,117],[261,113],[271,118],[284,108],[290,116],[277,133],[263,132],[252,127]],charcoal);
-      shape([[262,117],[271,122],[282,115],[271,128]],slate,null);
-      line(g,277,113,284,121,3,hairLight);
-      const offset=round(3*sin(t*4));
-      line(g,281,113,289+offset,83,6,ink);
-      line(g,285,104,290+offset,84,4,aqua);
-      line(g,286,101,291+offset,85,1,white);
-      oval(285,111,7,7,ink);oval(285,111,5,5,warm);
-      dotStar(293+offset,82,4,butter);
-      g.save();g.translate(486,0);g.scale(-1,1);plushFace(t,lose);g.restore();
-      item(g,'star',250,51);
-      shape([[224,116],[218,119],[209,115],[198,126],[215,136],[226,132]],charcoal);
-      line(g,205,117,211,126,3,aqua);
-      // Chrome grille with an illuminated band.
-      line(g,194,102,210,128,7,ink);line(g,195,104,211,127,4,slate);
-      oval(194,103,10,11,ink);oval(194,103,8,9,slate);oval(192,101,6,6,steel);
-      for(let i=0;i<3;i++)for(let j=0;j<3;j++)rect(188+i*3+j,98+j*3,2,2,'#655e9b');
-      line(g,193,112,203,106,2,pink);
-      oval(205,119,7,7,ink);oval(205,119,5,5,warm);rect(201,118,5,2,'#fff6da');
+      if(lose){
+        for(const x of [64,97]){
+          oval(x,72,11,11,ink);
+          spiral(x,72,t);
+        }
+      }else if(!reduced&&t%4.8>4.62){
+        // Trace each cheek so that a blink leaves the fringe and the mic visible.
+        const skin='#ffe9df';
+        poly(g,[[49,65],[61,55],[70,55],[76,65],[77,77],[71,85],[56,85],[49,77]],skin);
+        poly(g,[[84,65],[91,55],[102,55],[112,64],[111,76],[104,85],[89,85],[84,78]],skin);
+        for(const x of [64,97]){
+          span(x-10,72,21,ink);
+          rect(x-8,70,17,2,ink);
+          rect(x-4,69,9,1,ink);
+        }
+      }
+      if(!lose&&!reduced&&beat>.22)dotStar(124,71,round(beat*4),butter);
       g.restore();
     }
     function titleWorld(t,finish){
@@ -590,7 +645,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         item(g,'coin',163,20+round(2*sin(t*2)));
       }else{
         const win=game.win;
-        banner(win?'LIVE':'GAME',84,36,3,butter);banner(win?'CLEAR':'OVER',84,60,3,win?aqua:pink);
+        banner(win?'LIVE':'GAME',84,36,3,butter);banner('OVER',84,60,3,win?aqua:pink);
         box(24,87,121,59,2,'#211b50');span(28,87,113,'#7a549b');span(28,145,113,'#654488');
       }
       box(26,154,117,32,3,ink);
@@ -599,15 +654,15 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       rect(0,190,W,22,'#171535');span(0,190,W,'#8d80c0');
     }
     function hud(){
-      const s=game,remaining=Math.max(0,Math.ceil(stageTimes[s.wave-1]-s.clock));
+      const s=game;
       set('hp',s.hp+'/'+s.maxHp);set('score',pad(s.score));set('kills',s.kills);
-      set('wave',(s.wave===4?'首领战':'第 '+s.wave+'/3 波')+'　'+fmtTime(remaining));
+      set('wave',waveText(s));
       set('level','LV.'+pad(s.level,2));xpFill.style.transform='scaleX('+Math.min(1,s.xp/needed(s))+')';
-      const charged=s.energy>=100;
-      set('encore',charged?'✦ 安可！':'安可 '+Math.floor(s.energy)+'%');
-      encoreBtn.toggleAttribute('data-full',charged);
-
-      energyFill.style.transform='scaleX('+Math.min(1,s.energy/100)+')';
+      const playing=s.encoreLeft>0;
+      set('encore',encoreText(s));
+      encoreBtn.toggleAttribute('data-full',playing);
+      const fill=playing?s.encoreLeft/encoreDuration:s.energy/100;
+      energyFill.style.transform='scaleX('+fill+')';
       news.hidden=scene!=='run'||(s.messageTime<=0&&s.freeze<=0);
       if(!news.hidden)news.textContent=s.freeze>0?'准备继续':s.message;
     }
@@ -734,40 +789,26 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         }
       }
     }
-    const idol=bitmap([
-      '......kkk..kkkkk..kkk......',
-      '...kkkrkakkhhhmhakrkkk.....',
-      '..kaakrkmaaaaaaamkrkaak....',
-      '.kaamkkmmammamammmkkmaak...',
-      '.kamtkkmamtmmaaammkkttak...',
-      'kammkdkmammpmmmtmmkdkmtmk..',
-      'kamtkrktmppppmtpptkrkmtmk..',
-      'kamtkrktpkkppppkkpkrkmtmk..',
-      'kamtkrktpkWppppkWpkrkmtmk..',
-      'kamtkdkppkcppppkcppkdktmk..',
-      'kmtckkkprpppRRppprkkkctmk..',
-      'kmtck..kkppppppppkk..kctmk.',
-      'kmtck....kkppppkk....kctmk.',
-      'kmtck..kkpwwaawwpkk..kctmk.',
-      'ktcck.kdbkwmaawwkbdk.kcctk.',
-      '.kcck.kdbkwwmawwkbdk.kcck..',
-      '..kk..kppkdbbdddkppk..kk...',
-      '......kkkmaaaaaamkkk.......',
-      '.........kkkkkkkk..........'
-    ],{k:ink,b:slate,d:charcoal,w:white,W:'#fff',h:glint,a:hairLight,m:hairMid,t:hairBlue,c:hairDeep,p:warm,r:red,R:'#c94c65'});
     function singerSprite(s,t){
-      const x=round(s.x),y=round(s.y),step=s.moving&&!reduced?round(sin(s.walk)*1.6):0;
+      const x=round(s.x),y=round(s.y),stride=s.moving&&!reduced?round(sin(s.walk)*1.6):0;
       oval(x,y+10,13,3,'#0a091dba');
       if(s.perks.guard&&s.guard<=0){oval(x,y,15,15,'#33e8cf28');arc(x,y,15,aqua)}
+      g.save();
       if(s.inv>0){arc(x,y,13,'#fff1b9');if(s.shake>0)g.globalAlpha=.63}
-      g.save();g.translate(x,y);g.scale(s.face,1);
-      for(const sign of [-1,1]){
-        const z=step*sign;
-        rect(sign*3-2,6+z,4,6,ink);rect(sign*3-1,8+z,2,2,slate);rect(sign*3-2,10+z,4,1,aqua);
+      g.translate(x+(s.face<0?1:0),y);
+      g.scale(s.face,1);
+      if(!stride)g.drawImage(pawn,-13,-9);
+      else{
+        // Retain the full silhouette above the shoes, including the ends of the tails.
+        g.drawImage(pawn,9,20,4,3,-4,10-(stride>0?1:0),4,3);
+        g.drawImage(pawn,14,20,4,3,1,10-(stride<0?1:0),4,3);
+        g.drawImage(pawn,0,0,27,20,-13,-10,27,20);
+        g.drawImage(pawn,0,20,9,1,-13,10,9,1);
+        g.drawImage(pawn,18,20,9,1,5,10,9,1);
       }
-      put(idol,0,step? -1:0);
-      rect(9,1,2,5,ink);oval(10,1,2,2,ink);rect(9,0,2,2,white);
-      g.restore();g.globalAlpha=1;
+      // Draw in the face's local space, including its one-pixel walking bob.
+      for(const u of [-4,4])rect(u,stride?-1:0,2,2,'#075561');
+      g.restore();
     }
     function drawDrop(a,t){
       const x=round(a.x),y=round(a.y);
@@ -793,8 +834,8 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       for(const z of s.tones){
         const x=round(z.x),y=round(z.y);
         line(g,x,y,x-cos(z.angle)*8,y-sin(z.angle)*8,2,'#6afdea8a');
-        rect(x-3,y,5,3,'#21aece');rect(x-2,y-1,4,3,aqua);
-        rect(x,y-4,2,5,white);rect(x+1,y-4,3,2,aqua);
+        rect(x-3,y,5,3,s.encoreLeft?'#d47442':'#21aece');rect(x-2,y-1,4,3,s.encoreLeft?sun:aqua);
+        rect(x,y-4,2,5,white);rect(x+1,y-4,3,2,s.encoreLeft?sun:aqua);
       }
       for(const f of s.fx){
         g.globalAlpha=Math.min(1,f.t*9);
@@ -825,7 +866,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         g.globalAlpha=.67;oval(stick.bx,stick.by,17,17,ink);arc(stick.bx,stick.by,17,white);
         oval(stick.bx+x/r,stick.by+y/r,6,6,aqua);g.globalAlpha=1;
       }
-      if(scene==='ending')banner(s.win?'ENCORE!':'GAME OVER',164,88,2,s.win?sun:pink);
+      if(scene==='ending')banner(s.win?'SCORE':'GAME OVER',164,88,2,s.win?sun:pink);
       g.restore();if(root)hud();
     }
     return {gameFrame,titleWorld};
@@ -847,7 +888,8 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         case 'pause':pause();break;
         case 'resume':resume();break;
 
-        case 'home':case 'exit':
+        case 'exit':finish(true,'本局结算');break;
+        case 'home':
           game=null;scene='home';resetInputs();records();sync();chirp(393);break;
       }
     }
@@ -935,12 +977,14 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     const state={id:'echo-rush',mode:modal||scene,origin:'top left, right +x, down +y',score:game?.score??0,best:best(),rival:rival()};
     if(!game)return state;
     const s=game;
-    return {...state,player:{x:s.x,y:s.y,hp:s.hp},hp:s.hp,maxHp:s.maxHp,level:s.level,wave:s.wave,remaining:fmtTime(Math.ceil(stageTimes[s.wave-1]-s.clock)),
-      xp:s.xp/needed(s),energy:Math.floor(s.energy),kills:s.kills,perks:s.perks,notice:s.messageTime?s.message:'',
-      loadout:scene==='paused'?skillKeys.filter(k=>s.perks[k]).map(k=>skillData[k][0]+' '+s.perks[k]):[],
+    return {...state,player:{x:s.x,y:s.y,hp:s.hp},hp:s.hp,maxHp:s.maxHp,level:s.level,floor:s.floor,wave:s.wave,
+      waveText:waveText(s),goal:waves[s.wave-1].goal,encore:encoreText(s),encoreLeft:s.encoreLeft,
+      xp:s.xp/needed(s),energy:Math.floor(s.energy),kills:s.kills,perks:s.perks,notice:s.freeze?'准备继续':s.messageTime?s.message:'',
+      loadout:scene==='paused'?Object.keys(cards).filter(k=>s.perks[k]).map(k=>cards[k][0]+' '+s.perks[k]):[],
       choices:s.choices.map(choiceInfo),
-      ...(detail && {enemies:s.enemies.map(({x,y,kind,hp})=>({x,y,kind,hp})),loot:s.loot,noise:s.noise})};
+      ...(detail && {tones:s.tones,enemies:s.enemies.map(({x,y,kind,hp})=>({x,y,kind,hp})),loot:s.loot,noise:s.noise})};
   }
   return {mount,render,snapshot,active,begin,pause,resume,update,input,held,
+    settle:()=>finish(true,'本局结算'),
     mode:()=>scene,score:()=>game?.score??0,resetClock:()=>{last=performance.now()}};
 });

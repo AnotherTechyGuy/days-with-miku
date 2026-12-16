@@ -9,6 +9,13 @@ export function clickKey(id, mode, x, y) {
     const column = Math.floor((x - 16) / 100);
     if ((x - 16) % 100 < 96) return 'Digit' + (column + 1);
   }
+  if (mode === 'paused' && id === 'echo-rush') {
+    if (y >= 112 && y < 138) {
+      if (x >= 47 && x < 155) return 'KeyP';
+      if (x >= 173 && x < 281) return 'Enter';
+    }
+    return;
+  }
   if (mode === 'paused') return 'KeyP';
   if (id === 'beat-wing' && (mode === 'running' || mode === 'ready')) return 'Space';
 }
@@ -24,6 +31,11 @@ export function drawOverlay(g, name, help, s, item) {
     g.textBaseline = 'middle'; g.textAlign = align;
     g.fillText(str, x, y, max);
   }
+  if (s.mode === 'loading' || s.mode === 'error') {
+    rect(0, 0, 328, 212, ink);
+    text(s.mode === 'loading' ? '载入中…' : '游戏图片加载失败，按 Esc 返回', 164, 106);
+    return;
+  }
   const snake = s.id === 'leek-loop', flight = s.id === 'beat-wing';
   const status = s.notice || (s.score > s.rival ? '领先她 ' + (s.score - s.rival) + ' 分' : '她的纪录  ' + score(s.rival));
   if (s.mode === 'home' || s.mode === 'finish') {
@@ -37,7 +49,8 @@ export function drawOverlay(g, name, help, s, item) {
       rect(31, 180, 107, 4, '#d96142');
       text('▶  开始游戏', 84, 168, 13, '#281947');
     } else {
-      text(s.score > s.best ? '新纪录！' : '本局得分', 84, 101, 11, gold);
+      const label = s.score > s.best ? '新纪录！' : '本局得分';
+      text(s.floor ? '第 ' + s.floor + ' 层 · ' + label : label, 84, 101, 11, gold);
       text(score(s.score), 84, 125, 23, mint);
       text('正在返回排行榜', 84, 170, 11);
     }
@@ -49,7 +62,7 @@ export function drawOverlay(g, name, help, s, item) {
   text('得分  ' + score(s.score), 9, 13, 12, gold, 'left');
   text(snake ? s.remaining : flight ? '通过  ' + s.passed : s.hp + ' / ' + s.maxHp + ' HP', 164, 13, 12, snake && s.remaining <= '00:10' ? pink : white);
   text(snake || flight ? '最高  ' + score(Math.max(s.best,s.score)) :
-    (s.wave === 4 ? '首领战' : '第 ' + s.wave + ' 波') + '  ' + s.remaining, 319, 13, 11, mint, 'right');
+    s.waveText, 319, 13, 11, mint, 'right', 119);
   text('LV.' + String(s.level).padStart(2,'0'), 9, 201, 10, mint, 'left');
   if (snake || flight) {
     const bonus = snake ? (s.power ? '双倍  ' + s.power.toFixed(1) + 's' : '大葱 × ' + s.leeks) :
@@ -60,7 +73,7 @@ export function drawOverlay(g, name, help, s, item) {
     rect(49, 199, 93, 5, '#443872', 2);
     rect(49, 199, Math.min(1, s.xp) * 93, 5, mint, 2);
     text('清除 ' + s.kills, 191, 201, 10);
-    text('安可 ' + s.energy + '%', 318, 201, 10, gold, 'right');
+    text(s.encore, 318, 201, 10, s.encoreLeft ? mint : gold, 'right');
     if (s.notice && s.mode === 'run') {
       rect(90, 38, 148, 18, '#151237df', 4);
       text(s.notice, 164, 47, 10, gold, 'center', 142);
@@ -69,10 +82,24 @@ export function drawOverlay(g, name, help, s, item) {
   if (s.mode === 'paused' || s.mode === 'pick') {
     rect(0, 0, 328, 212, '#0b092ac9');
     if (s.mode === 'paused') {
+      if (s.floor) {
+        text('已暂停', 164, 37, 16, mint);
+        text('第 ' + s.floor + ' 层　清除 ' + s.kills + '　得分 ' + score(s.score), 164, 59);
+        const perks = s.loadout;
+        if (!perks.length) text('拾取晶片，解锁本局强化', 164, 85, 10);
+        for (let i=0; i<perks.length; i+=6) {
+          text(perks.slice(i,i+6).join(' · '), 164, 74 + i*2, 9, white, 'center', 300);
+        }
+        rect(47,112,108,26,mint,4);
+        rect(173,112,108,26,gold,4);
+        text('P 继续游戏',101,125,11,ink);
+        text('Enter 结算本局',227,125,11,ink);
+        text('Esc 放弃本局，不计分',164,159,10);
+        return;
+      }
       text('已暂停', 164, 76, 19, mint);
       text(help, 164, 104);
       text('P 继续游戏      Esc 退出', 164, 132, 11, gold);
-      if (s.loadout?.length) text(s.loadout.join(' · '), 164, 159, 10, white, 'center', 300);
       return;
     }
     text('升级！选择一项强化', 164, 44, 15, mint);
@@ -81,7 +108,7 @@ export function drawOverlay(g, name, help, s, item) {
       rect(x, 65, 96, 90, c.tint, 5);
       rect(x+1, 66, 94, 88, '#231b50', 4);
       text(String(i+1), x+11, 78, 13, c.tint);
-      text(c.rank + '/' + c.max, x+83, 78, 9);
+      text(c.max === null ? '属性 ×' + c.rank : c.rank + '/' + c.max, x+78, 78, 9, white, 'center', 35);
       item(g, c.iconId, x+(c.iconId === 'heart' ? 43 : 40), 72);
       text(c.name, x+48, 100, 12, c.tint);
       text(c.descA, x+48, 121, 10);

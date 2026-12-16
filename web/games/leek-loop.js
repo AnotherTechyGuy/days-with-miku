@@ -2,7 +2,7 @@
 'use strict';
 globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向', 50, ({
   root,screen,stage,$,all,random,reduced,fields,set,announce,records,record,best,rival,pad,
-  wake,chirp,chime,sound,simulate,pixels,art,item
+  wake,chirp,chime,sound,simulate,pixels,art,item,image
 }) => {
   const W=328,H=212, ink='#100e30', aqua='#75ffe1', butter='#fff4cb', pink='#ff76a7',sun='#ffdc66';
   const round=Math.round, sin=Math.sin, cos=Math.cos, pi=Math.PI;
@@ -162,8 +162,7 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
   const keys={ArrowRight:0,KeyD:0,ArrowDown:1,KeyS:1,ArrowLeft:2,KeyA:2,ArrowUp:3,KeyW:3};
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral}=pixels(screen);
     const big={
     L:['1100000','1100000','1100000','1100000','1100000','1100000','1111111','1111111'],
     E:['1111111','1111111','1100000','1111110','1111110','1100000','1111111','1111111'],
@@ -233,96 +232,42 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
     function musicNote(x,y,scale,color){
       sprite(g,['...xxxx','...x..x','...xxxx','...x..x','.xxx.xx','xxxxxxx','.xx..x.'],{x:color},x,y,scale);
     }
-    // Rounded bands are rasterized in small integer steps to keep the pixel silhouette.
-    function curve(p,offsetX,offsetY,loss,col,c=g){
-      const [a,b,d,e,r0,r1]=p;
-      for(let i=0;i<=48;i++){
-        const t=i/48,l=1-t;
-        const at=k=>round(l*l*l*a[k]+3*l*l*t*b[k]+3*l*t*t*d[k]+t*t*t*e[k]);
-        const r=round(r0*(1-t)+r1*t)-loss;
-        if(r>=0)oval(at(0)+offsetX,at(1)+offsetY,r,r,col,c);
-      }
-    }
-    const deepTeal='#126488',teal='#1eb6b0',mint='#57e6c2',foam='#a6ffd9',peach='#f9b36d';
-    const coil=makeLayer(c=>{
-      const tail=[[260,163],[312,182],[309,139],[300,131],14,3];
-      const back=[[220,156],[182,133],[149,167],[192,173],14,7];
-      const neck=[[231,104],[278,129],[249,178],[214,162],21,13];
-      for(const path of [tail,back]){
-        curve(path,0,0,0,ink,c);curve(path,0,0,2,deepTeal,c);curve(path,0,-2,4,teal,c);curve(path,-1,-3,6,mint,c);
-      }
-      oval(302,138,1,3,foam,c);oval(301,144,1,1,foam,c);
-      oval(184,155,7,2,foam,c);
-      for(let i=0;i<4;i++)oval(242,165-i,[47,47,45,40][i],[17,16,14,12][i],[ink,ink,deepTeal,teal][i],c);
-      curve(neck,0,0,0,ink,c);curve(neck,0,0,2,deepTeal,c);
-      curve(neck,0,-2,4,teal,c);curve(neck,0,-3,6,mint,c);
-      curve([[222,114],[244,134],[231,158],[216,159],10,7],0,0,0,'#187f8c',c);
-      curve([[222,114],[244,134],[231,158],[216,159],9,6],0,0,0,peach,c);
-      curve([[221,114],[240,131],[231,151],[216,158],8,5],0,0,0,butter,c);
-      for(let j=0;j<4;j++)for(let i=0;i<11;i++)rect(221+i-(j===3?5:0),130+j*7+(i>>2),2,1,'#e4926c',c);
-      for(const [x,y,r] of [[250,126,3],[253,133,2],[247,133,1],[250,142,3],[246,147,2],[174,161,2]])oval(x,y,r,r,'#1995a3',c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,0,0,ink,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,0,2,deepTeal,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,-1,3,teal,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],-1,-2,4,mint,c);
-      oval(257,168,8,1,foam,c);rect(267,166,4,2,foam,c);
-    });
-    const bean=makeLayer(c=>{
-      const o=(x,y,a,b,k)=>oval(x,y,a,b,k,c);
-      o(202,87,11,18,ink);o(202,87,9,15,'#6d477c');o(199,88,7,12,'#e4528a');
-      o(240,84,44,39,ink);o(227,96,36,29,ink);
-      o(240,84,42,37,deepTeal);o(227,96,34,27,deepTeal);
-      o(236,81,38,34,teal);o(224,94,31,26,teal);
-      o(232,78,34,29,mint);o(223,94,30,24,mint);
-      o(228,79,29,26,'#65f3ca');
-      o(221,104,25,18,peach);o(231,106,26,16,peach);
-      o(220,102,25,17,'#fff7d8');o(235,102,23,16,'#fff7d8');
-      o(231,75,23,20,'#65f3ca');
-      o(248,93,12,9,mint);
-      o(246,96,8,3,'#ff85a3');o(244,95,5,1,'#ffc0bf');
-      o(198,96,4,3,'#ff85a3');rect(196,95,4,1,'#ffd3c0',c);
-      o(221,67,4,2,foam);o(215,70,2,1,foam);
-      o(249,74,3,3,teal);o(255,78,2,2,teal);o(246,79,1,1,teal);
-      // Headphone arch and cable.
-      const band=[[199,73],[203,32],[269,27],[274,79],4,6];
-      curve(band,0,0,0,ink,c);curve(band,0,-1,2,'#6761b6',c);curve(band,0,-2,3,'#aaaaf9',c);
-      curve([[270,101],[263,119],[290,121],[276,143],1,1],0,0,0,ink,c);
-      curve([[277,142],[273,150],[278,155],[279,156],1,1],0,0,0,ink,c);
-      o(268,89,17,20,ink);o(268,89,15,18,'#373469');o(267,87,13,16,'#8066bd');
-      o(271,90,13,17,ink);o(271,90,11,15,'#c13877');o(271,88,11,13,'#ff74a6');
-      o(272,89,9,12,ink);o(272,89,8,11,'#433372');o(272,90,7,9,'#262048');
-      rect(267,86,2,6,pink,c);rect(271,83,2,12,aqua,c);rect(275,87,2,4,pink,c);
-      o(269,74,4,1,'#ffbbd6');rect(273,75,2,1,butter,c);
-      // Two sprouting leaves.
-      const tuft=[[234,54],[233,44],[228,38],[220,38],4,1];
-      const leaf=[[235,53],[235,43],[242,37],[250,36],5,2];
-      for(const v of [tuft,leaf]){curve(v,0,0,0,ink,c);curve(v,0,-1,2,'#32b990',c);curve(v,-1,-1,3,'#b3f466',c)}
-    });
+    const portrait=image('portrait');
     function puff(x,y,t){
       const r=round(2+t*4);g.globalAlpha=1-t*t;
       oval(x,y-r,r-1,r,'#cffaf4');oval(x-r,y,r,r-1,'#e0ebfa');oval(x+r,y,r,r-1,'#bbd6ef');
       rect(x-r,y,2*r,r,'#bbd6ef');g.globalAlpha=1;
     }
     function hero(t,dazed,won){
-      const b=round(1.5*sin(t*3));
-      oval(236,180,68,4,'#22143e');g.drawImage(coil,0,0);
-      g.save();g.translate(0,b);g.drawImage(bean,0,0);
-      for(const x of [207,234]){
-        if(dazed)spiral(x,85,t);
-        else if(won)dotStar(x,85,6,'#472565');
-        else if(t%3.72>3.55){rect(x-5,85,11,2,ink);rect(x-3,84,6,1,ink)}
-        else{
-          oval(x,85,5,8,ink);oval(x-1,89,3,3,'#3d4580');rect(x-3,80,4,4,'#ffffff');rect(x+1,85,2,2,'#fff4fd');
-          rect(x-2,90,3,1,aqua);
+      const bob=reduced?0:round(1.5*sin(t*3));
+      oval(236,180,68,4,'#22143e');
+      g.save();g.translate(162,34);
+      // Keep the coils and the tip of the tail planted as the head bobs.
+      if(!bob)g.drawImage(portrait,0,0);
+      else{
+        g.drawImage(portrait,0,79,152,72,0,79,152,72);
+        g.drawImage(portrait,0,69,39,10,0,69,39,10);
+        if(bob<0)g.drawImage(portrait,54,79,45,1,54,79+bob,45,-bob);
+        g.drawImage(portrait,0,0,152,69,0,bob,152,69);
+        g.drawImage(portrait,39,69,113,10,39,69+bob,113,10);
+      }
+      g.translate(0,bob);
+      for(const x of [63,90]){
+        if(dazed)spiral(x,48,t);
+        else if(won||(!reduced&&t%3.72>3.55)){
+          g.drawImage(portrait,x-5,32,11,9,x-5,43,11,9);
+          if(won)dotStar(x,48,6,'#472565');
+          else{rect(x-4,48,9,2,'#552022');span(x-2,47,5,'#552022')}
         }
       }
       if(dazed){
-        for(let i=0;i<15;i++)rect(213+i,102+round(1.4*sin(i*1.2)),2,2,ink);
-        for(let i=0;i<3;i++){const f=(t*.88+i/3)%1;puff(280+round(11*f+sin(f*7)*4),69-round(f*32),f)}
-        for(let i=0;i<3;i++){const a=t*3+i*2*pi/3;dotStar(234+30*cos(a),32+6*sin(a),3,sun)}
-      }else{
-        oval(219,101,6,5,ink);rect(212,98,15,2,ink);
-        oval(219,103,4,1,'#ff7294');rect(217,102,5,1,'#ffb0a6');
+        g.drawImage(portrait,65,63,23,6,65,56,23,6);
+        for(let i=0;i<17;i++)rect(68+i,58+round(1.5*sin(i)),2,2,'#552022');
+        for(let i=0;i<3;i++){
+          const f=(t*.88+i/3)%1,a=t*3+i*2*pi/3;
+          if(!reduced)puff(128+round(11*f+sin(f*7)*4),30-round(f*25),f);
+          dotStar(74+30*cos(a),-4+5*sin(a),3,sun);
+        }
       }
       g.restore();
     }
@@ -382,62 +327,159 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
         rect(x,y,12,1,aqua,c);rect(x===2?x:x+11,y===26?y:y-10,1,11,aqua,c);
       }
     });
-    function joint(x,y,dx,dy,col,width){
-      const r=width/2;
-      if(dx)rect(x+Math.min(dx*8,0),y-r,8,width,col);
-      if(dy)rect(x-r,y+Math.min(dy*8,0),width,8,col);
+    function tile(rows,palette){
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=cell;
+      sprite(canvas.getContext('2d'),rows,palette);
+      return canvas;
     }
+    // Skin is 14 pixels wide mid-segment and tapers to 12 pixels at each seam.
+    // Cache both palettes so a growing snake only needs one blit per body cell.
+    function bandTiles(lit){
+      const colors={
+        k:ink,d:lit?'#337792':'#116877',c:lit?'#5bd2dc':'#0f9e9c',
+        t:lit?'#aafbea':'#39c5bb',a:lit?'#fff7bc':'#76f1ce',l:lit?'#ffffeb':'#b5ffdc'
+      };
+      function band(cornerX,cornerY){
+        const rows=[];
+        for(let j=0;j<cell;j++){
+          let row='';
+          for(let i=0;i<cell;i++){
+            const x=i+.5,y=j+.5;
+            let offset,litSide,along;
+            if(cornerX==null){
+              offset=(cornerY===0?y:x)-cell/2;
+              litSide=offset<0;
+              along=(cornerY===0?x:y)/cell;
+            }else{
+              const dx=x-cornerX,dy=y-cornerY;
+              offset=Math.hypot(dx,dy)-cell/2;
+              litSide=(dx+dy)*offset<0;
+              // Use distance to the nearer join so inner and outer edges taper together.
+              along=Math.min(Math.abs(dx),Math.abs(dy))/cell;
+            }
+            // Follow the arc through turns so the narrowing stays at the two ends.
+            const inset=cos(pi*along)**4;
+            const d=Math.abs(offset)+inset;
+            const px=d>=8?'.':d>=7?'k':d>=6?'d':d>=4&&litSide?'a':d>=5&&!litSide?'c':'t';
+            row+=px;
+          }
+          rows.push(row);
+        }
+        return tile(rows,colors);
+      }
+      return {
+        horizontal:band(null,0),vertical:band(null,1),
+        bends:[band(0,0),band(cell,0),band(0,cell),band(cell,cell)],
+        tail:tile([
+          '.kdtaattttttcdk.',
+          '.kdtaattttttcdk.',
+          'kdtaattttttttcdk',
+          'kdtaattttttttcdk',
+          '.kdtaattttttcdk.',
+          '.kdtaattttttcdk.',
+          '.kdtaattttttcdk.',
+          '..kdtaattttcdk..',
+          '..kdtaattttcdk..',
+          '...kdtatttcdk...',
+          '...kdtatttcdk...',
+          '....kdtttcdk....',
+          '.....kdtcdk.....',
+          '......kddk......',
+          '.......kk.......',
+          '................'
+        ],colors)
+      };
+    }
+    const bands=[bandTiles(false),bandTiles(true)];
+    // The unrotated top view faces up. Headphones sit across the back of the head.
+    const crown=tile([
+      '......kkkk......',
+      '....kkwwwwkk....',
+      '...kwwttttwwk...',
+      '..ktttdttdtttk..',
+      '.kttttttttttttk.',
+      '.kteeetttteeetk.',
+      '.ktewettltewetk.',
+      '.kteeetaateeetk.',
+      '.ktppttttttpptk.',
+      'kkkppttttttppkkk',
+      'kskttttttttttksk',
+      'kpkdkkkkkkkkdkpk',
+      'kpkkggggggggkkpk',
+      'kskdkkkkkkkkdksk',
+      '.kkkdttttttdkkk.',
+      '....kddddddk....'
+    ],{k:ink,g:'#595383',s:aqua,p:'#ff819f',w:'#fff8e5',e:'#381935',d:'#12677b',t:'#39c5bb',a:'#75efd5',l:'#baffef'});
     function body(t){
       const {body:snake,power}=game;
-      for(let i=snake.length-1;i>=0;i--){
-        const p=snake[i],x=cx(p),y=cy(p),tail=i===snake.length-1;
-        const glow=power>0&&((i+Math.floor(t*13))%6<2);
-        const checks=[snake[i-1],snake[i+1]].filter(Boolean);
-        for(const [w,c] of [[14,ink],[12,glow?'#60c7f1':'#177a94'],[10,glow?'#cbffec':'#36ceba']]){
-          if(tail)oval(x,y,(w-4)/2,(w-4)/2,c);
-          else box(x-w/2,y-w/2,w,w,2,c);
-          for(const v of checks)joint(x,y,v.x-p.x,v.y-p.y,c,tail?w-2:w);
-        }
-        if(i){
-          if(tail){oval(x,y,3,3,aqua);dotStar(x,y,2,butter)}
+      const pulse=Math.floor(t*13);
+      for(let i=1;i<snake.length;i++){
+        const p=snake[i],prev=snake[i-1],next=snake[i+1];
+        const x=cx(p),y=cy(p),dx=prev.x-p.x,dy=prev.y-p.y;
+        const lit=power>0&&(i+pulse)%6<2;
+        const tiles=bands[Number(lit)];
+        if(!next){
+          g.save();g.transform(-dy,dx,-dx,-dy,x,y);
+          g.drawImage(tiles.tail,-8,-8);dotStar(0,-1,2,butter);g.restore();
+        }else{
+          let part;
+          if(prev.y===next.y)part=tiles.horizontal;
+          else if(prev.x===next.x)part=tiles.vertical;
           else{
-            rect(x-4,y-4,7,2,glow?'#fff9be':'#78f6cf');rect(x-4,y-2,2,3,'#67eac8');
-            rect(x+1,y+1,2,2,glow?'#ffc7ed':'#1da8aa');
-            if(power&&i%3===0)dotStar(x,y,2,butter);
+            const right=prev.x>p.x||next.x>p.x;
+            const down=prev.y>p.y||next.y>p.y;
+            part=tiles.bends[Number(right)+2*Number(down)];
           }
+          g.drawImage(part,x-8,y-8);
+          if(power&&i%3===0)dotStar(x,y,2,butter);
+          else rect(x+1,y+1,2,2,lit?'#85d8d5':'#1da8aa');
         }
+      }
+      // The seam is a single line across the skin, never a gap in the silhouette.
+      for(let i=1;i<snake.length;i++){
+        const p=snake[i],q=snake[i-1],dx=q.x-p.x,dy=q.y-p.y;
+        if(i===1){
+          // Continue the neck under the headphones, even on a blocked turn.
+          g.save();g.transform(-dy,dx,-dx,-dy,cx(q),cy(q));
+          rect(-7,4,14,4,ink);rect(-6,4,12,4,'#116877');
+          g.restore();
+        }
+        g.save();g.transform(dx,dy,-dy,dx,cx(p)+8*dx,cy(p)+8*dy);
+        const seam=power?'#227d91':'#127d80';
+        rect(-1,-3,1,6,seam);rect(0,-5,1,2,seam);rect(0,3,1,2,seam);
+        g.restore();
       }
     }
     function head(t){
-      const s=game,hd=s.body[0],x=cx(hd),y=cy(hd),[dx,dy]=dirs[s.dir];
+      const s=game,x=cx(s.body[0]),y=cy(s.body[0]),[dx,dy]=dirs[s.dir];
       const crash=scene==='crash'&&!s.won;
-      box(x-8,y-8,16,16,3,ink);box(x-7,y-7,14,14,3,'#249396');
-      box(x-6,y-6,12,12,2,s.power?'#95f8fd':'#61f1c2');
-      span(x-3,y-6,5,foam);box(x-5,y+1,10,5,2,butter);
-      for(const j of [-1,1]){
-        const ear=x+(j===-1?-8:5);
-        rect(ear,y-3,3,6,ink);rect(ear+1,y-2,1,4,pink);
-        rect(x+(j===-1?-5:3),y+1,2,1,'#fb7797');
-        const ex=x+(j===-1?-3:2)+dx,ey=y-1+dy;
+      g.save();
+      // Exact quarter turns keep the 16 x 16 sprite aligned to the pixel grid.
+      g.transform(-dy,dx,-dx,-dy,x,y);
+      g.drawImage(crown,-8,-8);
+      if(s.power)span(-3,4,6,aqua);
+      for(const u of [-4,3]){
         if(crash){
-          const a=x+j*3;
-          oval(a,y-1,3,3,butter);
+          oval(u,-2,3,3,butter);
           for(let f=0;f<30;f++){
             const angle=f*.36+t*9;
-            rect(a+cos(angle)*f*.087,y-1+sin(angle)*f*.087,1,1,ink);
+            rect(u+cos(angle)*f*.087,-2+sin(angle)*f*.087,1,1,ink);
           }
-        }else if(s.star>0)dotStar(ex,ey,2,'#7f3979');
-        else if(s.happy>0){
-          rect(ex-1,ey,3,1,ink);rect(ex,ey-1,1,1,ink);
-        }else{
-          rect(ex-1,ey-2,2,4,ink);rect(ex-1,ey-2,1,1,'#fff');
+        }else if(s.star>0||s.happy>0){
+          rect(u-1,-3,3,3,'#39c5bb');
+          if(s.star>0)dotStar(u,-2,2,sun);
+          else{span(u-1,-2,3,ink);span(u,-1,1,ink)}
         }
       }
-      if(s.ate>0&&!crash){rect(x-2,y+2,4,3,ink);rect(x-1,y+4,2,1,pink)}
-      else if(crash)span(x-1,y+3,3,ink);
-      else{rect(x-2,y+2,4,1,ink);span(x-1,y+3,2,ink)}
+      if(s.ate>0&&!crash){
+        box(-3,-8,6,3,1,'#552022');span(-2,-7,4,pink);
+      }else if(!crash&&!reduced&&t%1.35<.32){
+        rect(-1,-10,2,3,pink);span(-2,-11,1,pink);span(1,-11,1,pink);
+      }
+      g.restore();
       if(crash){
-        const d=hd.y<2?1:-1;
+        const d=s.body[0].y<2?1:-1;
         for(let i=0;i<3;i++){
           const f=(t*1.6+i*.34)%1;
           if(!reduced)puff(x+round(sin(5*f)*5),y+d*(11+round(15*f)),f);

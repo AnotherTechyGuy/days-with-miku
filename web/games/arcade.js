@@ -59,11 +59,10 @@ globalThis.mikuArcade = (() => {
     });
   }
   const item = (c,id,x,y,scale=1) => sprite(c,art[id],pigments,x,y,scale);
-  function pixels(screen,reduced) {
+  function pixels(screen) {
     const g=screen.getContext('2d',{alpha:false});
     g.imageSmoothingEnabled=false;
     const W=328,H=212, ink='#100e30', aqua='#75ffe1', butter='#fff4cb', pink='#ff76a7',sun='#ffdc66';
-    const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
     const round=Math.round, sin=Math.sin, cos=Math.cos, pi=Math.PI;
     function rect(x,y,w,h,color,c=g){c.fillStyle=color;c.fillRect(round(x),round(y),round(w),round(h))}
     function span(x,y,w,color){rect(x,y,w,1,color)}
@@ -129,87 +128,10 @@ globalThis.mikuArcade = (() => {
         rect(x+r*cos(a)-.5,y+r*sin(a)-.5,2,2,'#322454');
       }
     }
-    const hairDeep='#10486a',hairBlue='#127f91',hairMid='#1cbab2',hairLight='#48ebce',glint='#b1ffe2';
-    const charcoal='#262241',slate='#514c79',steel='#a5b2d7',white='#f5f6fa',warm='#ffe0c5',rose='#f5a38d',red='#ed3776';
-    function shape(pts,col,edge=ink){
-      if(edge){
-        for(let i=0;i<pts.length;i++){
-          const a=pts[i],b=pts[(i+1)%pts.length];
-          line(g,a[0]-1,a[1]-1,b[0]-1,b[1]-1,3,edge);
-        }
-      }
-      poly(g,pts,col);
-    }
-    function locks(t){
-      // Each tail trails the hover by a different amount.
-      const drift=reduced?0:round(3*sin(3.15*t-.8));
-      const curl=reduced?0:round(3*sin(3.15*t-1.5));
-      const near=(a,c,border=null)=>shape(a.map(([x,y])=>[x+round(8*clamp((195-x)/44,0,1)),y+round(drift*clamp((209-x)/34,0,1)+curl*clamp((y-75)/24,0,1))]),c,border);
-      const far=(a,c,border=null)=>shape(a.map(([x,y])=>[x+round(curl*clamp((y-75)/60,0,1)),y+round(drift*clamp((y-70)/50,0,1))]),c,border);
-      far([[276,59],[291,51],[302,53],[311,60],[317,73],[319,94],[316,116],[309,129],[298,138],[282,140],[291,131],[294,116],[289,93]],hairDeep,ink);
-      far([[282,57],[297,54],[305,57],[312,67],[316,84],[316,103],[311,118],[302,129],[290,136],[300,113],[293,74]],hairMid);
-      far([[293,54],[304,57],[313,69],[316,82],[315,98],[313,85],[308,72],[302,68],[300,62]],hairLight);
-      far([[302,73],[309,84],[311,103],[307,119],[301,125],[304,110],[303,90]],hairBlue);
-      far([[303,61],[309,66],[312,74],[308,71]],glint);
-      near([[222,58],[208,51],[196,52],[187,58],[181,67],[176,82],[170,90],[158,95],[151,94],[158,101],[167,105],[182,104],[191,99],[185,107],[197,102],[206,94],[215,71]],hairDeep,ink);
-      near([[216,59],[203,53],[194,55],[185,63],[179,81],[171,92],[157,96],[164,101],[178,101],[193,94],[201,83],[208,68]],hairMid);
-      near([[202,54],[193,56],[185,64],[179,82],[174,91],[182,83],[188,70],[193,73],[198,62],[206,58]],hairLight);
-      near([[205,61],[202,72],[189,91],[175,100],[185,98],[195,91],[190,98],[203,87],[211,68]],hairBlue);
-      near([[189,62],[195,58],[193,64],[187,69]],glint);
-      near([[165,96],[172,94],[169,97]],glint);
-      // Rectangular magenta hair clips, seen at an angle.
-      shape([[207,51],[215,39],[221,42],[211,71],[204,68]],charcoal);
-      shape([[207,52],[215,41],[218,43],[209,65],[207,64]],red,null);
-      shape([[277,43],[284,38],[297,60],[292,66]],charcoal);
-      shape([[281,43],[284,41],[295,60],[293,62]],red,null);
-    }
-    function plushFace(t,dizzy){
-      // Big round face and fringed hairline, with the side part of the plush.
-      oval(251,77,44,41,ink);oval(251,77,42,39,hairDeep);
-      oval(250,75,41,37,hairBlue);oval(249,70,38,31,hairMid);
-      oval(257,88,36,31,ink);oval(257,88,34,29,rose);
-      oval(259,88,31,27,warm);
-      oval(258,90,29,24,'#ffe8ce');
-      for(const x of [244,273]){
-        if(dizzy)spiral(x,91,t);
-        else if(t%4.8>4.62){
-          rect(x-5,91,11,2,ink);span(x-3,90,7,ink);
-        }else{
-          oval(x,90,5,8,ink);
-          oval(x+1,92,4,5,hairDeep);oval(x+1,94,3,3,hairMid);
-          rect(x-2,84,4,4,'#fff');rect(x+2,90,2,2,white);span(x,95,3,glint);
-          line(g,x-5,84,x+3,82,2,ink);
-        }
-      }
-      oval(234,99,6,3,'#ff99a1');oval(282,99,5,3,'#ff99a1');
-      for(const x of [232,235,280,283])line(g,x,98,x-1,100,1,'#ffdbb5');
-      if(dizzy){
-        for(let i=0;i<14;i++)rect(252+i,104+round(1.4*sin(i)),2,2,'#692641');
-      }else{
-        shape([[253,102],[265,102],[263,107],[259,109],[255,107]],'#8f3854','#622043');
-        oval(259,106,3,1,'#ff8491');
-      }
-      // Fringe shadow and overlapping locks.
-      shape([[218,72],[222,60],[256,54],[284,62],[291,82],[285,90],[281,79],[270,69],[273,81],[260,74],[265,89],[251,80],[245,74],[231,90],[227,105]],'#f4b29e',null);
-      shape([[213,79],[217,61],[228,48],[245,42],[269,46],[284,57],[290,70],[289,87],[282,76],[266,66],[269,78],[256,69],[262,86],[250,78],[244,70],[234,81],[226,103],[221,91]],hairBlue);
-      shape([[212,77],[215,62],[223,51],[236,43],[253,39],[267,43],[280,50],[288,63],[290,80],[280,69],[262,61],[267,74],[252,63],[256,77],[245,66],[242,61],[235,74],[229,76],[223,93]],hairMid,null);
-      shape([[216,62],[222,52],[235,43],[252,39],[266,42],[276,48],[251,44],[240,47],[231,54],[227,53],[222,61]],hairLight,null);
-      shape([[224,67],[227,59],[241,53],[232,65],[230,61]],glint,null);
-      shape([[244,53],[250,52],[254,56],[246,58]],hairLight,null);
-      shape([[263,50],[276,53],[281,61],[272,57],[270,59]],hairLight,null);
-      shape([[217,63],[222,61],[217,72],[220,86],[224,93],[221,102],[214,89]],hairDeep,null);
-      // Headset with a glowing level meter.
-      oval(216,88,11,14,ink);oval(215,87,9,12,slate);
-      oval(214,88,8,10,red);oval(214,88,6,9,charcoal);
-      rect(210,86,2,5,pink);rect(213,83,2,11,aqua);rect(216,86,2,5,pink);
-      line(g,216,98,225,105,2,ink);rect(226,104,6,3,charcoal);
-    }
-
-    return {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace};
+    return {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral};
   }
 
-  function create(id, {root, random = Math.random, bestScore = 0, herScore, volume = () => 1} = {}) {
+  function create(id, {root, random = Math.random, bestScore = 0, herScore, volume = () => 1, artBase, onScore} = {}) {
     const def = games.get(id);
     const screen = root ? root.querySelector('.ll-art') : globalThis.document?.createElement('canvas');
     if (screen) { screen.width = 328; screen.height = 212; }
@@ -290,22 +212,44 @@ globalThis.mikuArcade = (() => {
       if (master) master.gain.value = profile.sound ? .42 * volume() : 0;
       save(); records(); wake(); chirp(880);
     }
+    // One desktop instance owns one round. Commit its score at the game's
+    // own finish event, even if the user leaves during the result animation.
+    let submitted = false;
     function record(score) {
-      if (!root) return; // The desktop submits completed rounds through /arcade.
+      if (!root) {
+        if (submitted) return;
+        submitted = true;
+        onScore?.(score);
+        return;
+      }
       profile.you=bestFive([...profile.you,score]); save(); records();
     }
+    const images = [];
+    function image(part) {
+      const img = new Image();
+      img.src = new URL(id + '-' + part + '.png', artBase).href;
+      images.push(img.decode());
+      return img;
+    }
     const round = def.factory({root,screen,stage,$,all,random,reduced,fields,set,announce,records,record,best,rival,pad,
-      wake,chirp,chime,sound,simulate,pixels,art,item});
-    if (root) {
+      wake,chirp,chime,sound,simulate,pixels,art,item,image});
+    let loading = images.length ? 'loading' : null;
+    const ready = Promise.all(images).then(() => {
+      loading = null;
+      if (!root) return;
       all('canvas[data-item]').forEach(el=>item(el.getContext('2d'),el.dataset.item,0,0));
       all('.ll-bar button,.ll-close').forEach(el=>icon(el,el.dataset.act==='rank'?'trophy':el.dataset.act));
       records();
       round.mount();
-    }
+    }, () => {
+      loading = 'error';
+      if (root) root.textContent = '游戏图片加载失败，请检查游戏资源。';
+    });
     // The CRT owns the clock and keys. Never bind window listeners or start another
     // animation loop for an embedded round.
     let time = 0;
     function update(dt, {pressed, down}) {
+      if (loading) return;
       time += dt;
       for (const code of pressed) {
         const mode = round.mode();
@@ -313,13 +257,17 @@ globalThis.mikuArcade = (() => {
           if (['Enter','NumpadEnter','Space'].includes(code)) { wake(); round.begin(); }
         } else if (code === 'KeyP' || (id === 'leek-loop' && code === 'Space')) {
           if (mode === 'paused') round.resume(); else round.pause();
-        } else if (mode !== 'paused') round.input(code);
+        } else if (mode === 'paused') {
+          if (code === 'Enter' || code === 'NumpadEnter') round.settle?.();
+        } else round.input(code);
       }
       round.held?.(down);
       if (round.active() && round.mode() !== 'paused') round.update(dt);
     }
-    return { screen, item, update, render: () => round.render(time), snapshot: round.snapshot,
-      mode: round.mode, done: () => round.mode() === 'finish', score: round.score,
+    return { screen, item, update, ready,
+      render: () => { if (!loading) round.render(time); },
+      snapshot: detail => loading ? {id, mode: loading} : round.snapshot(detail),
+      mode: () => loading || round.mode(), done: () => round.mode() === 'finish', score: round.score,
       dispose() { if (audio) void audio.close(); },
       advanceTime(ms) {
         for (let left=ms; left>0; left-=1000/60) {
@@ -334,9 +282,9 @@ globalThis.mikuArcade = (() => {
   }
   function standalone(id) {
     const root = document.getElementById(id);
-    const round = create(id, {root});
+    const round = create(id, {root, artBase: new URL('../art/', document.baseURI)});
     window.render_game_to_text = () => JSON.stringify(round.snapshot());
-    window.advanceTime = ms => round.advanceTime(ms);
+    window.advanceTime = ms => round.ready.then(() => round.advanceTime(ms));
   }
   return { define, games, create, standalone };
 })();

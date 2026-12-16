@@ -5,11 +5,12 @@ import './beat-wing.js';
 import './echo-rush.js';
 import { drawOverlay, clickKey } from './overlay.js';
 
+const artBase = new URL('./art/', import.meta.url);
 const { games: registry, create } = globalThis.mikuArcade;
 export const games = [...registry.values()].map(({id, name, help}) => ({
   id, name, help,
   create(random = Math.random, options = {}) {
-    const round = create(id, { ...options, random });
+    const round = create(id, { ...options, random, artBase });
     return {
       update: round.update, mode: round.mode,
       get done() { return round.done(); },

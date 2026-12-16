@@ -346,7 +346,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         await read("window.mikuCheck.openCrt('games', 'leek-loop')");
         await until(scene + '.camera.target==="crt" && ' + scene + '.camera.arrived && !' + avatar, '排行榜隐藏聊天头像');
         await read("window.mikuCheck.playGame('leek-loop')");
-        await until(playing + ' && !' + avatar, '游玩时隐藏头像');
+        await until(playing + ' && mikuCheck.gameState()?.mode==="home" && !' + avatar, '标题就绪且隐藏头像');
         await shot('arcade-title');
         key('Enter');
         await wait(1600);

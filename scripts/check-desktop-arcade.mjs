@@ -61,6 +61,8 @@ export async function checkArcade(window, capture) {
     key('P');
     await mode(running);
     if (i === 2) {
+      assert.equal((await state()).floor, 1);
+      assert.equal((await state()).goal, 45);
       page.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
       await until(async () => (await state()).player.x > 170, '横向移动');
       page.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
@@ -71,14 +73,30 @@ export async function checkArcade(window, capture) {
       await clickScreen('key', 'Digit1');
       await mode('run');
       assert.equal(Object.values((await state()).perks).reduce((a,b) => a+b, 0), 1);
+      key('P');
+      await mode('paused');
+      const earned = (await state()).score;
+      assert.ok(earned > 0);
+      await capture('echo-rush-settle');
+      await clickScreen('key', 'Enter');
+      await until(() => read('!mikuCheck.playing()'), '主动结算');
+      await until(async () => (await board())[i].you[0]?.score === earned, '成绩入榜');
+      await capture('echo-rush-result');
+      await wait(3600);
+      await clickScreen('game', i);
+      await mode('home');
+      assert.equal((await state()).best, earned);
+      key('Enter');
+      await mode('run');
       key('Escape');
       await until(() => read('!mikuCheck.playing()'), '中途退出');
-      assert.equal((await board())[i].you.length, 0);
+      assert.deepEqual((await board())[i].you.map(row => row.score), [earned], '结算一次，放弃不计分');
     } else {
       if (i === 1) await clickScreen('key', 'Space');
       await mode('running');
       await wait(220);
       await capture(id + '-play');
+      await until(() => read('!mikuCheck.playing()'), '自然结束');
       await until(async () => (await board())[i].you.length === 1, '结算写入');
       await capture(id + '-result');
       if (i === 0) assert.ok((await board())[i].you[0].score >= 10);
