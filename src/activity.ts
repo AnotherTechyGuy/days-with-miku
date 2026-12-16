@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { ModelUsage } from './harness/index.js';
 import { localDay } from './local-date.js';
 import type { Pomodoro } from './pomodoro.js';
@@ -7,6 +7,7 @@ import type { ActivityYear, DiaryPage } from './protocol.js';
 
 export class Activity {
   private readonly db: DatabaseSync;
+  private readonly insertUsage: StatementSync;
 
   constructor(dir: string, private readonly focus: Pomodoro, private readonly now = Date.now) {
     this.db = new DatabaseSync(join(dir, 'focus.sqlite'));
@@ -18,21 +19,35 @@ export class Activity {
       CREATE TABLE IF NOT EXISTS token_response (id TEXT PRIMARY KEY, day TEXT NOT NULL, tokens INTEGER);
       CREATE INDEX IF NOT EXISTS token_by_day ON token_response(day);
     `);
+    this.insertUsage = this.db.prepare('INSERT OR IGNORE INTO token_response (id, day, tokens) VALUES (?, ?, ?)');
     const startedAt = this.now();
     this.db.prepare('INSERT OR IGNORE INTO token_coverage (id, day, started_at) VALUES (1, ?, ?)').run(localDay(startedAt), startedAt);
   }
 
   record({ id, completedAt, tokens }: ModelUsage) {
     if (!Number.isFinite(completedAt)) return;
-    this.db.prepare('INSERT OR IGNORE INTO token_response VALUES (?, ?, ?)').run(id, localDay(completedAt), tokens ?? null);
+    this.insertUsage.run(id, localDay(completedAt), tokens ?? null);
+  }
+
+  recordBatch(records: readonly ModelUsage[]) {
+    // Never hold a write transaction while reading files or waiting for the next batch.
+    this.db.exec('BEGIN');
+    try {
+      for (const usage of records) this.record(usage);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   historyBefore() {
-    const row = this.db.prepare('SELECT started_at FROM token_coverage WHERE history_read = 0').get();
+    // Version 1 did not count tool results. Stable entry IDs make a rescan safe.
+    const row = this.db.prepare('SELECT started_at FROM token_coverage WHERE history_read < 2').get();
     return row ? Number(row.started_at) : undefined;
   }
 
-  finishHistory() { this.db.prepare('UPDATE token_coverage SET history_read = 1').run(); }
+  finishHistory() { this.db.prepare('UPDATE token_coverage SET history_read = 2').run(); }
 
   year(year: number): ActivityYear {
     const today = localDay(this.now());

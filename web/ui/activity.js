@@ -1,5 +1,5 @@
 import { icon } from './panel.js';
-import { helpIcon } from './tooltips.js';
+import { helpIcon, positionPaperTip } from './tooltips.js';
 
 export function localDay(date = new Date()) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
@@ -73,22 +73,23 @@ export function activityWeeks(data, metric, mode) {
   const positive = entries.filter(d => d?.value > 0).map(d => d.value).sort((a, b) => a - b);
   const thresholds = [.25, .5, .75].map(fraction => positive[Math.floor((positive.length - 1) * fraction)]);
   const max = Math.max(0, ...weeks.map(w => w.value ?? 0));
-  return { weeks, total, thresholds, max };
+  return { weeks, total, thresholds, max, hasCoverage, partial: cumulativePartial };
 }
 
-function summary(key, { weeks, total }, description) {
+function summary(key, { total, hasCoverage, partial }, description) {
   const { name, format } = metrics[key];
-  const recorded = weeks.some(w => w.days.some(d => d?.value !== undefined));
-  const value = recorded ? format(total).replace(/([\d,]+) (\S+)/g, (_, number, unit) =>
+  const value = hasCoverage ? format(total).replace(/([\d,]+) (\S+)/g, (_, number, unit) =>
     `<span class="activity-quantity"><strong>${number}</strong> <span>${unit}</span></span>`) : '暂无记录';
   return `${description ? `<span class="activity-summary-name">${name}</span>` : ''}<span class="activity-total">${value}</span>
+    ${hasCoverage && partial ? '<span>仅含已记录数据</span>' : ''}
     ${description ? helpIcon(name + '统计说明', description) : ''}`;
 }
 
 export function activityCalendar(root, { api, focus, signal }) {
   let year = new Date().getFullYear(), metric = 'focus', mode = 'day', data, ticket = 0, interval;
+  const selections = new Map();
   root.innerHTML = `<div class="activity-controls">
-    <div class="help-label activity-heading"><button type="button" class="activity-metric" popovertarget="activity-metrics" aria-haspopup="menu" aria-expanded="false">
+    <div class="help-label activity-heading"><button type="button" class="b2 activity-metric" popovertarget="activity-metrics" aria-haspopup="menu" aria-expanded="false">
       ${icon('timer')}<span>专注时间</span>${icon('back')}
     </button>${helpIcon('专注时间统计说明')}</div>
     <div id="activity-metrics" class="menu activity-metric-menu" popover role="menu" aria-label="统计指标">
@@ -96,15 +97,15 @@ export function activityCalendar(root, { api, focus, signal }) {
         ${icon(item.icon)}<span>${item.name}</span>${icon('check')}
       </button>`).join('')}
     </div>
-    <div class="activity-modes" role="group" aria-label="统计视图">
+    <div class="seg activity-modes" role="group" aria-label="统计视图">
       ${views.map(([key, label, name]) => `<button type="button" data-view="${key}" aria-pressed="false" aria-label="${name}" title="${name}">${label}</button>`).join('')}
     </div>
   </div>
   <div class="activity-overview">
     <div class="activity-summary"></div>
     <div class="activity-year">
-      <button class="b2 setting-icon" type="button" data-year="-1" aria-label="上一年">${icon('back')}</button><span></span>
-      <button class="b2 setting-icon" type="button" data-year="1" aria-label="下一年">${icon('back')}</button>
+      <button class="ib" type="button" data-year="-1" aria-label="上一年">${icon('back')}</button><span></span>
+      <button class="ib" type="button" data-year="1" aria-label="下一年">${icon('back')}</button>
     </div>
   </div>
   <p class="from activity-status" role="status"></p>
@@ -125,13 +126,11 @@ export function activityCalendar(root, { api, focus, signal }) {
   const hideTip = () => { tipAnchor = undefined; tip.hidePopover(); };
   function positionTip() {
     if (!tipAnchor?.isConnected) return;
-    const box = tipAnchor.getBoundingClientRect(), pad = 8;
+    const box = tipAnchor.getBoundingClientRect();
     const chart = tipAnchor.closest('.activity-grid-scroll').getBoundingClientRect();
     const panel = root.closest('.pg').getBoundingClientRect();
     if (box.right <= chart.left || box.left >= chart.right || box.top >= panel.bottom || box.bottom <= panel.top) return hideTip();
-    const bounds = tip.getBoundingClientRect();
-    tip.style.left = Math.max(pad, Math.min(box.left, innerWidth - bounds.width - pad)) + 'px';
-    tip.style.top = Math.max(pad, Math.min(box.bottom + 6, innerHeight - bounds.height - pad)) + 'px';
+    positionPaperTip(tip, box);
   }
   root.closest('.pg').addEventListener('scroll', positionTip, { passive: true, signal });
   window.addEventListener('resize', positionTip, { signal });
@@ -202,12 +201,14 @@ export function activityCalendar(root, { api, focus, signal }) {
       tip.showPopover();
       positionTip();
     };
-    let selected = [];
+    let selected = selections.get(key) ?? [];
     const select = (x, y, reveal = false) => {
       const point = points.get(x * 7 + y);
       if (!point) return;
       grid.querySelector('.current')?.classList.remove('current');
-      selected = [x, y]; point[0].classList.add('current');
+      selected = [x, y];
+      selections.set(key, selected);
+      point[0].classList.add('current');
       if (reveal) point[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
       showPoint(point);
     };
@@ -238,12 +239,13 @@ export function activityCalendar(root, { api, focus, signal }) {
           : dateLabel(w.from) + '–' + dateLabel(w.to) + (w.current ? '（截至今天）' : '');
         const row = mode === 'day' ? d : w;
         const label = dates + ' · ' + (mode === 'total' && value !== undefined ? '累计' : '') + description(row)
-          + (row.incomplete && !row.future ? key === 'focus' ? '（部分日期未记录）' : '（部分用量未记录）' : '');
+          + (row.incomplete && value !== undefined ? key === 'focus' ? '（部分日期未记录）' : '（部分用量未记录）' : '');
         points.set(x * 7 + y, [cell, label]);
         cell.onpointerenter = () => showPoint([cell, label]);
         cell.onclick = () => select(x, y);
       }
     });
+    if (selected.length) points.get(selected[0] * 7 + selected[1])?.[0].classList.add('current');
     grid.onfocus = () => {
       if (selected.length) return select(...selected);
       const today = weeks.findIndex(w => w.current);
@@ -290,7 +292,7 @@ export function activityCalendar(root, { api, focus, signal }) {
       metricHelp.dataset.help = metricDescription(metric);
     }
     const position = charts.querySelector('.activity-grid-scroll')?.scrollLeft ?? 0;
-    const chartFocused = document.activeElement?.closest('.activity-chart')?.classList;
+    const chartFocused = charts.querySelector('.activity-grid:focus')?.closest('.activity-chart').classList;
     const sections = [chart(mainMetric, plot, false)];
     if (metric === 'both') sections.push(chart('token', activityWeeks(data, 'token', mode), true));
     charts.replaceChildren(...sections);
@@ -313,19 +315,21 @@ export function activityCalendar(root, { api, focus, signal }) {
       status.textContent = '';
       data = result;
       draw(resetScroll);
-    } catch {
-      if (!signal.aborted && id === ticket) status.textContent = '活动记录暂时无法读取。';
+    } catch (error) {
+      if (!signal.aborted && id === ticket) status.textContent = error.message?.includes('接口不存在')
+        ? '当前后台不支持活动统计。请等任务结束后重启后台。' : '活动记录暂时无法读取。';
     }
   }
   root.onclick = event => {
     const button = event.target.closest('button');
-    if (button?.dataset.year) { year += Number(button.dataset.year); draw(); void load(true); return; }
+    if (button?.dataset.year) { selections.clear(); year += Number(button.dataset.year); draw(); void load(true); return; }
     if (button?.dataset.metric) {
       metric = button.dataset.metric;
       menu.hidePopover();
       trigger.focus({ preventScroll: true });
       draw();
     } else if (button?.dataset.view && mode !== button.dataset.view) {
+      selections.clear();
       mode = button.dataset.view;
       draw();
     }

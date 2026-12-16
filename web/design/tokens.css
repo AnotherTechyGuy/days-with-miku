@@ -6,6 +6,13 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: Nunito;
+  src: url("../fonts/nunito-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   /* One design pixel at 2560 × 1440. Layout still uses the existing rem. */
   --ui-unit: calc(1rem / 25.6);
@@ -26,6 +33,7 @@
   --leading-tight: 1.35;
   --leading-ui: 1.55;
   --leading-reading: 1.75;
+  --font-quantity: 700 var(--text-chat)/var(--leading-tight) Nunito, var(--f-ui);
 
   /* A 4px step on the reference viewport, bounded independently of type. */
   --space-1:  clamp(2.5px, 4 * var(--ui-unit), 4.5px);
@@ -108,6 +116,12 @@
   --rose: #a33f42;
   --rose-light: #f0a2a3;
   --green: #276943;
+  /* Activity heat map, from a recorded zero to the highest level. */
+  --activity-zero: #dfd7c5;
+  --activity-low: #a9dad0;
+  --activity-mid: #69cabe;
+  --activity-high: #2ab5ab;
+  --activity-max: #0b827e;
   --shadow-panel: 0 1.4rem 3rem -1rem rgb(0 0 0 / .40);
   --shadow-popover: 0 .35rem 1.4rem rgb(0 0 0 / .32);
   --focus-ring: 2px solid var(--teal-ink);

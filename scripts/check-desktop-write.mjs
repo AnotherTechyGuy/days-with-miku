@@ -39,7 +39,7 @@ export async function checkDesktopWrite(window, profile, capture) {
     if (req.method === 'GET') {
       console.log('模拟服务收到模型目录请求', Date.now() - began, 'ms');
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'writer' }] }));
+      res.end(JSON.stringify({ data: [{ id: 'writer', context_window: 65536, max_output_tokens: 2048 }] }));
       return;
     }
     const chunks = [];
@@ -121,6 +121,8 @@ export async function checkDesktopWrite(window, profile, capture) {
       return saveService();
     };
     const old = await addService('writer spare');
+    const book = JSON.parse(readFileSync(join(dir, 'model-connections.json'), 'utf8'));
+    assert.deepEqual(book.connections.find(c => c.id === old).metadata.writer, { contextWindow: 65536, maxTokens: 2048 });
     await click('[data-provider-edit]');
     const beforeSaveOnly = sequence;
     await click('[data-save-only]');

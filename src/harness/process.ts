@@ -175,7 +175,7 @@ export class PiFactory implements ExecutionFactory {
     this.recordUsage = record;
     this.catalog.setUsageRecorder(record);
   }
-  backfillUsage(before: number, emit: (usage: ModelUsage) => void, signal: AbortSignal) {
+  backfillUsage(before: number, emit: (batch: readonly ModelUsage[]) => void, signal: AbortSignal) {
     return backfillUsage(join(this.config.dataDir, 'sessions'), before, emit, signal);
   }
   testModel(...args: Parameters<PiSessionFactory['testModel']>) { return this.catalog.testModel(...args); }

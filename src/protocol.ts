@@ -32,6 +32,7 @@ export interface ConnectionRemoval {
   active: number; history: number;
 }
 export interface DesktopProviders {
+  supportsModelDirectory: true;
   native: (ProviderChecks & {
     id: string; name: string; methods: ('oauth' | 'api_key')[];
     hasKey: boolean; authenticated: boolean; configured: boolean; removed?: boolean;
@@ -52,6 +53,8 @@ export interface RelaySaveRequest {
 /** POST /connections/preset, or /connections/test-and-save with testModel. */
 export interface PresetSaveRequest {
   provider: string; apiKey?: string; models?: string[]; overrides?: ModelOverride[]; testModel?: string; catalog?: CatalogModel[];
+  /** The chat wizard adds its choice without replacing other clients' selections. */
+  appendModels?: boolean;
 }
 export interface RelayDiscoverRequest { id?: string; api: RelayApi; baseUrl: string; apiKey?: string; includeMetadata?: boolean }
 /** POST /connections/discover only reads the directory. */

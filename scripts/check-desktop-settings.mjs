@@ -66,6 +66,13 @@ export async function checkSettings(window, profile, folder, provider, capture) 
     page.sendInputEvent({ type: 'keyUp', keyCode });
   }
   async function shot(name) { await wait(280); await capture(name); }
+  const checkButton = async selector => {
+    await visible(selector);
+    assert.ok(await read(`(() => {
+      const style = getComputedStyle(${query(selector)});
+      return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(style.paddingInlineStart) > 0;
+    })()`), selector + ' 应有常驻底色和内边距');
+  };
   const service = (path, data) => request(process.env.MIKU_HOME, path, data);
   await service('/connections', { name: '本地测试服务', api: 'openai-completions', baseUrl: provider.baseUrl,
     models: ['fixture-chat', 'fixture-work'], apiKey: 'local-settings-fixture-key' });
@@ -92,25 +99,55 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await click('[data-open=settings]');
   await visible('[data-provider-edit]');
   await wait(1000);
+  await checkButton('[data-provider-check]');
+  assert.ok(await read(`(() => {
+    const size = selector => document.querySelector(selector).getBoundingClientRect().height;
+    return size('[data-add-provider]') >= size('[data-role=companion] summary') - 1 &&
+      size('[data-provider-edit]') === size('#ws .wh [data-nav=close]');
+  })()`), '设置页与公共控件保持相同的按钮尺寸');
   await shot('01-model-1600');
   await move('[data-provider-delete]');
   await visible('.control-tip');
   await shot('09-delete-hover-1600');
   await click('[data-provider-edit]');
   await visible('[data-directory-fetch]');
+  for (const selector of ['[data-directory-fetch]', '[data-directory-toggle]', '.advanced summary', '[data-save-only]', '[data-cancel]'])
+    await checkButton(selector);
+  const advancedAligned = `(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const button = rect('.advanced summary'), form = rect('.connection-form');
+    return Math.abs(button.left - form.left) < 1 && button.width < form.width;
+  })()`;
+  assert.ok(await read(advancedAligned), '收起的高级按钮靠左且不占满整行');
   await click('.advanced summary');
+  assert.ok(await read(advancedAligned), '展开后高级按钮保持靠左');
   await shot('02-model-editor-1600');
   await tab('ext', '[data-res]');
   await shot('03-resources-1600');
   await tab('miku', '[data-edit-persona]');
   await shot('04-miku-1600');
   await tab('me', '.activity-grid');
+  await checkButton('.activity-metric');
+  assert.ok(await read(`getComputedStyle(document.querySelector('.activity-metric')).backgroundColor ===
+    getComputedStyle(document.querySelector('.activity-modes')).backgroundColor`), '统计下拉按钮与分段控件使用相同底色');
+  const zoom = page.getZoomFactor();
+  try {
+    page.setZoomFactor(1.25);
+    await wait(300);
+    assert.ok(await read(`['.set .pg', '.activity-overview', '.activity-controls'].every(selector => {
+      const el = document.querySelector(selector);
+      return el.scrollWidth <= el.clientWidth + 1;
+    })`), '125% 缩放下设置页无横向溢出');
+    await shot('activity-zoom-125');
+  } finally { page.setZoomFactor(zoom); }
   await click('.activity-metric');
   await visible('[data-metric=both]');
   await click('[data-metric=both]');
   assert.equal(await read('document.querySelectorAll(".activity-calendar [data-help]:not([hidden])").length'), 2);
   await shot('05-activity-1600');
   await tab('general', '[data-folder]');
+  await checkButton('[data-tour]');
+  await checkButton('[data-result-tour]');
   await shot('06-general-1600');
 
   const help = '[aria-label="音乐文件夹说明"]';

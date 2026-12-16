@@ -55,7 +55,13 @@ test('model usage is idempotent across replay and restart, with missing usage di
     const year = activity.year(2026);
     assert.equal(year.tokenSince, '2026-12-15');
     assert.deepEqual(year.days, { '2026-12-15': { tokens: 200 }, '2026-12-16': { incomplete: true } });
-    assert.equal(activityWeeks(year, 'token', 'day').total, 200);
+    const plot = activityWeeks(year, 'token', 'day');
+    assert.equal(plot.total, 200);
+    assert.equal(plot.partial, true);
+    assert.equal(plot.hasCoverage, true);
+    const unknown = activityWeeks({ ...year, tokenSince: year.today, days: { [year.today]: { incomplete: true } } }, 'token', 'total');
+    assert.equal(unknown.hasCoverage, false);
+    assert.equal(unknown.weeks.find(w => w.current)?.value, undefined);
   } finally { activity.close(); timer.close(); tmp.cleanup(); }
 });
 
@@ -71,16 +77,17 @@ test('historical backfill uses the persisted completion date and skips copies an
   const cached = { type: 'usage', kind: 'cache_warm', id: 'warm-entry', timestamp: previousDay,
     usage: { input: 40, output: 1, cacheRead: 30, cacheWrite: 9, cacheWrite1h: 5 } };
   const json = (...entries: object[]) => entries.map(entry => JSON.stringify(entry)).join('\n') + '\n';
-  writeFileSync(join(folder, 'original.jsonl'), json(header, assistant, cached,
+  const tool = { ...assistant, id: 'tool-entry', message: { role: 'toolResult', usage: { totalTokens: 40 } } };
+  writeFileSync(join(folder, 'original.jsonl'), json(header, assistant, cached, tool,
     { ...assistant, id: 'live-response', timestamp: new Date(at).toISOString() }));
   writeFileSync(join(fork, 'fork.jsonl'), json({ ...header, id: 'fork', parentSession: 'original.jsonl' },
     { ...assistant, id: 'regenerated-entry' }));
   try {
     const before = activity.historyBefore();
     assert.equal(before, at);
-    const scan = () => backfillUsage(sessions, before!, usage => activity.record(usage), new AbortController().signal);
+    const scan = () => backfillUsage(sessions, before!, batch => activity.recordBatch(batch), new AbortController().signal);
     await scan(); await scan();
-    assert.deepEqual(activity.year(2026).days, { '2026-12-14': { tokens: 200, incomplete: true } });
+    assert.deepEqual(activity.year(2026).days, { '2026-12-14': { tokens: 240, incomplete: true } });
     activity.finishHistory();
     assert.equal(activity.historyBefore(), undefined);
   } finally { activity.close(); timer.close(); tmp.cleanup(); }

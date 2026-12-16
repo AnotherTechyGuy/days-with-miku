@@ -12,12 +12,12 @@ export const modelDirectoryFields = `<div class="fld model-directory">
   <div data-directory-fields hidden>
     <div class="row">
       <input data-model aria-label="搜索或输入模型 ID" placeholder="搜索模型，或输入完整模型 ID" autocomplete="off" spellcheck="false">
-      <button class="b2 setting-icon" type="button" data-directory-clear aria-label="清除模型搜索">${icon('x')}</button>
-      <button class="b2 setting-icon" type="button" data-add-model aria-label="手动添加模型">${icon('plus')}</button>
+      <button class="ib" type="button" data-directory-clear aria-label="清除模型搜索">${icon('x')}</button>
+      <button class="ib" type="button" data-add-model aria-label="手动添加模型">${icon('plus')}</button>
     </div>
     <div class="model-directory-toolbar">
       <small data-directory-count></small>
-      <button class="b2 setting-icon" type="button" data-directory-copy aria-label="复制模型 ID">${icon('copy')}</button>
+      <button class="ib" type="button" data-directory-copy aria-label="复制模型 ID">${icon('copy')}</button>
       <label><input type="checkbox" data-directory-selected>仅看已选</label>
     </div>
     <div class="model-directory-list" role="listbox" aria-label="模型候选" tabindex="0"></div>
@@ -38,7 +38,6 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
   const summary = $('[data-directory-summary]');
   const known = new Map(presets.map(m => [m.id, m]));
   const manual = new Set();
-  const capabilities = new Map();
   let remote = new Map(), refreshed = false, visible = [], active, sequence = 0, composing = false;
   list.setAttribute('aria-multiselectable', String(!single));
 
@@ -71,7 +70,7 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
       const chip = document.createElement('span');
       chip.className = 'model-id'; chip.title = chip.textContent = id;
       const remove = document.createElement('button');
-      remove.type = 'button'; remove.className = 'b2 setting-icon'; remove.innerHTML = icon('x');
+      remove.type = 'button'; remove.className = 'ib'; remove.innerHTML = icon('x');
       remove.setAttribute('aria-label', '移除已选模型 ' + id);
       remove.onclick = () => { choose(id); toggle.focus({ preventScroll: true }); };
       chip.append(remove);
@@ -167,7 +166,6 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
     sequence++;
     fetchButton.disabled = false;
     remote = new Map();
-    capabilities.clear();
     refreshed = false;
     status.textContent = '';
     draw();
@@ -185,7 +183,6 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
       if (!current()) return;
       if (result.unavailable) { status.textContent = result.unavailable; return; }
       const metadata = new Map(result.models?.map(model => [model.id, model]));
-      for (const [id, model] of metadata) capabilities.set(id, model);
       remote = new Map(result.ids.map(id => [id, metadata.get(id) ?? { id }]));
       refreshed = true;
       draw();
@@ -201,7 +198,8 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
   change();
   return {
     ids: () => [...selected],
-    catalog: () => [...selected].flatMap(id => capabilities.has(id) ? [capabilities.get(id)] : []),
+    // Omission lets the backend discover limits for a manually entered relay ID.
+    catalog: () => refreshed ? [...selected].map(id => remote.get(id)).filter(Boolean) : undefined,
     add,
   };
 }

@@ -370,6 +370,71 @@ test('removing Qwen presets clears only app-owned keys and hides inherited crede
   }
 });
 
+test('removal protects the active model and a queued turn on the newly chosen provider', async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), clock = workClock(), id = 'chat';
+  const factory: ControlledFactory & ExecutionFactory = new ControlledFactory();
+  const providers = ['first', 'next'];
+  factory.getModelPresets = async () => providers.map(provider => ({ id: provider, name: provider, methods: ['api_key'],
+    authenticated: true, models: [{ id, name: id, contextWindow: 8192, maxTokens: 1024 }] }));
+  factory.getModels = async () => ({ models: providers.map(provider => ({ provider, id, name: id })) });
+  const app = await startServer(loadConfig(dir), factory, clock.now);
+  const select = (provider: string) => request(dir, '/desktop-model', { role: 'companion', provider, id });
+  const { work } = app, session = work.companionId;
+  try {
+    await select('first');
+    await work.send(session, 'first'); clock.tick(work);
+    await until(() => factory.pending.has(session));
+    await select('next');
+    const queued = await work.send(session, 'next');
+    assert.equal(queued.delivery, 'queued');
+    for (const provider of providers) {
+      assert.equal((await request<ConnectionRemoval>(dir, '/connections/removal', { provider })).active, 1);
+      await assert.rejects(request(dir, '/connections/delete', { provider }), /运行中或排队中/);
+    }
+    factory.finish(session); clock.tick(work);
+    await until(() => factory.pending.has(session));
+    assert.equal(factory.opened.at(-1)?.model?.provider, 'next');
+    assert.equal(work.connectionUsage('first').active, 0);
+    factory.finish(session);
+    await work.wait(session);
+    assert.equal(work.getRun(queued.runId!).status, 'returned');
+  } finally { await app.close(); tmp.cleanup(); }
+});
+
+test('chat wizard adds a model without replacing the saved list, worker choice or capability overrides', async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), config = loadConfig(dir);
+  const provider = 'fixture', ids = ['chat', 'work', 'extra'];
+  const factory: ExecutionFactory = new ControlledFactory();
+  factory.getModelPresets = async () => [{ id: provider, name: provider, methods: ['api_key'], authenticated: true,
+    models: ids.map(id => ({ id, name: id, contextWindow: 8192, maxTokens: 1024 })) }];
+  factory.getModels = async () => ({ models: ids.map(id => ({ provider, id, name: id })) });
+  let rejected = false;
+  factory.testModel = async () => { if (rejected) throw Error('HTTP 401'); };
+  let app = await startServer(config, factory);
+  const wizard = (id: string) => request(dir, '/connections/test-and-save', { provider, models: [id], appendModels: true, testModel: id });
+  const read = async () => (await request<DesktopProviders>(dir, '/desktop-providers')).native[0]!;
+  try {
+    await wizard('chat');
+    assert.equal((await read()).selected, undefined, 'a legacy full catalog remains implicit');
+    const overrides = [{ id: 'work', contextWindow: 4096 }];
+    await request(dir, '/connections/preset', { provider, models: ['chat', 'work'], overrides });
+    await request(dir, '/desktop-model', { role: 'worker', provider, id: 'work' });
+    await wizard('chat');
+    assert.deepEqual((await read()).selected, ['chat', 'work']);
+    await wizard('extra');
+    assert.deepEqual((await read()).selected, ids);
+    assert.deepEqual((await read()).overrides, overrides);
+    assert.deepEqual((await request<DesktopModels>(dir, '/desktop-models')).worker.model, { provider, id: 'work' });
+    assert.equal((await read()).tested, 'extra');
+    rejected = true;
+    await assert.rejects(request(dir, '/desktop-model/test', { provider, id: 'extra' }), /401/);
+    await app.close();
+    app = await startServer(config, factory);
+    assert.equal((await read()).tested, undefined);
+    assert.deepEqual((await read()).selected, ids);
+  } finally { await app.close(); tmp.cleanup(); }
+});
+
 test('official deletion waits for pinned work and requires consent before shared OAuth logout', async () => {
   const tmp = temporary(), dir = tmp.dir('state'), config = { ...loadConfig(dir), maxWorkers: 1 };
   const provider = 'fixture-oauth', id = 'model', selection = { provider, id };
@@ -489,7 +554,7 @@ test('relay capability fields resolve independently and every explicit model is 
       { id: 'fixture-auto', context_window: 100000, max_output_tokens: 50000 },
       { id: 'vendor/fixture-auto', context_window: 110000, max_output_tokens: 30000 },
       { id: 'remote', context_length: 120000, top_provider: { max_completion_tokens: 16000 } },
-      { id: 'tiny', context_window: 20000 }, { id: 'output-only', max_output_tokens: 12345 },
+      { id: 'tiny', context_window: 20000, input_modalities: ['text'], reasoning: true }, { id: 'output-only', max_output_tokens: 12345 },
     ] }));
   });
   const app = await startServer(config);
@@ -521,11 +586,13 @@ test('relay capability fields resolve independently and every explicit model is 
     assert.deepEqual(caps('fixture-auto'), [90000, 2048, ['image'], false]);
     assert.deepEqual(caps('fixture-conflict'), [65536, 2048, ['text'], true]);
     assert.deepEqual(caps('remote'), [120000, 8000, ['text', 'image'], false]);
-    assert.deepEqual(caps('tiny'), [20000, 20000, ['text', 'image'], false]);
+    assert.deepEqual(caps('tiny'), [20000, 20000, ['text'], true]);
     assert.deepEqual(caps('output-only'), [272000, 12345, ['text', 'image'], false]);
     unavailable = true;
     assert.deepEqual(await save({ ...draft, id, apiKey: undefined, models: ['remote', 'unlisted'], overrides: [{ id: 'unlisted', reasoning: true }] }), { id });
     assert.equal(requests, 2);
+    await save({ ...draft, id, apiKey: undefined, models: ['remote', 'unlisted'], overrides: [{ id: 'unlisted', reasoning: true }], catalog: [] });
+    assert.equal(requests, 2, 'an explicitly fetched empty directory is not requested again');
     assert.deepEqual((await providers()).relays[0]?.overrides, [{ id: 'unlisted', reasoning: true }]);
     assert.deepEqual(readBook(config).connections[0]?.metadata?.remote, { contextWindow: 120000, maxTokens: 16000 });
     assert.deepEqual((await read()).groups.find(g => g.provider === id)?.models.map(m => m.id), ['remote', 'unlisted']);

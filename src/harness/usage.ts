@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import type { Usage } from '@earendil-works/pi-ai';
 import type { FileEntry } from '@earendil-works/pi-coding-agent';
 import type { ModelUsage } from './index.js';
@@ -23,13 +24,14 @@ async function* children(dir: string) {
 }
 
 function entryUsage(entry: FileEntry) {
-  if (entry.type === 'message' && entry.message?.role === 'assistant') return entry.message.usage;
+  if (entry.type === 'message' && (entry.message?.role === 'assistant' || entry.message?.role === 'toolResult')) return entry.message.usage;
   if (entry.type === 'usage' || entry.type === 'compaction' || entry.type === 'branch_summary') return entry.usage;
 }
 
 // Only app-owned native sessions with original entries have dependable
 // completion times and IDs. Routed review branches may regenerate both.
-export async function backfillUsage(dir: string, before: number, emit: (usage: ModelUsage) => void, signal: AbortSignal) {
+export async function backfillUsage(dir: string, before: number, emit: (batch: readonly ModelUsage[]) => void, signal: AbortSignal) {
+  let batch: ModelUsage[] = [];
   for await (const folder of children(dir)) {
     if (!folder.isDirectory()) continue;
     const path = join(dir, folder.name);
@@ -55,9 +57,16 @@ export async function backfillUsage(dir: string, before: number, emit: (usage: M
           const tokens = knownTokens(entryUsage(entry));
           if (tokens === undefined) continue;
           const id = createHash('sha256').update(entry.type + '\0' + entry.id + '\0' + entry.timestamp).digest('hex');
-          emit({ id, completedAt, tokens });
+          batch.push({ id, completedAt, tokens });
+          if (batch.length === 256) {
+            emit(batch);
+            batch = [];
+            await setImmediate();
+          }
         }
       } finally { await file.close(); }
     }
   }
+  signal.throwIfAborted();
+  if (batch.length) emit(batch);
 }

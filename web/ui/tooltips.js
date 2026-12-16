@@ -2,7 +2,16 @@ import { escapeHtml as esc } from './markdown.js';
 import { icon } from './panel.js';
 
 export const helpIcon = (label, text = '') =>
-  `<button class="field-help" type="button" aria-label="${esc(label)}" data-help="${esc(text)}">${icon('info')}</button>`;
+  `<button class="ib field-help" type="button" aria-label="${esc(label)}" data-help="${esc(text)}">${icon('info')}</button>`;
+
+export function positionPaperTip(tip, box) {
+  const { width, height } = tip.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(tip).paddingTop);
+  const below = box.bottom + gap;
+  const top = below + height <= innerHeight - gap ? below : box.top - height - gap;
+  tip.style.left = Math.max(gap, Math.min(box.left, innerWidth - width - gap)) + 'px';
+  tip.style.top = Math.max(gap, Math.min(top, innerHeight - height - gap)) + 'px';
+}
 
 // Delegated labels and descriptions also work for controls rendered after navigation.
 export function installTooltips() {
@@ -44,11 +53,7 @@ export function installTooltips() {
       help.showPopover();
       el.setAttribute('aria-describedby', help.id);
     }
-    const box = el.getBoundingClientRect(), { width, height } = help.getBoundingClientRect();
-    const pad = 8, bottom = box.bottom + 5;
-    const top = bottom + height <= innerHeight - pad ? bottom : box.top - height - 5;
-    help.style.left = Math.max(pad, Math.min(box.left, innerWidth - width - pad)) + 'px';
-    help.style.top = Math.max(pad, Math.min(top, innerHeight - height - pad)) + 'px';
+    positionPaperTip(help, el.getBoundingClientRect());
     observer.observe(el);
   }
   function show(el) {
@@ -88,14 +93,14 @@ export function installTooltips() {
     start(el);
     if (keyboard) return show(el);
     const recent = performance.now()-last < delay('--tip-delay');
-    timer = setTimeout(() => show(el), el.hasAttribute('data-help') ? 300 : delay(recent ? '--tip-next' : '--tip-delay'));
+    timer = setTimeout(() => show(el), delay(recent ? '--tip-next' : '--tip-delay'));
   }
   function leave(event) {
     if (!current || !(current.contains(event.target) || help.contains(event.target))) return;
     if (current.contains(event.relatedTarget) || help.contains(event.relatedTarget)) return;
     if (event.type === 'focusout') return hide();
     if (pinned || current.matches('[data-help]:focus-visible')) return;
-    if (help.matches(':popover-open')) exit = setTimeout(hide, 220);
+    if (help.matches(':popover-open')) exit = setTimeout(hide, delay('--duration-normal'));
     else hide();
   }
   document.addEventListener('pointerover',enter);

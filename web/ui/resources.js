@@ -48,7 +48,7 @@ async function setEnabled(api, input) {
 /** The 「工具与扩展」 page inside settings. */
 export function mountResources(pg, { api, desktop, store, nav, signal }) {
   pg.innerHTML = `<div class="res-head"><b>工具与扩展</b><div class="settings-actions">
-    <button class="b2 setting-icon" data-config-folder hidden aria-label="打开工具配置文件夹">${icon('folder')}</button><button class="b1" data-add>${icon('plus')}添加</button></div></div>
+    <button class="ib" data-config-folder hidden aria-label="打开工具配置文件夹">${icon('folder')}</button><button class="b1" data-add>${icon('plus')}添加</button></div></div>
     <small class="res-note" data-note role="status"></small>
     <div data-list><p class="from">正在读取…</p></div>`;
   const list = pg.querySelector('[data-list]'), note = pg.querySelector('[data-note]'), folder = pg.querySelector('[data-config-folder]');
@@ -132,10 +132,10 @@ export function resourceAddPanel({ api, desktop }) {
   return {
     child: true,
     render(el, _params, nav) {
-      el.innerHTML = header({ title: '添加', back: true, settings: true }) + `<div class="wb settings-page"><div class="pad">
+      el.innerHTML = header({ title: '添加', back: true, settings: true }) + `<div class="wb"><div class="pad">
           <textarea id="res-source" class="res-source" rows="3" aria-label="来源"
             placeholder="粘贴 GitHub 链接、npm 包名或 MCP 配置，也可以把 Skill 文件夹拖进来&#10;例如 https://github.com/anthropics/skills"></textarea>
-          <div class="res-actions"><button class="b2 res-pick-folder" data-pick-folder>${icon('folder')}选择文件夹</button><button class="b2 res-pick-folder" data-import-apps>${icon('reply')}从其他应用导入</button><button class="b1" data-add>${icon('plus')}添加</button></div>
+          <div class="res-actions"><button class="b2" data-pick-folder>${icon('folder')}选择文件夹</button><button class="b2" data-import-apps>${icon('reply')}从其他应用导入</button><button class="b1" data-add>${icon('plus')}添加</button></div>
           <small class="res-add-note warn" data-note role="status">扩展包和 MCP 会以你的权限运行程序，只添加你信任的来源。</small>
           <div data-below><ul class="res-kinds">
             <li>${icon('book')}<b>Skill</b>${helpIcon('Skill 来源格式', '支持本地文件夹、GitHub 仓库或目录，以及 SKILL.md 的链接。')}</li>
@@ -284,12 +284,12 @@ function removeNote(item) {
 }
 
 function footHtml(item) {
-  const edit = (item.kind === 'skill' && item.editable && item.path ? `<button class="b2 setting-icon" data-edit aria-label="用编辑器打开此 Skill">${icon('edit')}</button>` : '')
-    + (item.kind === 'skill' && item.path ? `<button class="b2 setting-icon" data-reveal aria-label="在文件夹中显示此 Skill">${icon('folder')}</button>` : '');
+  const edit = (item.kind === 'skill' && item.editable && item.path ? `<button class="ib" data-edit aria-label="用编辑器打开此 Skill">${icon('edit')}</button>` : '')
+    + (item.kind === 'skill' && item.path ? `<button class="ib" data-reveal aria-label="在文件夹中显示此 Skill">${icon('folder')}</button>` : '');
   // Built-in extensions ship with the app: they can be switched off, not removed.
   // Skills outside Miku's folder are not hers to delete; they can only be switched off.
   const remove = item.builtin || (item.kind === 'skill' && !item.editable && !importing(item)) ? '' :
-    `<button class="b2 danger setting-icon" data-remove aria-label="移除 ${esc(item.name)}">${icon('trash')}<span></span></button>`;
+    `<button class="ib danger" data-remove aria-label="移除 ${esc(item.name)}">${icon('trash')}<span></span></button>`;
   return edit || remove || switchable(item) ? `<div class="wf">${edit}<small class="res-note" data-note role="status"></small>${remove}</div>` : '';
 }
 
@@ -299,7 +299,7 @@ export function resourcePanel({ api, desktop, store }) {
     child: true,
     render(el, { id }, nav) {
       const controller = new AbortController(), { signal } = controller;
-      el.innerHTML = header({ title: '工具与扩展', back: true, settings: true }) + '<div class="wb settings-page"><div class="pad"><p class="from">正在读取…</p></div></div>';
+      el.innerHTML = header({ title: '工具与扩展', back: true, settings: true }) + '<div class="wb"><div class="pad"><p class="from">正在读取…</p></div></div>';
       // The footer note survives the refreshes a change triggers; the next action replaces it.
       let item, shown = ['', false];
       const say = (text, bad = false) => {
@@ -320,7 +320,7 @@ export function resourcePanel({ api, desktop, store }) {
             const description = external ? source + '\n此 Skill 位于外部目录，只能停用，Miku 不会改动它的文件。' : source;
             el.innerHTML = header({ title: item.name, back: true, sub, settings: true,
               right: helpIcon('查看资源来源', description) + (switchable(item) ? toggle(item) : '') })
-              + `<div class="wb settings-page"><div class="pad res-detail">${detailHtml(item)}</div></div>${footHtml(item)}`;
+              + `<div class="wb"><div class="pad res-detail">${detailHtml(item)}</div></div>${footHtml(item)}`;
           });
           if (shown[0]) say(...shown);
         } catch (error) {
@@ -365,14 +365,14 @@ export function resourcePanel({ api, desktop, store }) {
           const disarm = () => {
             delete button.dataset.armed;
             button.setAttribute('aria-label', '移除 ' + item.name);
-            button.classList.add('setting-icon');
+            button.classList.remove('txt');
             label.textContent = '';
           };
           // Two clicks: the first states what will happen, the second does it.
           if (!button.dataset.armed) {
             button.dataset.armed = '1';
             button.removeAttribute('aria-label');
-            button.classList.remove('setting-icon');
+            button.classList.add('txt');
             label.textContent = '确认移除';
             say(removeNote(item));
             clearTimeout(confirmTimer);

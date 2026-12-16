@@ -315,6 +315,13 @@ async function checkActivity(window, shot, { read, until, click, query }) {
   const focusedPoint = await read(query('.activity-tooltip') + '.textContent');
   press('Left');
   await until(inViewport('.activity-tooltip:popover-open') + ' && ' + query('.activity-tooltip') + '.textContent!==' + JSON.stringify(focusedPoint));
+  const selection = `[document.activeElement.classList.contains('activity-grid'),
+    document.querySelector('.activity-grid-scroll').scrollLeft, document.querySelector('.activity-grid .current')?.style.gridArea]`;
+  const selected = await read(selection);
+  await read(`window.lastCalendarGrid = document.querySelector('.activity-grid');
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await until("window.lastCalendarGrid !== document.querySelector('.activity-grid')");
+  assert.deepEqual(await read(selection), selected, '刷新后保留选中的日期、滚动位置和键盘焦点');
   press('Escape');
   await until('!document.querySelector(".activity-tooltip:popover-open")');
   const cellCenter = await read(`(() => {

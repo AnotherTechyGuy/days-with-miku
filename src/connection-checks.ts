@@ -92,7 +92,7 @@ export class ConnectionChecks {
       outcome = { ok: false, ...describeFailure(sanitizedDetail(error, this.config), status) };
     }
     const result: ModelCheck = { ...outcome, id: selection.id, at: Date.now(), ms: elapsed(start) };
-    if (result.ok) recordModelTest(this.config, selection.provider, selection.id);
+    recordModelTest(this.config, selection.provider, selection.id, result.ok);
     this.results.set(selection.provider, { ...this.get(selection.provider), modelCheck: result });
     return result;
   }

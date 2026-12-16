@@ -31,6 +31,10 @@ export function connectModel(dialog, options) {
 export async function connectionForm(pg, { api, desktop, models, edit, signal, dialog }) {
   let providers = await api('/desktop-providers');
   if (signal.aborted) return;
+  if (!providers.supportsModelDirectory) {
+    pg.textContent = '当前后台不支持新版模型设置。请等任务结束后重启后台，再打开模型设置。';
+    return;
+  }
   await models.refresh();
   if (signal.aborted) return;
   let cleanup = [];
@@ -84,10 +88,10 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         <div class="provider-description"><b>${esc(p.name)}</b><div data-provider-status aria-live="polite"></div></div>
         <div class="provider-actions">
           <button type="button" class="b2" data-provider-check popovertarget="provider-check-${index}" aria-label="检测 ${esc(p.name)}">检测</button>
-          <button type="button" class="b2 setting-icon" data-provider-edit="${esc(p.id)}" aria-label="编辑服务商 ${esc(p.name)}">${icon('edit')}</button>
-          <button type="button" class="b2 danger setting-icon" data-provider-delete="${esc(p.id)}" aria-label="删除服务商 ${esc(p.name)}">${icon('trash')}</button>
+          <button type="button" class="ib" data-provider-edit="${esc(p.id)}" aria-label="编辑服务商 ${esc(p.name)}">${icon('edit')}</button>
+          <button type="button" class="ib danger" data-provider-delete="${esc(p.id)}" aria-label="删除服务商 ${esc(p.name)}">${icon('trash')}</button>
         </div>
-        <div class="provider-check menu" id="provider-check-${index}" popover aria-label="检测 ${esc(p.name)}"></div>
+        <div class="provider-check" id="provider-check-${index}" popover aria-label="检测 ${esc(p.name)}"></div>
       </div>`).join('')
         : '<p class="from">还没有服务商。添加一个，填上 API Key 就能用。</p>'}</div>
       <div><button class="b1" data-add-provider>${icon('plus')}添加服务商</button></div>
@@ -172,13 +176,13 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     };
     const failure = result => `<p class="bad">${result.httpStatus ? 'HTTP ' + result.httpStatus + ' · ' : ''}${esc(result.message)}</p>${details(result)}`;
     const details = result => result.detail
-      ? `<details><summary class="b2 setting-expand">错误详情${icon('back')}</summary><pre>${esc(result.detail)}</pre><button type="button" class="b2 setting-icon" data-copy aria-label="复制检测错误">${icon('copy')}</button> <small data-copy-status role="status"></small></details>` : '';
+      ? `<details><summary class="b2 setting-expand">错误详情${icon('back')}</summary><pre>${esc(result.detail)}</pre><button type="button" class="ib" data-copy aria-label="复制检测错误">${icon('copy')}</button> <small data-copy-status role="status"></small></details>` : '';
     const modelResult = () => {
       const result = p.modelCheck;
       if (!result) return p.tested ? `<p>上次测试通过 · ${esc(p.tested)}</p>` : '';
-      return `<p class="${result.ok ? 'ok' : 'bad'}">${result.ok ? '✓ 模型调用正常' : '× 模型调用失败'}</p>
+      return `<p class="provider-result ${result.ok ? 'ok' : 'bad'}">${icon(result.ok ? 'check' : 'x')}${result.ok ? '模型调用正常' : '模型调用失败'}</p>
         <p>${esc(result.id)} · ${result.ms} ms · ${esc(new Date(result.at).toLocaleTimeString('zh-CN'))}</p>
-        ${result.ok ? '' : failure(result) + `<button type="button" class="b2 setting-icon" data-fix aria-label="编辑服务商配置">${icon('edit')}</button>`}`;
+        ${result.ok ? '' : failure(result) + `<button type="button" class="ib" data-fix aria-label="编辑服务商配置">${icon('edit')}</button>`}`;
     };
     const drawResults = () => {
       for (const [name, markup] of [['network', networkResult()], ['model', modelResult()]]) {
@@ -204,7 +208,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       <div data-network-result aria-live="polite"></div>
       <div class="provider-check-line"><strong>模型可用性</strong></div>
       <label class="fld"><select aria-label="测试模型">${choices.map(id => option(id, id)).join('')}</select></label>
-      <div class="provider-check-line"><small>发送一次最小请求，可能产生少量费用</small>
+      <div class="provider-check-line"><small>发送一次测试请求，可能计费</small>
         <button type="button" class="b2" data-model>测试</button></div>
       <div data-model-result aria-live="polite"></div><small data-check-note role="status"></small>`;
     const select = panel.querySelector('select'), network = find('[data-network]'), test = find('[data-model]');
@@ -222,7 +226,11 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         });
         if (!current()) return;
         if (kind === 'network') p.network = result;
-        else { p.modelCheck = result; if (result.ok) p.tested = result.id; }
+        else {
+          p.modelCheck = result;
+          if (result.ok) p.tested = result.id;
+          else if (p.tested === result.id) delete p.tested;
+        }
         note.textContent = '';
         drawResults();
         test.textContent = p.modelCheck?.ok === false ? '重新测试' : '测试';
@@ -370,7 +378,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   }
 
   // ---- adding a service ----
-  const backButton = `<button type="button" class="b2 setting-icon" data-back aria-label="返回模型设置">${icon('back')}</button>`;
+  const backButton = `<button type="button" class="ib" data-back aria-label="返回模型设置">${icon('back')}</button>`;
   const testAction = label => `<div class="connection-actions">
     <small>测试会发送一次请求，可能计费。</small><button type="submit" class="b1">${label}</button></div>`;
 
@@ -385,7 +393,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       ${available.length ? `<form class="connection-form"><div class="fld"><label>已有连接<select>${available.map((m,i) => option(i, m.provider+' / '+m.id)).join('')}</select></label></div>
         ${testAction('测试并使用')}<small data-note role="status"></small></form>` : ''}
       <div class="provider-choices">${first.map(p => card(p, 'native')).join('')}</div>
-      ${rest.length ? `<details class="more-providers"><summary${dialog ? '' : ' class="b2 setting-expand"'}>更多服务商${dialog ? '' : icon('back')}</summary><div class="provider-choices">${rest.map(p => card(p, 'native')).join('')}</div></details>` : ''}
+      ${rest.length ? `<details class="more-providers"><summary class="b2 setting-expand">更多服务商${icon('back')}</summary><div class="provider-choices">${rest.map(p => card(p, 'native')).join('')}</div></details>` : ''}
       <p class="from">中转站或自建服务</p>
       <div class="provider-choices">${Object.entries(compatible).map(([api, name]) => card({ id: api, name }, 'relay')).join('')}</div>
     </div>`);
@@ -475,7 +483,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const directory = modelDirectory(form, { api, draft, initial: dialog ? initial.slice(0, 1) : initial,
       presets: p.presets ?? p.models, single: !!dialog, open: !p.configured || !!dialog,
       onChange(ids) {
-        const warning = p.configured && impact(p.id, ids);
+        const warning = !dialog && p.configured && impact(p.id, ids);
         $('[data-model-impact]').textContent = warning ? '保存后，' + warning + pinned : '';
         overrides?.setIds(ids);
       },
@@ -491,7 +499,8 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       void busy(form, note, async () => {
         const ids = directory.ids();
         if (!ids.length) return note('请至少选择一个模型');
-        const body = { ...draft(), models: ids, catalog: directory.catalog(), overrides: overrides?.read().filter(o => ids.includes(o.id)) };
+        const body = { ...draft(), models: ids, catalog: directory.catalog(),
+          ...(dialog ? { appendModels: true } : { overrides: overrides.read().filter(o => ids.includes(o.id)) }) };
         const [, preferred] = checkModel(p);
         const testId = ids.includes(preferred) ? preferred : ids[0];
         await saveAndTest(note, body, p.id,

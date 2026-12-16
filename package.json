@@ -19,7 +19,7 @@
     "scene:build": "python scripts/build-scene-assets.py",
     "scene:check": "node scripts/check-rehearsal.mjs",
     "scene:audit-actions": "node scripts/check-action-sources.mjs",
-    "desktop:check": "electron scripts/check-desktop.mjs",
+    "desktop:check": "electron --force-device-scale-factor=1 scripts/check-desktop.mjs",
     "desktop": "npm run build && electron desktop/main.js"
   },
   "dependencies": {

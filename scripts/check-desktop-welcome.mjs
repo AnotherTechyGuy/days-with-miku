@@ -258,13 +258,18 @@ export async function checkWelcome(window, capture) {
   await wait(300); await capture('chat');
   // An old login may only cancel itself. An old connection test must not disable a reopened wizard.
   const lifecycle = await read(`(async () => {
-    const {connectModel} = await import('./ui/connections.js');
+    const {connectModel,connectionForm} = await import('./ui/connections.js');
+    const old = document.createElement('div');
+    await connectionForm(old, { api:async()=>({native:[],relays:[]}), signal:new AbortController().signal });
+    if (!old.textContent.includes('重启后台') || old.querySelector('form')) throw Error('旧后台必须提示升级并阻止误保存');
     const dialog = document.getElementById('connection'), actions = [];
-    const models = { ready:()=>false, refresh:async()=>{}, choose:async()=>actions.push('chosen'),
-      get:()=>({groups:[{provider:'fixture',models:[{available:true,id:'model'}]}]}) };
-    let resolve;
+    const models = { ready:()=>false, refresh:async()=>{}, choose:async()=>actions.push('chosen'), find:()=>undefined,
+      get:()=>({companion:{},worker:{model:{provider:'fixture',id:'worker'}},groups:[{provider:'fixture',models:[{available:true,id:'model'}]}]}) };
+    let resolve, saved;
     const api = async (path,body) => {
-      if (path === '/desktop-providers') return {native:[{id:'fixture',name:'fixture',methods:['oauth'],models:[{id:'model'}]}]};
+      if (path === '/desktop-providers') return {supportsModelDirectory:true,native:[{id:'fixture',name:'fixture',methods:['oauth'],
+        configured:true,selected:['model','worker'],models:[{id:'model'},{id:'worker'}]}]};
+      if (path === '/connections/test-and-save') saved = body;
       if (path === '/auth/cancel') return actions.push(body.flowId);
       return new Promise(done=>{resolve=done});
     };
@@ -276,10 +281,14 @@ export async function checkWelcome(window, capture) {
     dialog.querySelector('[type=submit]').click(); await close(); await open();
     const blocked = !!dialog.querySelector('[data-native]').closest('[inert]');
     resolve({ok:true}); await new Promise(requestAnimationFrame);
+    dialog.querySelector('[data-native]').click();
+    const warning = dialog.querySelector('[data-model-impact]').textContent;
+    dialog.querySelector('[type=submit]').click();
     await close();
-    return {actions,blocked};
+    resolve({ok:true});
+    return {actions,blocked,warning,append:saved?.appendModels,testModel:saved?.testModel};
   })()`);
-  assert.deepEqual(lifecycle,{actions:['own-flow'],blocked:false});
+  assert.deepEqual(lifecycle,{actions:['own-flow'],blocked:false,warning:'',append:true,testModel:'model'});
   await click('#connect');
   const chooser = 'document.querySelector("#connection[open] .provider-chooser")';
   await until('!!' + chooser);
@@ -351,6 +360,12 @@ export async function checkWelcome(window, capture) {
       await read('document.querySelector("#input").focus()');
       await wait(200);
       await capture('chat-ready');
+      assert.ok(await read(`(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect();
+        const row = box('comp'), add = box('attach-btn'), sticker = box('sticker-btn'), send = box('send-btn');
+        return Math.abs((add.left - row.left) - (row.right - send.right)) < 1 &&
+          add.right <= sticker.left && sticker.right <= box('input').left;
+      })()`), '输入栏两端留白一致，附件和表情按钮不挤占输入区');
       assert.ok(await read('document.querySelector("#input").scrollHeight <= document.querySelector("#input").clientHeight + 1'), '连接完成后应显示完整的一行输入提示');
       assert.ok(await read(`matchMedia('(forced-colors: active)').matches ||
         (getComputedStyle(document.querySelector('#input')).outlineStyle === 'none' &&

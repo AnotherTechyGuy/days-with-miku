@@ -719,6 +719,8 @@ export class PiSessionFactory implements ExecutionFactory {
             emit({ type: 'review-usage', iterations, inputTokens: reviewInputTokens });
           }
           if (event.message.content.some(part => part.type === 'toolCall')) toolIterations++;
+        } else if (event.message.role === 'toolResult' && event.message.usage) {
+          this.recordUsage(event.message, event.message.usage);
         }
         if (event.message.role === 'custom' && event.message.customType !== workUpdateType && event.message.customType !== environmentType) customOutput.push(typeof event.message.content === 'string' ? event.message.content
           : event.message.content.filter(item => item.type === 'text').map(item => item.text).join('\n'));

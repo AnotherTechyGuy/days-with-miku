@@ -728,7 +728,9 @@ export class WorkService {
     const active = new Set<string>();
     for (const run of this.store.unfinished()) {
       const session = this.getSession(run.sessionId);
-      const model = this.active.get(session.id)?.model ?? session.model ?? fallback;
+      // A model change takes effect on the next turn, including one already queued.
+      const current = this.active.get(session.id);
+      const model = (current?.record.id === run.id ? current.model : session.model) ?? fallback;
       if (model?.provider === provider) active.add(session.id);
     }
     const history = this.store.sessions().filter(session => (session.role === 'worker' || session.role === 'user') &&

@@ -488,7 +488,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     writeFileSync(connectionPath, JSON.stringify(connection), { mode: 0o600 });
     const before = activity.historyBefore();
     if (before !== undefined && factory.backfillUsage) {
-      activityHistory = factory.backfillUsage(before, usage => activity.record(usage), historySignal.signal)
+      activityHistory = factory.backfillUsage(before, batch => activity.recordBatch(batch), historySignal.signal)
         .then(() => { if (!historySignal.signal.aborted) activity.finishHistory(); })
         .catch(() => { if (!historySignal.signal.aborted) console.error('部分历史模型用量暂时无法读取'); });
     }

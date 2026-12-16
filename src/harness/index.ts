@@ -90,7 +90,7 @@ export interface CompanionInputBatch {
 
 export interface ExecutionFactory {
   setUsageRecorder?(record: (usage: ModelUsage) => void): void;
-  backfillUsage?(before: number, emit: (usage: ModelUsage) => void, signal: AbortSignal): Promise<void>;
+  backfillUsage?(before: number, emit: (batch: readonly ModelUsage[]) => void, signal: AbortSignal): Promise<void>;
   /** Close all live sessions, including idle tool connections, on backend shutdown. */
   close(): void | Promise<void>;
   getModels?(currentThinking?: string): Promise<ModelCatalog>;

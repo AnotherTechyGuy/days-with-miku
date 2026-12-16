@@ -64,7 +64,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
               `<button role="radio" aria-checked="${own.level === value}" data-own-time="${value}">${name}</button>`).join('')}</div>
             <small>使用你的模型，可能产生费用。</small><small data-note class="bad" role="status"></small></div>
             <div class="fld"><div class="fld-head"><label>她的档案</label>
-              ${persona.custom ? `<button class="b2 setting-icon" data-reset-persona aria-label="恢复默认档案">${icon('undo')}</button>` : ''}<button class="b2 setting-icon" data-edit-persona aria-label="编辑她的档案">${icon('edit')}</button></div>
+              ${persona.custom ? `<button class="ib" data-reset-persona aria-label="恢复默认档案">${icon('undo')}</button>` : ''}<button class="ib" data-edit-persona aria-label="编辑她的档案">${icon('edit')}</button></div>
               <article class="doc md profile">${markdown(persona.text)}</article>
               ${persona.active ? '' : '<small>改动在下次启动后台时生效。</small>'}</div>`;
         },
@@ -75,11 +75,11 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           const lines = remembered(aboutYou);
           pg.innerHTML = `<div class="fld"><label>我的头像</label>
             <div class="avatar-row"><button class="avatar-pick" data-pick-avatar aria-label="更换头像"><span class="av you"></span><span class="avatar-tip">更换</span></button>
-            ${hasAvatar() ? `<button class="b2 setting-icon" data-clear-avatar aria-label="恢复默认头像">${icon('undo')}</button>` : ''}</div>
+            ${hasAvatar() ? `<button class="ib" data-clear-avatar aria-label="恢复默认头像">${icon('undo')}</button>` : ''}</div>
             <input type="file" accept="image/*" data-avatar-file hidden><p class="bad" data-note></p></div>
             <div class="activity-calendar"></div>
-            <div class="fld"><div class="fld-head"><label>她记得的关于你</label>${aboutYou.trim() ? `<button class="b2 setting-icon" data-edit-about aria-label="编辑全部记忆">${icon('edit')}</button>` : ''}</div>
-              ${lines.length ? `<ul class="memory-list">${lines.map(line => `<li><span>${esc(line.text)}</span><button class="b2 danger setting-icon" data-forget="${line.at}" aria-label="删除该条记忆">${icon('trash')}</button></li>`).join('')}</ul>`
+            <div class="fld"><div class="fld-head"><label>她记得的关于你</label>${aboutYou.trim() ? `<button class="ib" data-edit-about aria-label="编辑全部记忆">${icon('edit')}</button>` : ''}</div>
+              ${lines.length ? `<ul class="memory-list">${lines.map(line => `<li><span>${esc(line.text)}</span><button class="ib danger" data-forget="${line.at}" aria-label="删除该条记忆">${icon('trash')}</button></li>`).join('')}</ul>`
                 : '<p class="from">她还没记下什么。聊得多了，她会记下关于你的事，这里都看得到。</p>'}</div>`;
           activityCalendar(pg.querySelector('.activity-calendar'), { api, focus, signal });
         },
@@ -89,15 +89,15 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           const volume = Math.round(music.volume() * 100);
           pg.innerHTML = `<label class="rng"><span>音乐</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
             <div class="fld"><div class="help-label"><label for="settings-music-folder">音乐文件夹</label>${helpIcon('音乐文件夹说明')}</div>
-              <div class="row settings-path"><input id="settings-music-folder" readonly><button class="b2 setting-icon" data-folder aria-label="更换音乐文件夹">${icon('folder')}</button></div>
+              <div class="row settings-path"><input id="settings-music-folder" readonly><button class="ib" data-folder aria-label="更换音乐文件夹">${icon('folder')}</button></div>
               <small data-music-error class="warn" role="status" hidden></small></div>
             <div class="fld"><div class="help-label"><label for="settings-data-folder">数据位置</label>${helpIcon('数据位置说明', '对话、记忆、月笔记和任务记录都存放在这里。')}</div>
-              <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="b2 setting-icon" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div></div>
+              <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div></div>
             <div class="settings-actions"><button class="b2" data-tour>${icon('book')}重新参观房间</button>
             <button class="b2" data-result-tour>${icon('book')}重新查看成果引导</button></div>
             <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small>
             <div class="about"><b>Days with Miku</b><span>${esc(info.version)}</span>
-              <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="b2 setting-icon" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
+              <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="ib" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
           pg.dataset.dir = info.dataDir;
           const path = pg.querySelector('#settings-music-folder'), help = pg.querySelector('[aria-label="音乐文件夹说明"]');
           const error = pg.querySelector('[data-music-error]');

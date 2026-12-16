@@ -10,7 +10,7 @@ const relayApis: readonly RelayApi[] = ['openai-completions', 'openai-responses'
 type ModelLimits = Omit<ModelOverride, 'id'>;
 interface ModelChoices { overrides: ModelOverride[]; tested?: string }
 interface PresetChoices extends ModelChoices {
-  models?: string[]; retired?: string[]; metadata?: Record<string, ModelOverride>;
+  models?: string[]; retired?: string[]; metadata?: Record<string, ModelLimits>;
 }
 interface Connection extends ModelChoices {
   id: string; name: string; api: RelayApi; baseUrl: string;
@@ -109,7 +109,7 @@ export async function desktopProviders(config: AppConfig, factory: ExecutionFact
       configured: !removed && (!!saved || hasKey || authenticated || !!p.sharedAuth), removed, hasKey, authenticated,
       external, sharedAuth: p.sharedAuth, overrides: publicOverrides(saved?.overrides ?? []), tested: saved?.tested };
   });
-  return { native, relays: visibleConnections(config) };
+  return { supportsModelDirectory: true, native, relays: visibleConnections(config) };
 }
 
 function endpoint(value: unknown, api: RelayApi) {
@@ -127,8 +127,7 @@ async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, pag
   const first = new URL(c.baseUrl.replace(/\/$/, '') + (c.api === 'anthropic-messages' ? '/v1/models' : '/models'));
   const seen = new Set<string>(), ids = new Set<string>(), candidates = new Map<string, CatalogModel>();
   const nonChat = new Set(excluded);
-  const metadata: Record<string, ModelLimits> = Object.create(null);
-  const result = () => ({ ids: [...ids], metadata, models: [...candidates.values()] });
+  const result = () => ({ ids: [...ids], models: [...candidates.values()] });
   let page = first;
   const signal = AbortSignal.timeout(30000);
   for (;;) {
@@ -150,7 +149,6 @@ async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, pag
       const contextWindow = positiveLimit(m.context_window ?? m.context_length ?? m.contextWindow ?? m.max_input_tokens);
       const maxTokens = positiveLimit(m.max_output_tokens ?? m.max_completion_tokens ?? m.maxTokens ?? m.top_provider?.max_completion_tokens ??
         (c.api === 'anthropic-messages' ? m.max_tokens : undefined));
-      if (contextWindow || maxTokens) metadata[m.id] = { contextWindow, maxTokens };
       const kind = m.model_type ?? m.type, outputs = m.output_modalities ?? m.architecture?.output_modalities;
       const inputs = m.input_modalities ?? m.architecture?.input_modalities;
       const incompatible = nonChat.has(m.id) || typeof kind === 'string' &&
@@ -243,15 +241,16 @@ function overridesFor(value: unknown, models: string[]): ModelOverride[] {
   return [...overrides.values()];
 }
 
-function catalogFor(value: unknown, selected: string[], previous: Record<string, ModelOverride> = {}) {
+function catalogFor(value: unknown, selected: string[], previous: Record<string, ModelLimits> = {}) {
   if (value !== undefined && !Array.isArray(value)) throw Error('模型目录无效');
   const entries = new Map(Object.entries(previous));
   for (const entry of value ?? []) {
     if (!selected.includes(entry?.id)) continue;
     if (entry.incompatible) throw Error('当前接口不支持所选模型 ' + entry.id);
-    const { id, ...model } = entry;
+    const { id, ...model } = modelOverride(entry);
     const old = entries.get(id);
-    entries.set(id, modelOverride({ ...old, ...model, id }));
+    entries.set(id, { contextWindow: model.contextWindow ?? old?.contextWindow, maxTokens: model.maxTokens ?? old?.maxTokens,
+      input: model.input ?? old?.input, reasoning: model.reasoning ?? old?.reasoning });
   }
   return Object.fromEntries(entries);
 }
@@ -278,17 +277,13 @@ export async function saveConnection(config: AppConfig, input: RelaySaveRequest,
     retired: [...new Set([...existing?.retired ?? [], ...existing?.models ?? []])].filter(id => !models.includes(id)),
     metadata: existing?.api === api && endpoint(existing.baseUrl, api) === baseUrl ? existing.metadata : undefined,
   };
-  if (input.catalog !== undefined) c.metadata = catalogFor(input.catalog, models, c.metadata && Object.fromEntries(
-    Object.entries(c.metadata).map(([id, metadata]) => [id, { ...metadata, id }])));
-  else try {
-    const { metadata } = await discover(c, key, false);
-    const limits = new Map(Object.entries(c.metadata ?? {}));
-    for (const [id, { contextWindow, maxTokens }] of Object.entries(metadata)) {
-      const old = limits.get(id);
-      limits.set(id, { contextWindow: contextWindow ?? old?.contextWindow, maxTokens: maxTokens ?? old?.maxTokens });
-    }
-    c.metadata = Object.fromEntries(limits);
-  } catch { /* A service may not expose /models. The explicit list is authoritative. */ }
+  if (input.catalog !== undefined) c.metadata = catalogFor(input.catalog, models, c.metadata);
+  else {
+    try {
+      const catalog = await discover(c, key, false);
+      c.metadata = catalogFor(catalog.models.filter(m => !m.incompatible), models, c.metadata);
+    } catch { /* Manual IDs still work without a usable directory. */ }
+  }
   if (existing) book.connections[book.connections.indexOf(existing)] = c;
   else book.connections.push(c);
   if (input.testModel) {
@@ -311,8 +306,13 @@ export async function savePresetKey(config: AppConfig, factory: ExecutionFactory
   }
   const previous = book.presets?.[provider];
   const known = preset.models.map(m => m.id);
-  const selected = input.models === undefined ? previous?.models : ids(input.models);
+  let selected = input.models === undefined ? previous?.models : ids(input.models);
   if (input.models !== undefined && !selected?.length) throw Error('请至少选择一个模型');
+  if (input.appendModels && selected) {
+    // Older connections without a saved list follow the entire Pi catalog.
+    const existing = previous?.models ?? (previous || preset.authenticated || book.credentials[provider] ? known : []);
+    selected = selected.every(id => existing.includes(id)) ? previous?.models : [...new Set([...existing, ...selected])];
+  }
   if (selected?.some(id => preset.nonChat?.includes(id))) throw Error('所选目录包含当前接口不支持的模型');
   if (selected?.some(id => !known.includes(id) && !previous?.models?.includes(id) && !previous?.retired?.includes(id))) {
     if (!preset.directory) throw Error('此服务商缺少新模型所需的协议或接口地址。请选择 Pi 预设。');
@@ -377,11 +377,18 @@ export function providerAuthChanged(config: AppConfig, provider: string, login: 
   writeBook(config, book, provider);
 }
 
-export function recordModelTest(config: AppConfig, provider: string, id: string) {
+export function recordModelTest(config: AppConfig, provider: string, id: string, ok = true) {
   const book = readBook(config);
-  book.presets ??= {};
-  const entry = book.connections.find(c => c.id === provider) ?? (book.presets[provider] ??= { overrides: [] });
-  entry.tested = id;
+  const entry = book.connections.find(c => c.id === provider) ?? book.presets?.[provider];
+  if (!ok) {
+    if (entry?.tested !== id) return;
+    delete entry.tested;
+  } else if (entry) {
+    if (entry.tested === id) return;
+    entry.tested = id;
+  } else {
+    book.presets = { ...book.presets, [provider]: { overrides: [], tested: id } };
+  }
   writeBook(config, book, provider);
 }
 
