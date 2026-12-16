@@ -225,7 +225,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   }
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,tile,stamp,portrait,performer}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,txt,banner,makeLayer,seed,line,poly,actor}=pixels(screen,reduced);
 
     const big={
     B:['1111110','1111111','1100011','1111110','1111110','1100011','1111111','1111110'],
@@ -364,46 +364,14 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
       g.clearRect(0,0,W,H);
       logo('BEAT',39,['#ffffff','#fff9e7','#ffe9b1','#f5ae60']);
       logo('WING',78,['#fff4d4','#ffb2be','#ff73a4','#db427e']);
-      c.drawImage(screen,0,0);
+      c.drawImage(screen,0,0,W,H);
       const bmp=c.getImageData(0,0,W,H);
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
     });
-    const pilot=portrait();
-    const booster=tile([
-      '....kkk.....',
-      '...kiwtk....',
-      '..kitttbk...',
-      '..kttttbk...',
-      '.knnnnnnvk..',
-      '.ksswwwsvk..',
-      'kwvvvvvnvnk.',
-      'kwnnnnnnnnk.',
-      'kwnddddndnk.',
-      'kwnkttikdnk.',
-      'kwnktttkdnk.',
-      'kwnktttkdnk.',
-      'ksnddddndnk.',
-      '.knnnnnnnk..',
-      '..kvitttk...',
-      '..kkkkkkk...',
-      '.kdnnnnndk..',
-      '.kkkkkkkkk..',
-    ]);
-    const jet=[
-      tile(['oywwyo','oywwyo','oywwyo','.oyyo.','.oyyo.','..oo..','..oo..']),
-      tile(['oywwyo','oywwyo','oywwyo','oywwyo','.oyyo.','.oyyo.','..yo..','..oo..','..oo..','...o..']),
-    ];
     function hero(t,dizzy){
-      const rise=reduced?0:round(3*sin(2.9*t));
-      g.save();
-      g.translate(176,40+rise);g.scale(2,2);
-      for(const x of [13,39]){
-        stamp(booster,x,36);
-        if(!dizzy)stamp(jet[reduced?0:Math.floor(t*10+x/4)%2],x+3,54);
-      }
-      pilot(t,dizzy);
-      g.restore();
+      const phase=reduced?0:sin(t*pi);
+      actor('flight',t,240,104,{loss:dizzy,thrust:phase<0,tilt:round(phase)});
     }
     function titleWorld(t,finish){
       backdrop(t*18,t,true);
@@ -420,8 +388,8 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
         box(33,126,103,19,3,ink);box(35,128,99,15,2,'#4a3a8a');
         for(const x of [43,126])dotStar(x,135,3,sun);
         dotStar(33,42,3,'#fff');dotStar(135,89,3,butter);
-        item(g,'coin',157,45+round(2*sin(t*2)),2);
-        item(g,'coin',304,112+round(2*cos(t*3)));
+        item(g,'coin',165,26+round(2*sin(t*2)));
+        item(g,'coin',295,150+round(2*cos(t*3)));
       }else{
         banner('GAME',84,36,3,butter);banner('OVER',84,60,3,pink);
         box(24,87,121,59,2,'#211b50');span(28,87,113,'#7a549b');span(28,145,113,'#654488');
@@ -521,22 +489,8 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
     }
     function jetSprite(y,t){
       const s=game;
-      const flame=s.boost?7:3+round(3*s.jetTime/.32);
-      g.save();
-      g.translate(birdX,y);
-      if(scene!=='crash'){
-        for(const x of [-10,-6]){
-          line(g,x,4,x-flame,5+round(flame/2),2,s.boost?pink:'#ff8b38');
-          line(g,x,4,x-round(flame*.6),5+round(flame*.3),1,butter);
-        }
-      }
-      stamp(performer,-12,-12);
-      for(const x of [-4,1]){
-        rect(x,9,3,3,ink);
-        span(x,11,3,'#72c8df');
-      }
-      if(scene==='crash')dotStar(1,-12,2,sun);
-      g.restore();
+      actor('flight',t,birdX-2,y,{small:true,loss:scene==='crash',thrust:s.jetTime>.12||s.boost>0,
+        tilt:reduced?0:clamp(round(s.vy/75),-1,1)});
     }
     function gameFrame(){
       const s=game,t=s.clock,ready=scene==='ready'||(scene==='paused'&&frozen==='ready');

@@ -373,6 +373,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     }
     const amount=dt*68*(1+.12*s.perks.speed)/Math.max(1,Math.hypot(x,y));
     s.moving=!!(x||y);if(x)s.face=Math.sign(x);
+    s.view=Math.abs(y)>Math.abs(x)?(y<0?3:1):0; // side, front, or back animation
     if(s.moving)s.walk+=dt*12;
     s.x=clamp(s.x+amount*x,12,316);s.y=clamp(s.y+amount*y,39,174);
   }
@@ -458,7 +459,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   const directions=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD'];
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,tile,stamp,portrait,performer}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,actor}=pixels(screen,reduced);
     const red='#ed3776',slate='#514c79',hairDeep='#223664',white='#f5f6fa';
 
     const big={
@@ -488,7 +489,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       g.clearRect(0,0,W,H);
       logo('ECHO',39,['#ffffff','#fff9e7','#ffe9b1','#f5ae60']);
       logo('RUSH',78,['#e5fff7','#96ffe0','#47e7dc','#268cb5']);
-      c.drawImage(screen,0,0);
+      c.drawImage(screen,0,0,W,H);
       const bmp=c.getImageData(0,0,W,H);
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
@@ -535,40 +536,9 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         if(j%3===0)dotStar(x,y,2,palette[j%4]);else rect(x,y,2,3,palette[j%4]);
       }
     }
-    const vocalist=portrait();
-    const microphone=tile([
-      '...kkkkk......',
-      '..kvssvvk.....',
-      '.kvswsvvnk....',
-      '.kswsnvnnk....',
-      '.kvsvnvnnk....',
-      '.knvnvndnk....',
-      '..knnnddk.....',
-      '...kkddk......',
-      '....ktttk.....',
-      '.....kvndk....',
-      '.....kvndk....',
-      '......kvndk...',
-      '......kvndk...',
-      '.......kvndk..',
-      '.......kffhk..',
-      '.......kffhk..',
-      '........kvndk.',
-      '.........kddk.',
-      '..........kk..',
-    ]);
     function singer(t,lose){
-      const lift=reduced||lose?0:round(1.5*sin(t*5.4));
-      oval(243,181,59,4,'#190f37');
-      g.save();
-      g.translate(180,50+lift);
-      g.scale(2,2);
-      vocalist(t,lose);
-      stamp(microphone,17,35);
-      if(!lose&&!reduced&&sin(5.4*t)>.15){
-        rect(31,28,2,2,'#e6837e');
-      }
-      g.restore();
+      oval(244,181,39,4,'#190f37');
+      actor('sing',t,239,109,{loss:lose,win:scene==='finish'&&!lose});
     }
     function titleWorld(t,finish){
       concert(t);
@@ -727,18 +697,13 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       }
     }
     function singerSprite(s,t){
-      const x=round(s.x),y=round(s.y),step=s.moving&&!reduced?round(sin(s.walk)*1.5):0;
+      const x=round(s.x),y=round(s.y);
       oval(x,y+11,11,2,'#0a091dba');
       if(s.perks.guard&&s.guard<=0){oval(x,y,15,15,'#33e8cf28');arc(x,y,15,aqua)}
       if(s.inv>0){arc(x,y,13,'#fff1b9');if(s.shake>0)g.globalAlpha=.63}
-      g.save();g.translate(x,y);g.scale(s.face,1);
-      for(const side of [-1,1]){
-        rect(side*3-2,7,3,5+step*side,ink);
-        span(side*3-2,11+step*side,3,'#72c8df');
-      }
-      stamp(performer,-12,step?-13:-12);
-      line(g,4,6,6,2,1,ink);rect(5,1,3,3,ink);rect(6,1,1,2,white);
-      g.restore();g.globalAlpha=1;
+      actor('running',s.moving?s.walk/6:t,x,y,{small:true,mirror:s.face>0,moving:s.moving,
+        dir:s.moving?s.view:1,loss:s.shake>0});
+      g.globalAlpha=1;
     }
     function drawDrop(a,t){
       const x=round(a.x),y=round(a.y);

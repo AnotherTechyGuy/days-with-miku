@@ -1,5 +1,6 @@
 // Classic scripts also power the file:// versions without a build or a local server.
 import './arcade.js';
+import './characters.js';
 import './leek-loop.js';
 import './beat-wing.js';
 import './echo-rush.js';

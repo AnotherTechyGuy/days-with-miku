@@ -67,9 +67,12 @@ globalThis.mikuArcade = (() => {
     return canvas;
   }
 
+  // A 16-unit cell can now display a 48-pixel character. Physics, pointer input and HUD stay at 328 × 212.
+  const scale=3;
   function pixels(screen,reduced) {
     const g=screen.getContext('2d',{alpha:false});
     g.imageSmoothingEnabled=false;
+    g.scale(scale,scale);
     const W=328,H=212, ink='#100e30', aqua='#75ffe1', butter='#fff4cb', pink='#ff76a7',sun='#ffdc66';
     const round=Math.round;
     function rect(x,y,w,h,color,c=g){c.fillStyle=color;c.fillRect(round(x),round(y),round(w),round(h))}
@@ -129,154 +132,14 @@ globalThis.mikuArcade = (() => {
         for(let k=0;k+1<hits.length;k+=2)rect(hits[k],j,Math.max(1,round(hits[k+1])-round(hits[k])),1,col,c);
       }
     }
-    // The supplied reference is a 64 by 64 sprite on a 96-cell white sheet.
-    // Keep the eye glints and blouse white. Only '.' is transparent.
-    const colors = {
-      k:'#161831', d:'#334050', n:'#4f6a7d', v:'#7e9bab', s:'#cfd8df', w:'#ffffff',
-      b:'#3e808c', t:'#72c8df', i:'#d4f9ff', f:'#ffeee0', h:'#fed8c5', p:'#e6837e',
-      l:'#3fb231', r:'#c94143', y:'#ffe78a', o:'#ff955b',
-    };
-    function tile(rows) {
-      const sheet=document.createElement('canvas');
-      sheet.width=Math.max(...rows.map(row=>row.length));
-      sheet.height=rows.length;
-      sprite(sheet.getContext('2d'),rows,colors);
-      return sheet;
-    }
-    function stamp(sheet,x,y,scale=1){
-      g.drawImage(sheet,x,y,sheet.width*scale,sheet.height*scale);
-    }
-
-    // The title and results share one sprite. The flight and concert poses
-    // swap just the ten rows where the leek crosses the hands and skirt.
-    function portrait(holdingLeek=false) {
-      const rows=[
-        '.....................kk....................kk...................',
-        '................kkk.kkrkk....kkkkkkkk....kkrkk.kkkk.............',
-        '...............kbbbkkrkkk.kkkttttttttkkkkkkkrkkbbbbkk...........',
-        '..............ktttkkkrkkkkttttttttttttttkkkkrkkkttttbk..........',
-        '.............ktttbkkrkkkitttbttttttttttttikkkrkkbttttik.........',
-        '............kttttkkrkkkitttbttttttttttttttikkkrkkttttik.........',
-        '............ktttkkrkkkittttbtttttttttttttttikkrkkkttttik........',
-        '...........kitttkkrkkitttttbtttttttttttttttiikkrkkttttik........',
-        '...........kittkkrkkiittttbttttttttiittiiiiiiikrkkkttttik.......',
-        '...........ktttkrkkkiiiiitbttttttttttttttttttikkrkkttttik.......',
-        '..........kitttkrkkiitttttbtttttttttttttttttttikrkkttttik.......',
-        '..........kitttbkkkittttttbttttttttbtttttttttttkkrbtttttik......',
-        '..........kitttbkkitttttttbttttttttbttttttttttttkkbtttttik......',
-        '.........kitttbbbkitttttttbttttttttbbtttttttttttkkbtttttik......',
-        '.........kitttbbbkittttttbhtttttttthbbttttttttttkkbbtttttk......',
-        '.........kitttbbkktttttttbhtttttttthhhbttttttttttkbbtttttik.....',
-        '........kittttbbkkttttttbhfhtttttttffhhbtttttttttkbbtttttik.....',
-        '........kittttbbkttttttbhffftttttttffffhbttttttttkbbtttttik.....',
-        '........kittttbbktttttbkkkkffttttttffkkkkkbtttttttkbtttttik.....',
-        '.......kitttttbkkttttbkkkbbkfftttttfkkbbkkkbttttttkbttttttk.....',
-        '.......kitttttbkktttbbkkbdddkffttttkbddddkkbbtttttkbtttttttk....',
-        '.......kitttttbkkttbbbksddsdffffffffddsddskbbbttttkbtttttttk....',
-        '.......kttttttbkktkbtbkwddwdffffffffddwddwkbtbbbttkbtttttttk....',
-        '......ktttttttdbkkkttbpwttttfffffffftttttwpbtttkkkkttttttttk....',
-        '......ktttttttdbkkkttbphhttffffffffffttthhpbtttkbbdttttttttk....',
-        '......ktttttttdbbkkttbphhhhfffffffffffhhhhbtttkkbbdttttttttk....',
-        '.....kttttttttdbbkktttbhhhfffffffffffffhhhbtttkkbbdtttttttttk...',
-        '.....kttttttttdbbk.kttbpffffffpffpfffffffpbttk.kbbdtttttttttk...',
-        '.....kttttttttdbbk.kttbkpffffffppfffffffkktttk.kbbdtttttttttk...',
-        '.....kttttttttdbbk..kttkkkpfffffffffffkk.kttk..kbbdtttttttttk...',
-        '....kttttttttdbbk....kkk..kkkffffffpkk...kkk...kbbdtttttttttk...',
-        '....kttttttttdbbk............kkpppnk...........kbbdtttttttttk...',
-        '....kttttttttdbbk...........kknppnssk..........kbbdtttttttttk...',
-        '...kittttttttdbbk..........knnwnnwwnskk........kbbdtttttttttik..',
-        '...kittttttttdbbk.........kfnwvttnnwvfwk........kbdtttttttttik..',
-        '...kittttttttdbk..........kfvwttbwwvffwk........kbdtttttttttik..',
-        '..kitttttttttdbk.........kfvwwbbwwvfffwk........kbdtttttttttik..',
-        '..kitttttttttdbk.........kfvwwttwwnfffwk........kbdtttttttttik..',
-        '..kitttttttttdbk........kffnwtttwnfffwk.........kbdtttttttttik..',
-        '.kiitttttttttdk.........kffnwtttwnfffwk.........kbdtttttttttiik.',
-        '.kiitttttttttdk.........kbkwwttwkbbbtk...........kdttttttttiiik.',
-        '.kiiittttttttdk........kttkwtttwktttik...........kdtttttttiiiik.',
-        '.kitiitttttttk.........knnkstttknnnnvk...........kdttttttiittik.',
-        'kittttiitttttk........knnnkttttknnnnvkk...........kttttiittttik.',
-        'kitttttttttttk........knnnktttknnnnvksk...........ktttttttttttik',
-        'kitbtttttttttk.......kvnnnktttknnnnvkswk..........ktttttttttttik',
-        'kitbttttttttttk......kvnnnnktknnnnnvkswwk.........ktttttttttttik',
-        'kttbttttttttttk.....kvnnnnnkknnnnnnvkwwkvk........kttttttttttttk',
-        'kttbttttttttttk.....kvnnnnnkknnnnnnvkkknnvk......ktttttttttbtttk',
-        'kttbttttttttttk.....kvnnnttkkttnnnnvkknnnvvk.....ktttttttttbtttk',
-        'kttbttttttttttk...kkkitttkkkkkkttttikkkkknvk.....ktttttttttbtttk',
-        'kttkttttttttttkkkklwwkkkkffkwkfkkkkkwwwwwkkk.....ktttttttttbttk.',
-        'kttkbtttttttkkklllltsssskffkskfffksssssswwwwkk...kttttttttbkttk.',
-        '.kttkbtttkkklllllllbkkkkkkkkkkkkkkkkkkkkksssssk.ktttttttttbkttk.',
-        '.kttkkbkkllllllbllkkktnnknnnnnknnnnknnttkkkkssk.kttttttttbkktk..',
-        '..ktk.kkllllllkkllk..kttktnnnnknnntkttkk....kk..ktttttttbk.ktk..',
-        '..ktk..klllllktklbk...kkkkttttktttkkkk.........ktttttttkk.ktk...',
-        '...ktk..kllbkkkklk.....kffkkkkkkkkffk..........kkkkkkkk..ktk....',
-        '....kkk..kbk...kbk.....kfffk....kfffk...................kkk.....',
-        '..........kk...kkk.....kkkk.....kkkkk...........................',
-        '.......................kkkk......kkkk...........................',
-        '.......................kkkk......kkkk...........................',
-        '.......................kkkk......kkkk...........................',
-        '.......................kkkk......kkkk...........................',
-      ];
-      if(!holdingLeek)rows.splice(50,10,
-        'kttbttttttttttk.....kitttkkkkkkttttikkkkknvk.....ktttttttttbtttk',
-        'kttkttttttttttk......kkkffkkfffkkkkvnnnnvk.......ktttttttttbttk.',
-        'kttkbtttttttkk.......knkkknkkknnnknnttk..........kttttttttbkttk.',
-        '.kttkbtttkkk........knnnknnnnnknnnnknnttk.......ktttttttttbkttk.',
-        '.kttkkbkk...........ktnnknnnnnknnnnknnttk.......kttttttttbkktk..',
-        '..ktk.kk.............kttktnnnnknnntkttkk........ktttttttbk.ktk..',
-        '..ktk.................kkkkttttktttkkkk.........ktttttttkk.ktk...',
-        '...ktk.................kffkkkkkkkkffk..........kkkkkkkk..ktk....',
-        '....kkk................kfffk....kfffk...................kkk.....',
-        '.......................kkkk.....kkkkk...........................',
-      );
-      const pose=tile(rows);
-      const closedLeft=tile([
-        'bffffff','kffffff','kffffff','kkfffff','kfkkkkf','phfffff','phhffff',
-      ]);
-      const closedRight=tile([
-        'fffffffb','fffffffk','fffffffk','ffffffkk','ffkkkkfk','ffffffhp','fffffhhp',
-      ]);
-      return (t,eyesClosed=false)=>{
-        stamp(pose,0,0);
-        if(eyesClosed || (!reduced && t%4.6>4.45)){
-          stamp(closedLeft,22,18);
-          stamp(closedRight,35,18);
-        }
-      };
-    }
-
-    // Redrawn at gameplay scale. The title's thin outline would disappear if
-    // shrunk to this size. Change only the boots when walking or hovering.
-    const performer=tile([
-      '......kk.kkkkkk.kk......',
-      '....kkrkkitttttkkrkk....',
-      '...ktrkittittttttkrtk...',
-      '..kitkttttttttttttktik..',
-      '..ktkkttttbttbttttkktk..',
-      '.kitkttttfttttfttttkitk.',
-      '.ktbkttkfffttfffkttkbtk.',
-      '.ktbktkkkffttffkkktkbtk.',
-      '.ktbktkvdffffffdvktkbtk.',
-      'kitb.kkwtfffffftwkk.btik',
-      'kttb.kbfhffffffhfbk.bttk',
-      'kttb..kkfffppfffkk..bttk',
-      'kttb....kkffffkk....bttk',
-      'kttb......kwwk......bttk',
-      'ktib.....kwttwk.....bitk',
-      'kttk....kfwtwwfk....kttk',
-      'kttk....knttwnnk....kttk',
-      'ktbk...knnttnnnnk...kbtk',
-      'ktk....ktkkkkkktk....ktk',
-      '.k.....kntnnnntnk.....k.',
-      '.......ktttkktttk.......',
-      '........kkk..kkk........',
-    ]);
-    return {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,tile,stamp,portrait,performer};
+    const actor=globalThis.mikuArcade.characters(g,reduced,scale);
+    return {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,actor};
   }
 
   function create(id, {root, random = Math.random, bestScore = 0, herScore, volume = () => 1} = {}) {
     const def = games.get(id);
     const screen = root ? root.querySelector('.ll-art') : globalThis.document?.createElement('canvas');
-    if (screen) { screen.width = 328; screen.height = 212; }
+    if (screen) { screen.width = 328*scale; screen.height = 212*scale; }
     const reduced = globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches ?? false;
     const $ = selector => root?.querySelector(selector);
     const all = selector => root ? Array.from(root.querySelectorAll(selector)) : [];
