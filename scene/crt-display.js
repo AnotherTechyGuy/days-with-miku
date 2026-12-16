@@ -1,0 +1,298 @@
+// Radio and arcade menus in CRT coordinates. Register clickable regions while
+// drawing, so the visual layout and pointer targets always move together.
+import { crtArt, mint, pink, ice, white, gold, dim, lineColor } from './crt-art.js';
+
+export const rows = 7;
+const pad = n => String(n).padStart(2, '0');
+const latin = '"Press Start 2P", monospace';
+const pixel = '"Fusion Pixel", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+// Prefer word boundaries, then balance both lines for unspaced titles.
+// Measure actual glyphs and avoid splitting surrogate pairs.
+export function titleLines(title, width, measure) {
+  if (measure(title) <= width) return [title];
+  const chars = Array.from(title);
+  let best,
+    cost = Infinity;
+  for (let i = 1; i < chars.length; i++) {
+    const left = chars.slice(0, i).join('').trimEnd();
+    const right = chars.slice(i).join('').trimStart();
+    const a = measure(left),
+      b = measure(right);
+    if (a > width) break;
+    if (!left || !right) continue;
+    const penalty = b > width ? width : /\s/.test(chars[i]) ? 0 : width / 2;
+    if (Math.max(a, b) + penalty < cost) {
+      cost = Math.max(a, b) + penalty;
+      best = [left, right];
+    }
+  }
+  return best ?? [title];
+}
+
+export function createCrtDisplay(c) {
+  const { box, cut, rule, star, gradient, icon, portrait, sleeve, record } = crtArt(c);
+  const zones = [];
+  function zone(x, y, w, h, target) {
+    zones.push({ x, y, w, h, target });
+  }
+  function hit(x, y) {
+    return zones.find(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)?.target;
+  }
+
+  function text(s, x, y, size = 12, color = white, align = 'left', limit = Infinity, font = pixel) {
+    c.font = size + 'px ' + font;
+    c.textAlign = align;
+    c.textBaseline = 'middle';
+    c.fillStyle = color;
+    if (Number.isFinite(limit) && c.measureText(s).width > limit) {
+      const chars = Array.from(s);
+      let lo = 0, hi = chars.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (c.measureText(chars.slice(0, mid).join('') + '…').width <= limit) lo = mid;
+        else hi = mid - 1;
+      }
+      s = chars.slice(0, lo).join('') + '…';
+    }
+    c.fillText(s, x, y);
+  }
+  function eng(s, x, y, size = 8, color = ice, align = 'left') {
+    text(s, x, y, size, color, align, Infinity, latin);
+  }
+  function name(title, x, y, w, size, min, align = 'left') {
+    const measure = s => c.measureText(s).width;
+    c.font = size + 'px ' + pixel;
+    while (size > min && measure(title) > w) c.font = --size + 'px ' + pixel;
+    const lines = titleLines(title, w, measure);
+    lines.forEach((line, i) => text(line, x, y + (i - (lines.length - 1) / 2) * (size + 3), size, white, align, w));
+  }
+  function jacket(x, y, n, index) {
+    sleeve(x, y, n, index);
+    const number = pad(index + 1);
+    eng('MOONGATE', x + n * 0.062, y + n * 0.885, n * 0.061, '#c2c5c6');
+    eng((number.length < 4 ? '/ ' : '') + number, x + n * 0.93, y + n * 0.885, n * 0.055, '#c4aa9c', 'right');
+  }
+  // Logarithmic bands from the speaker analyser, sampled without another audio graph.
+  function spectrum(x, y, w, bars, levels, bins) {
+    const step = w / bars,
+      end = Math.min(256, bins?.length ?? 0);
+    for (let i = 0; i < bars; i++) {
+      const from = Math.floor(end ** (i / bars)),
+        to = Math.ceil(end ** ((i + 1) / bars));
+      let sum = 0;
+      for (let k = from; k < to; k++) sum += bins[k];
+      const h = end ? Math.max(1, Math.round((levels * sum) / (to - from) / 255)) : 1;
+      for (let k = 0; k < h; k++)
+        box(
+          x + Math.round(i * step),
+          y - k * 3.35,
+          Math.max(1, Math.floor(step) - 1),
+          2.4,
+          k === h - 1 && h > levels * 0.65 ? '#afc3bb' : k < 4 ? '#52797c' : '#78a29c'
+        );
+    }
+  }
+  function artist(s, x, y, max, align = 'left') {
+    if (!s) return;
+    if (/^[A-Z0-9 ]+$/.test(s) && s.length * 8 <= max) eng(s, x, y, 8, '#adb3bc', align);
+    else text(s, x, y, 11, '#adb3bc', align, max);
+  }
+  function cover({ tracks, index, playing, unavailable }, bins, elapsed) {
+    const bg = c.createRadialGradient(172, 132, 26, 172, 142, 252);
+    bg.addColorStop(0, '#263344');
+    bg.addColorStop(0.74, '#172233');
+    bg.addColorStop(1, '#101927');
+    box(0, 0, 384, 288, bg);
+    const track = tracks[index];
+    if (!track) {
+      eng('MOONGATE FM', 192, 121, 13, mint, 'center');
+      text(unavailable ? '音乐文件夹暂时无法读取' : '音乐文件夹里还没有歌', 192, 158, 14, dim, 'center');
+      return;
+    }
+    record(136, 144, 69, elapsed);
+    jacket(19, 64, 160, index);
+    icon(playing ? 'music' : 'pause', 218, 77, '#8bb5ad', 1.15);
+    eng(playing ? 'STEREO' : 'PAUSED', 235, 83, 7.7, '#8bb5ad');
+    const count = pad(index + 1) + ' / ' + pad(tracks.length);
+    if (count.length <= 12) eng(count, 363, 83, Math.min(7, 79 / count.length), '#9daabb', 'right');
+    name(track.title, 218, track.artist ? 121 : 134, 147, 27, 19);
+    artist(track.artist, 218, 155, 147);
+    spectrum(218, 208, 147, 21, 13, playing ? bins : null);
+  }
+  function header(games, hover) {
+    gradient(0, 0, 384, 288, ['#1b2738', '#172334', '#101a2b']);
+    if (games) {
+      icon('pad', 19, 16, mint, 1.65);
+      eng('MIKU', 48, 24, 11, white);
+      eng('ARCADE', 99, 24, 11, mint);
+    } else {
+      icon('music', 19, 16, mint, 1.7);
+      eng('MOONGATE', 43, 24, 11, white);
+      eng('FM', 139, 24, 11, mint);
+    }
+    rule(18, 41, 348, lineColor);
+    for (const [tab, label, symbol, x, on] of [
+      ['radio', '歌单', 'list', 233, !games],
+      ['games', '游戏', 'pad', 302, games],
+    ]) {
+      const color = on ? mint : hover?.tab === tab ? white : dim;
+      if (on) {
+        cut(x, 11, 63, 25, 3, '#263d43');
+        box(x + 4, 40, 55, 2, mint);
+      }
+      icon(symbol, x + (tab === 'games' ? 7 : 10), 19, color);
+      text(label, x + 39, 23, 12, color, 'center');
+      zone(x - 1, 8, 65, 35, { tab });
+    }
+  }
+  function playlist({ tracks, index, playing, unavailable }, scroll, hover, bins) {
+    const current = tracks[index];
+    if (!current) {
+      text(unavailable ? '音乐文件夹暂时无法读取' : '音乐文件夹里还没有歌', 192, 136, 16, white, 'center');
+      text('可在设置里更换音乐文件夹', 192, 164, 12, dim, 'center');
+      return;
+    }
+    jacket(18, 76, 125, index);
+    name(current.title, 80, 222, 124, 15, 12, 'center');
+    artist(current.artist, 80, 244, 126, 'center');
+    zone(16, 70, 134, 181, { action: 'toggle' });
+    box(156, 63, 1, 196, lineColor);
+    for (let j = 0; j < rows && scroll + j < tracks.length; j++) {
+      const i = scroll + j,
+        y = 73 + j * 29,
+        on = index === i,
+        over = hover?.track === i;
+      if (on || over) cut(165, y - 11, 190, 24, 2, on ? '#233e44' : '#293747');
+      if (on) {
+        box(165, y - 10, 2, 22, mint);
+        spectrum(172, y + 5, 15, 5, 5, playing ? bins : null);
+        icon(playing ? 'play' : 'pause', 342, y - 3, mint);
+      } else eng(pad(i + 1), 180, y + 1, Math.min(7, 26 / String(i + 1).length), dim, 'center');
+      text(tracks[i].title, 197, y, 12, on ? mint : over ? white : '#d4d8da', 'left', on ? 139 : 155);
+      zone(165, y - 13, 192, 27, { track: i });
+    }
+    if (tracks.length > rows) {
+      const h = Math.max(12, Math.round((198 * rows) / tracks.length));
+      box(365, 62, 2, 198, '#364456');
+      cut(364, 62 + (scroll / (tracks.length - rows)) * (198 - h), 4, h, 1, '#758c9e');
+      zone(358, 61, 16, 199, { action: 'scroll' });
+    }
+  }
+  function prompt(key, label, x, hot = false) {
+    const arrows = key === 'LR',
+      w = arrows ? 22 : Math.max(15, 6 * key.length + 8),
+      color = hot ? mint : '#bfd0e1';
+    cut(x, 254, w, 14, 2, color);
+    cut(x + 1, 255, w - 2, 12, 1, hot ? '#123740' : '#171933');
+    if (arrows) {
+      icon('left', x + 4, 258, color);
+      icon('right', x + 13, 258, color);
+    } else eng(key, x + w / 2, 261.5, 6, color, 'center');
+    text(label, x + w + 5, 261, 12, hot ? mint : '#d7dbed');
+  }
+  function score(row, x, y, maxSize, color, width = 120) {
+    const value = row ? String(row.score).padStart(5, '0') : '-----';
+    eng(value, x, y, Math.min(maxSize, width / value.length), row ? color : dim, 'center');
+  }
+  function arcade(games, picked, hover) {
+    for (const [i, game] of games.entries()) {
+      const on = picked === i,
+        x = 21 + i * 118,
+        y = on ? 58 : 62,
+        w = 106,
+        h = 91;
+      cut(x - 2, y - 2, w + 4, h + 4, 4, on ? mint : '#62668b');
+      box(x, y, w, h, '#0b0d21');
+      portrait(i, x + 1, y + 1, w - 2, h - 2, game.portrait);
+      if (!on) box(x, y, w, h, '#15173328');
+      if (on) {
+        for (let j = 0; j < 4; j++) {
+          const sx = j % 2 ? -1 : 1,
+            sy = j >= 2 ? -1 : 1,
+            ox = x + (sx === 1 ? -6 : w + 5),
+            oy = y + (sy === 1 ? -6 : h + 5);
+          box(ox, oy, 10 * sx, 2 * sy, mint);
+          box(ox, oy, 2 * sx, 10 * sy, mint);
+        }
+        icon('play', x + w / 2 - game.name.length * 7 - 12, 167, mint, 1.3);
+      }
+      text(game.name, x + w / 2 + (on ? 4 : 0), 171, 14, on ? mint : '#e4dfeb', 'center');
+      zone(x - 5, 49, 116, 132, { game: i });
+    }
+    const { you, her } = games[picked];
+    star(21, 189, 2, '#656386');
+    rule(29, 189, 326);
+    star(363, 189, 2, '#656386');
+    for (const [row, other, label, x, color] of [
+      [you[0], her[0], 'YOU', 104, mint],
+      [her[0], you[0], 'MIKU', 280, pink],
+    ]) {
+      const leader = row && other && row.score > other.score;
+      eng(label, x, 204, 8, color, 'center');
+      if (leader) icon('crown', x - 34, 199, gold, 1.1);
+      score(row, x, 225, 17, leader ? gold : ice);
+    }
+    cut(172, 208, 40, 15, 5, '#292348');
+    eng('VS', 192, 216, 10, '#fff4c5', 'center');
+    rule(18, 243, 348);
+    prompt('LR', '选择', 21, hover?.action === 'prev' || hover?.action === 'next');
+    prompt('ENTER', '开始游戏', 140, true);
+    prompt('R', '排行榜', 301, hover?.action === 'rank');
+    zone(15, 245, 17, 32, { action: 'prev' });
+    zone(32, 245, 49, 32, { action: 'next' });
+    zone(126, 245, 120, 32, { game: picked });
+    zone(265, 245, 104, 32, { action: 'rank' });
+    zone(24, 188, 338, 52, { action: 'rank' });
+  }
+  function leaderboard(game, hover) {
+    icon('cup', 23, 55, gold, 1.55);
+    text(game.name + ' · 排行榜', 50, 63, 15);
+    icon('left', 302, 59, hover?.action === 'prev' ? mint : dim, 1.4);
+    icon('right', 342, 59, hover?.action === 'next' ? mint : dim, 1.4);
+    zone(283, 46, 40, 32, { action: 'prev' });
+    zone(323, 46, 44, 32, { action: 'next' });
+    eng('RANK', 55, 88, 8, dim, 'center');
+    eng('YOU', 164, 88, 9, mint, 'center');
+    eng('MIKU', 292, 88, 9, pink, 'center');
+    const floors = game.you.some(s => s.floor) || game.her.some(s => s.floor);
+    for (let i = 0; i < 5; i++) {
+      const y = 111 + i * 27;
+      if (i === 0) cut(20, y - 13, 344, 24, 3, '#2a2639');
+      else if (i % 2 === 0) box(20, y - 12, 344, 24, '#141b30');
+      if (i === 0) icon('crown', 47, y - 7, gold, 1.4);
+      else eng(pad(i + 1), 55, y, 9, dim, 'center');
+      for (const [row, x, approx] of [
+        [game.you[i], 164, ''],
+        [game.her[i], 292, '约'],
+      ]) {
+        score(row, x - (floors ? 18 : 0), y, 12, i === 0 ? gold : white, 74);
+        if (row?.floor) text(approx + row.floor + '层', x + 41, y, 11, dim, 'center', 43);
+      }
+    }
+    rule(18, 243, 348);
+    prompt('LR', '切换游戏', 24);
+    prompt('ESC', '返回', 302, true);
+    zone(14, 244, 21, 35, { action: 'prev' });
+    zone(35, 244, 89, 35, { action: 'next' });
+    zone(267, 244, 101, 35, { action: 'rank' });
+  }
+  return {
+    hit,
+    exitHint() {
+      icon('left', 17, 7, mint);
+      text('返回游戏列表', 29, 10, 10, white);
+      eng('ESC', 339, 11, 7, dim);
+    },
+    cover,
+    menu(state, tab, scroll, picked, ranking, hover, bins) {
+      zones.length = 0;
+      header(tab === 'games', hover);
+      if (tab === 'radio') playlist(state, scroll, hover, bins);
+      else if (state.games[picked]) {
+        if (ranking) leaderboard(state.games[picked], hover);
+        else arcade(state.games, picked, hover);
+      }
+    },
+  };
+}

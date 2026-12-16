@@ -86,7 +86,12 @@ async function start() {
   chat.setEnabled(false, '正在读取模型设置…');
   music = createMusic({ desktop, api, onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
   // The desk speaker in the room follows the music.
-  setInterval(() => { if (!stage || paused) return; const { loud, beat } = music.level(); stage.speaker(loud, beat); }, 50);
+  setInterval(() => {
+    if (!stage || paused) return;
+    const { loud, beat, bins, elapsed } = music.level();
+    stage.speaker(loud, beat);
+    if (bins && visibility.mode === 'visible') crt?.sample(bins, elapsed);
+  }, 50);
   const annotate = createAnnotator({ chat, desktop });
   let focus = null;
   const idle = focusIdle(store), activityListeners = new Set();
@@ -197,7 +202,13 @@ async function start() {
 
   // ---- arcade: the CRT's games and both players' boards ----
   let board = { games: [] };
-  const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help,
+  const portraits = games.map(def => {
+    const image = new Image();
+    image.onload = () => crt?.update({ games: boardRows() });
+    image.src = new URL('../games/art/' + def.id + '-portrait.png', import.meta.url).href;
+    return image;
+  });
+  const boardRows = () => games.map((def, i) => ({ id: def.id, name: def.name, portrait: portraits[i],
     ...(board.games.find(item => item.id === def.id) ?? { you: [], her: [] }) }));
   function receiveBoard(next) { if (next?.games) board = next; crt?.update({ games: boardRows() }); }
   const { submit, refresh: refreshBoard } = arcadeSync({
@@ -239,17 +250,35 @@ async function start() {
     if (target.key) { crt.key(target.key, true); crt.key(target.key, false); return; }
     sounds.play('click');
     if (target.tab) { crt.show(target.tab); if (target.tab === 'games') void refreshBoard(); }
-    else if (target.track !== undefined) void music.play(target.track);
+    else if (target.track !== undefined) {
+      if (target.track === music.state().index) music.toggle();
+      else void music.play(target.track);
+    } else if (target.action === 'toggle') music.toggle();
+    else if (target.action) crt.control(target.action);
+    else if (target.scroll !== undefined) crt.scrollTo(target.scroll);
     else if (target.game !== undefined) crt.play(games[target.game]);
   }
   $('stage').addEventListener('wheel', event => { if (shot === 'crt') crt.scroll(Math.sign(event.deltaY)); });
   // A game on the CRT takes the keyboard while it runs; Escape ends it without a score.
+  // Windows may deliver the matching keyup to a different window.
+  window.addEventListener('blur', () => crt?.releaseKeys());
   const typingTarget = event => event.target.closest?.('input, textarea, select, [contenteditable]');
-  for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
-    if (!crt?.playing() || shot !== 'crt' || typingTarget(event) || document.querySelector('dialog[open]')) return;
+  document.addEventListener('keyup', event => crt?.key(event.code, false), true);
+  document.addEventListener('keydown', event => {
+    if (!crt || shot !== 'crt' || typingTarget(event) || document.querySelector('dialog[open], :popover-open, .cm.open') ||
+        nav.current() || document.body.classList.contains('ui-hidden')) return;
+    if (!crt.playing()) {
+      if (document.querySelector('.focus-panel:not([hidden])') || event.altKey || event.ctrlKey || event.metaKey ||
+          (event.target.closest?.('button') && ['Enter','Space'].includes(event.code))) return;
+      const target = crt.menuKey(event.code);
+      if (!target) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!event.repeat || event.code.startsWith('Arrow')) select(target);
+      return;
+    }
     event.preventDefault(); event.stopImmediatePropagation();
-    if (event.code === 'Escape') { if (type === 'keydown') crt.quit(); return; }
-    crt.key(event.code, type === 'keydown');
+    if (event.code === 'Escape') crt.quit();
+    else crt.key(event.code, true);
   }, true);
 
   // ---- interface sounds: buttons click, switches flip; panels, the CRT and messages sound above ----
@@ -340,6 +369,7 @@ async function start() {
       return;
     }
     if (mode !== 'visible') {
+      crt.releaseKeys();
       pointer?.clear();
       director.returned(0);
     }
@@ -443,7 +473,7 @@ async function start() {
       localStorage.setItem('miku-opening-day', opening.day);
       if (nextGreeting) localStorage.setItem('miku-introduced', nextGreeting);
     } catch (error) {
-      stage?.dispose(); stage = crt = undefined;
+      crt?.dispose(); stage?.dispose(); stage = crt = undefined;
       curtain.dismiss();
       document.body.classList.remove('opening');
       $('ui').inert = false;

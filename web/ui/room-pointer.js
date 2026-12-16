@@ -118,7 +118,8 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, selec
     if (kind === 'radio') { stage.crtFeedback(false, false, true); openCrt(); }
     else if (kind === 'head') { director.touch(stage, Date.now()); update(); }
     else if (kind && typeof pressed === 'object' && kind.tab === pressed.tab &&
-      kind.track === pressed.track && kind.game === pressed.game && kind.key === pressed.key && !kind.glass) select(kind);
+      kind.track === pressed.track && kind.game === pressed.game && kind.key === pressed.key &&
+      kind.action === pressed.action && kind.scroll === pressed.scroll && !kind.glass) select(kind);
   });
   room.addEventListener('pointerleave', () => clear(false));
   room.addEventListener('pointercancel', clear);

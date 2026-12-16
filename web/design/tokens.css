@@ -1,5 +1,15 @@
 /* Desktop interface, calibrated at 2560 × 1440 CSS px. */
 @font-face {
+  font-family: "Fusion Pixel";
+  src: url("../fonts/fusion-pixel-sc.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Press Start 2P";
+  src: url("../fonts/press-start-2p.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
   font-family: Xiaolai;
   src: url("../fonts/xiaolai-tour.woff2") format("woff2");
   font-weight: 400;

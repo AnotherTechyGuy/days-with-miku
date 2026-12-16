@@ -37,6 +37,8 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 | --- | --- | --- |
 | [Nous Research · Hermes Agent](https://github.com/NousResearch/hermes-agent/tree/f7e2898aaefc8f967dbf7345e3999a65672fe60e) | Skill 扫描、文本匹配及改编的复盘提示词 | [MIT](vendor/hermes-skills/LICENSE) · [源码范围与版本](vendor/hermes-skills/SOURCE.md) · [提示词版权说明](src/skills/prompt.ts) |
 | [Hugeicons Free](https://www.npmjs.com/package/@hugeicons/core-free-icons/v/4.5.0) | Stroke Rounded 图标 | [MIT](web/design/Hugeicons-LICENSE.txt) |
+| [Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font) | CRT 中日韩像素文字，12px 比例简体版 | [SIL OFL 1.1](web/fonts/FusionPixel-OFL.txt) |
+| [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) | CRT 英文与分数 | [SIL OFL 1.1](web/fonts/PressStart2P-OFL.txt) |
 | [Nunito](https://github.com/googlefonts/nunito) | 拉丁字形 | [SIL OFL 1.1](web/fonts/Nunito-OFL.txt) |
 | [小赖字体](https://github.com/lxgw/kose-font) | 导览手写标题，按使用字符提取子集 | [SIL OFL 1.1](web/fonts/Xiaolai-OFL.txt) |
 

@@ -235,8 +235,8 @@ export async function checkCompanionFlow(window, shotsDir) {
     await read("(async()=>{ const T=await import('three'); const obs=window.r2Obs={crt:[], notes:0, saver:null};"
       + " const fill=CanvasRenderingContext2D.prototype.fillText;"
       + " CanvasRenderingContext2D.prototype.fillText=function(t,...a){"
-      + " if(this.canvas.width===768&&this.canvas.height===576&&['MOONGATE  /  FM','电台'].includes(t))"
-      + " obs.crt.push({mode:t==='电台'?'list':'now',at:Date.now(),camera:window.mikuCheck.scene().camera});"
+      + " if(this.canvas.width===768&&this.canvas.height===576&&['STEREO','PAUSED','歌单'].includes(t))"
+      + " obs.crt.push({mode:t==='歌单'?'list':'now',at:Date.now(),camera:window.mikuCheck.scene().camera});"
       + " return fill.call(this,t,...a);};"
       + " const notes=new WeakMap(); const sprite=T.Sprite.prototype.onBeforeRender;"
       + " T.Sprite.prototype.onBeforeRender=function(...a){"
@@ -261,7 +261,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         }
       }
       assert.ok(at, '真实鼠标应能命中 CRT');
-      await until('document.querySelector("#hint.on")?.textContent.includes("电台")', 'CRT 悬停标签');
+      await until('document.querySelector("#hint.on")?.textContent.includes("歌单")', 'CRT 悬停标签');
       await wait(220);
       await shot('r2-17-before');
       input({ type:'mouseDown', ...at, button:'left', clickCount:1 });

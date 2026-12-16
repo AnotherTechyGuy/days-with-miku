@@ -6,7 +6,11 @@ import { icon } from './panel.js';
 export function trackFrom(file) {
   const name = file.replace(/\.[^.]+$/, '');
   const cut = name.indexOf(' - ');
-  return cut > 0 ? { file, artist: name.slice(0, cut).trim(), title: name.slice(cut + 3).trim() } : { file, artist: '', title: name };
+  if (cut <= 0) return { file, artist: '', title: name };
+  const artist = name.slice(0, cut).trim(), title = name.slice(cut + 3).trim();
+  // Keep the real filename for playback. Hide the album credit repeated in the title.
+  const short = /(?:^|,)STUDY WITH MIKU$/.test(artist) ? title.replace(/ - STUDY WITH MIKU ver\. -$/, '') : title;
+  return { file, artist, title: short || title || name };
 }
 
 export function createMusic({ desktop, api, onChange, onVolume }) {
@@ -39,7 +43,7 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     </span>
     <span class="bar"><i></i></span>`;
   const title = row.querySelector('.tt b'), artist = row.querySelector('.tt span');
-  const toggle = row.querySelector('.pp'), bar = row.querySelector('.bar i');
+  const toggleButton = row.querySelector('.pp'), bar = row.querySelector('.bar i');
   function render() {
     const track = tracks[index];
     row.hidden = !track;
@@ -47,8 +51,8 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     title.textContent = title.title = track.title;
     artist.textContent = artist.title = track.artist;
     artist.hidden = !track.artist;
-    toggle.setAttribute('aria-label', audio.paused ? '播放' : '暂停');
-    toggle.querySelector('use').setAttribute('href', audio.paused ? '#play' : '#pause');
+    toggleButton.setAttribute('aria-label', audio.paused ? '播放' : '暂停');
+    toggleButton.querySelector('use').setAttribute('href', audio.paused ? '#play' : '#pause');
     bar.style.width = (state().progress * 100).toFixed(2) + '%';
   }
   function update() {
@@ -73,6 +77,11 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     const playing = select((i + tracks.length) % tracks.length);
     update();
     return playing;
+  }
+  function toggle() {
+    if (index < 0) return;
+    wantsPlayback = audio.paused;
+    if (wantsPlayback) void audio.play().catch(() => {}); else audio.pause();
   }
   async function reload() {
     const ticket = ++request;
@@ -109,10 +118,7 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   desktop.music.onChanged(() => void reload().catch(() => {}));
   row.addEventListener('click', event => {
     const m = event.target.closest('[data-m]')?.dataset.m;
-    if (m === 'pp') {
-      wantsPlayback = audio.paused;
-      if (wantsPlayback) void audio.play().catch(() => {}); else audio.pause();
-    }
+    if (m === 'pp') toggle();
     if (m === 'next') void play(index + 1);
     if (m === 'prev') void play(audio.currentTime > 3 ? index : index - 1);
   });
@@ -136,7 +142,7 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
       } catch { analyser = null; }
     }
   }, { once: true });
-  /** {loud, beat}, each 0..1; loudness follows the track's own peak so quiet songs still move. */
+  /** The speaker and CRT share one sample. The frequency bins are reused on the next tick. */
   function level() {
     if (!analyser || audio.paused) return { loud: 0, beat: 0 };
     analyser.getByteFrequencyData(bins);
@@ -149,14 +155,14 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
       beat = Math.min(1, (bass / bassAverage - 1) * 2.5); lastBeat = now;
     }
     bassAverage = bassAverage ? bassAverage * .88 + bass * .12 : bass;
-    return { loud: Math.min(1, all / peak), beat };
+    return { loud: Math.min(1, all / peak), beat, bins, elapsed: audio.currentTime };
   }
   audio.addEventListener('timeupdate', () => {
     bar.style.width = (state().progress * 100).toFixed(2) + '%';
     if (Date.now() - tick > 2000) { tick = Date.now(); onChange(state()); }
   });
   return {
-    reload, play, state, level,
+    reload, play, toggle, state, level,
     subscribe(listener) { listeners.add(listener); listener(state()); return () => listeners.delete(listener); },
     reconnect() { reported = ''; report(); },
     volume: () => volume,
