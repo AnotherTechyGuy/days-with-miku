@@ -630,7 +630,7 @@ export class PiSessionFactory implements ExecutionFactory {
     const reviewBudget = auxiliary?.max_input_tokens ?? (contextWindow ? Math.min(600_000, Math.max(1, Math.floor(contextWindow * 0.75))) : 120_000);
     const unsubscribe = session.subscribe(event => {
       // Pi 1.5.2 reports idle during input hooks. A stopped prompt can still
-      // start compaction or a run. See docs/acceptance/phase-one/pi-stop.mjs.
+      // start compaction or a run, so check for cancellation at both events.
       if (running?.signal.aborted && (event.type === 'agent_start' || event.type === 'compaction_start')) {
         void session.abort().catch(() => {});
       }
