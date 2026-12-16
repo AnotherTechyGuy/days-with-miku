@@ -23,6 +23,7 @@ import { applyAvatar } from '../ui/avatar.js';
 import { createCurtain } from '../ui/curtain.js';
 import { createTours } from '../ui/tour.js';
 import { connectModel } from '../ui/connections.js';
+import { focusIdle } from '../ui/focus-idle.js';
 
 const desktop = window.miku;
 const api = (path, body) => desktop.request(path, body);
@@ -87,9 +88,21 @@ async function start() {
   setInterval(() => { if (!stage || paused) return; const { loud, beat } = music.level(); stage.speaker(loud, beat); }, 50);
   const annotate = createAnnotator({ chat, desktop });
   let focus = null;
+  const idle = focusIdle(store), activityListeners = new Set();
+  const activityFocus = {
+    active: () => focus?.kind === 'work' && !focus.paused,
+    subscribe(listener) { activityListeners.add(listener); return () => activityListeners.delete(listener); },
+  };
+  let focusPhase;
   const pomodoro = createPomodoro({ desktop: desktop.pomodoro, onState: state => {
     const phase = state?.phase;
     focus = phase ? { kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
+    idle(activityFocus.active());
+    const key = [state?.today, phase?.id, phase?.paused].join(':');
+    if (key !== focusPhase) {
+      focusPhase = key;
+      for (const listener of activityListeners) listener();
+    }
     crt?.update({ focus });
     if (paused) direct();
   } });
@@ -98,12 +111,12 @@ async function start() {
     // Sample once. Reclining with the handheld puts her much farther to the right.
     enterLead: () => (stage?.head()?.x > innerWidth * .78 ? 650 : 320),
     panels: {
-      diary: diaryPanel({ api, store }),
+      diary: diaryPanel({ api, store, focus: activityFocus }),
       tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate, onPlayback: music.duck,
         onPreview: (holder, kind) => tour?.result(holder, kind) }),
       localFile: localFilePanel({desktop,chat,onPlayback:music.duck}),
       skills: skillsPanel({ api, store }), skill: skillPanel({ api, store, onChanged: refreshSkills, onOpenTask: openSourceTask }),
-      settings: settingsPanel({ api, desktop, music, models, store, showTour: () => {
+      settings: settingsPanel({ api, desktop, music, models, store, focus: activityFocus, showTour: () => {
         nav.close(); chat.collapse(); tour?.replay();
       } }), resource: resourcePanel({ api, desktop, store }), resourceAdd: resourceAddPanel({ api, desktop }),
     },
@@ -368,6 +381,7 @@ async function start() {
   // Handles for the desktop check script (scripts/check-desktop-companion.mjs) only.
   window.mikuCheck = {
     openCrt, leaveCrt, playGame: id => crt?.play(games.find(game => game.id === id)), playing: () => !!crt?.playing(),
+    music: music.state,
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
     frames: () => stage?.renderer.info.render.frame,
     syncLighting: () => stage.syncLighting(),

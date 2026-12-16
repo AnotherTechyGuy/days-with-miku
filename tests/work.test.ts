@@ -6,7 +6,43 @@ import { join } from 'node:path';
 import { WorkService } from '../src/work/index.js';
 import { companionTools } from '../src/companion/index.js';
 import { WorkStore } from '../src/work/store.js';
+import { Pomodoro } from '../src/pomodoro.js';
 import { ControlledFactory, temporary, until, workClock } from './helpers.js';
+
+test('focus starting during startup suppresses a queued greeting and leaves user chat available', async () => {
+  const tmp = temporary(), dataDir = tmp.dir('state'), clock = workClock();
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  class DelayedFactory extends ControlledFactory {
+    override async open(options: Parameters<ControlledFactory['open']>[0]) {
+      const result = await super.open(options);
+      if (options.speakingFirst && this.opened.length === 1) await gate;
+      return result;
+    }
+  }
+  const factory = new DelayedFactory();
+  const work = new WorkService({ dataDir, now: clock.now, companionPrompt: '', factory,
+    defaultModel: () => ({ provider: 'fixture', id: 'fixture' }), automaticSkillReviews: false });
+  const timer = new Pomodoro(dataDir, clock.now, undefined, ({ state, node }) => work.focusChanged(state, node));
+  try {
+    work.reportPresence('here');
+    work.backgroundTick();
+    await until(() => factory.opened.length === 1);
+    assert.equal(factory.opened[0]?.speakingFirst, true);
+    timer.command({ action: 'attach', owner: 'room' });
+    timer.command({ action: 'start', owner: 'room', settings: {} });
+    release();
+    await work.wait(work.companionId);
+    assert.deepEqual(factory.inputs, [], 'the queued greeting never starts inference');
+    const turn = await work.send(work.companionId, '我想在专注时主动聊天');
+    clock.tick(work);
+    await until(() => factory.pending.has(work.companionId));
+    factory.finish(work.companionId, '我在。');
+    await work.wait(work.companionId);
+    assert.equal(work.getRun(turn.runId!).result, '我在。');
+    assert.equal(factory.inputs.length, 1);
+  } finally { release(); timer.close(); await work.close(); tmp.cleanup(); }
+});
 
 test('a focus registered during a failed review queues the next review without rerunning the source', async () => {
   const tmp = temporary(), factory = new ControlledFactory();

@@ -291,7 +291,8 @@ export async function checkWelcome(window, capture) {
   assert.ok(await read(chooser + '.querySelector("details[open] [data-native]").checkVisibility()'));
   await click('#connection summary');
   await click('#connection [data-native=openai]');
-  assert.ok(await read('document.querySelector("#connection [data-chat-model]").value'));
+  assert.ok(await read('document.querySelector("#connection .model-directory-row")'));
+  assert.equal(await read('document.querySelectorAll("#connection [role=option][aria-selected=true]").length'), 0);
   assert.equal(await read('document.querySelector("#connection-title").textContent'), 'OpenAI');
   const size = window.getContentSize();
   const initialForm = await formMetrics();
@@ -330,9 +331,10 @@ export async function checkWelcome(window, capture) {
     await read(`document.querySelector('[data-endpoint]').value=${JSON.stringify(endpoint)};
       document.querySelector('[data-secret]').value='fixture';
       document.querySelector('[data-model]').value='hello'`);
+    await click('#connection [data-add-model]');
     await click('#connection [type=submit]');
     await until('document.querySelector("#connection [data-note]")?.textContent.includes("连接未完成")');
-    assert.equal(await read('document.querySelector("[data-model]").value'), 'hello');
+    assert.equal(await read('document.querySelector("#connection [role=option][aria-selected=true] .model-directory-id").textContent'), 'hello');
     assert.equal((await request(process.env.MIKU_HOME, '/connections')).length, 0);
     await click('#connection [type=submit]');
     await until('!document.querySelector("#connection").open && !document.querySelector("#input").disabled');

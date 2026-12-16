@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { localDay } from './local-date.js';
 import type { PomodoroPhase, PomodoroSettings, PomodoroState } from './protocol.js';
 
 const defaults: PomodoroSettings = {
@@ -60,12 +61,6 @@ function totalMinutes(options: PomodoroSettings) {
   return total;
 }
 
-function day(at: number) {
-  const date = new Date(at);
-  const key = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(v => String(v).padStart(2, '0')).join('-');
-  return { key, midnight: date.setHours(24, 0, 0, 0) };
-}
-
 function pause(current?: Phase) {
   if (current) { current.paused = true; delete current.checkpoint; }
 }
@@ -83,7 +78,10 @@ export class Pomodoro {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS pomodoro (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS focus (id TEXT PRIMARY KEY, source TEXT NOT NULL, day TEXT NOT NULL, ms INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS focus_by_day ON focus(day);
+      CREATE TABLE IF NOT EXISTS focus_coverage (id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL);
     `);
+    this.db.prepare('INSERT OR IGNORE INTO focus_coverage VALUES (1, ?)').run(localDay(this.now()));
     const row = this.db.prepare('SELECT state FROM pomodoro WHERE id = 1').get();
     this.saved = row ? JSON.parse(String(row.state)) as Saved : { settings: { ...defaults } };
     if (this.saved.phase?.checkpoint !== undefined) {
@@ -99,7 +97,7 @@ export class Pomodoro {
   private record(id: string, start: number, end: number) {
     const put = this.db.prepare("INSERT INTO focus VALUES (?, 'pomodoro', ?, ?) ON CONFLICT(id) DO UPDATE SET ms = focus.ms + excluded.ms");
     while (start < end) {
-      const { key, midnight } = day(start), stop = Math.min(midnight, end);
+      const key = localDay(start), stop = Math.min(new Date(start).setHours(24, 0, 0, 0), end);
       put.run(id + ':' + key, key, stop - start);
       start = stop;
     }
@@ -125,12 +123,22 @@ export class Pomodoro {
   }
 
   snapshot(at = this.now()): PomodoroState {
-    const { today } = this.db.prepare('SELECT SUM(ms) AS today FROM focus WHERE day = ?').get(day(at).key)!;
+    const today = localDay(at), todayMs = this.focusByDay(today, today)[0]?.ms ?? 0;
     const current = this.saved.phase;
     const phase = current && { id: current.id, kind: current.kind, round: current.round, durationMs: current.durationMs,
       remainingMs: current.remainingMs, paused: current.checkpoint === undefined || at - current.checkpoint > this.heartbeatGrace };
     return { settings: this.saved.settings, phase, totalMinutes: totalMinutes(this.saved.settings),
-      todayMs: Number(today), group: current && this.saved.group };
+      today, todayMs, group: current && this.saved.group };
+  }
+
+  focusByDay(from: string, through: string) {
+    return this.db.prepare('SELECT day, SUM(ms) AS ms FROM focus WHERE day BETWEEN ? AND ? GROUP BY day').all(from, through)
+      .map(row => ({ day: String(row.day), ms: Number(row.ms) }));
+  }
+
+  focusSince() {
+    const { day } = this.db.prepare('SELECT min(day) AS day FROM (SELECT min(day) AS day FROM focus UNION ALL SELECT day FROM focus_coverage)').get()!;
+    return String(day);
   }
 
   command(input: Record<string, unknown>) {

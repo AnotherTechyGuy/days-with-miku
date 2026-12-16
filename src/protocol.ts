@@ -18,28 +18,45 @@ export interface DesktopModels {
 export interface DesktopModelRequest { role: ModelRole; provider?: string; id?: string; thinking?: string }
 /** Optional per-model corrections; any omitted field uses the catalog, the service's list, then the default. */
 export interface ModelOverride { id: string; contextWindow?: number; maxTokens?: number; input?: ('text' | 'image')[]; reasoning?: boolean }
+export interface CatalogModel extends ModelOverride { incompatible?: string }
 export type RelayApi = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+export interface ConnectionFailure { message: string; httpStatus?: number; detail?: string }
+export type NetworkCheck = { state: 'reachable' | 'slow'; ms: number; httpStatus: number }
+  | ({ state: 'unreachable' | 'unavailable' } & ConnectionFailure);
+export type ModelCheck = { id: string; ms: number; at: number } &
+  ({ ok: true } | ({ ok: false } & ConnectionFailure));
+interface ProviderChecks { tested?: string; network?: NetworkCheck; modelCheck?: ModelCheck }
+export interface ConnectionRemoval {
+  name: string; slots: ModelRole[]; follows: boolean; relay: boolean;
+  sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
+  active: number; history: number;
+}
 export interface DesktopProviders {
-  native: {
+  native: (ProviderChecks & {
     id: string; name: string; methods: ('oauth' | 'api_key')[];
-    hasKey: boolean; authenticated: boolean; configured: boolean; tested?: string;
+    hasKey: boolean; authenticated: boolean; configured: boolean; removed?: boolean;
+    sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
     models: { id: string; name: string }[]; overrides: ModelOverride[];
-  }[];
-  relays: {
-    id: string; name: string; api: RelayApi; baseUrl: string; hasKey: boolean; tested?: string;
+    selected?: string[]; presets?: { id: string; name: string }[];
+  })[];
+  relays: (ProviderChecks & {
+    id: string; name: string; api: RelayApi; baseUrl: string; hasKey: boolean;
     models: string[]; overrides: ModelOverride[];
-  }[];
+  })[];
 }
 /** POST /connections, or /connections/test-and-save with testModel. An empty name uses the address host. */
 export interface RelaySaveRequest {
   id?: string; name?: string; api: RelayApi; baseUrl: string; apiKey?: string;
-  models: string[]; overrides?: ModelOverride[]; testModel?: string;
+  models: string[]; overrides?: ModelOverride[]; testModel?: string; catalog?: CatalogModel[];
 }
 /** POST /connections/preset, or /connections/test-and-save with testModel. */
-export interface PresetSaveRequest { provider: string; apiKey?: string; overrides?: ModelOverride[]; testModel?: string }
-/** POST /connections/discover: IDs for autocomplete only; nothing is saved. */
-export interface DiscoverRequest { id?: string; api: RelayApi; baseUrl: string; apiKey?: string }
-export interface DiscoverResult { ids: string[] }
+export interface PresetSaveRequest {
+  provider: string; apiKey?: string; models?: string[]; overrides?: ModelOverride[]; testModel?: string; catalog?: CatalogModel[];
+}
+export interface RelayDiscoverRequest { id?: string; api: RelayApi; baseUrl: string; apiKey?: string; includeMetadata?: boolean }
+/** POST /connections/discover only reads the directory. */
+export type DiscoverRequest = RelayDiscoverRequest | { provider: string; apiKey?: string };
+export interface DiscoverResult { ids: string[]; models?: CatalogModel[]; unavailable?: string }
 
 export interface PomodoroSettings {
   work: number; rounds: number; rest: number;
@@ -52,9 +69,18 @@ export interface PomodoroPhase {
 }
 export interface PomodoroState {
   settings: PomodoroSettings; phase?: PomodoroPhase;
-  totalMinutes: number; todayMs: number;
+  totalMinutes: number; todayMs: number; today?: string;
   /** Only work actually elapsed in the current set, across rounds and pauses. */
   group?: { startedAt: number; workedMs: number };
+}
+
+/** GET /activity?year=YYYY. Rows are sparse, with zero inferred only inside coverage. */
+export interface ActivityYear {
+  year: number;
+  today: string;
+  focusSince: string;
+  tokenSince: string;
+  days: Record<string, { focusMs?: number; tokens?: number; incomplete?: boolean }>;
 }
 
 // ---- Companion life: presence, listening, her own time and the CRT arcade ----
@@ -73,7 +99,11 @@ export type RoomAction = 'idle' | 'busy' | 'handheld' | 'dozing' | 'waking' | 'p
 export interface RoomActionRequest { action: RoomAction | null; composerId: string }
 /** GET and POST /own-time. */
 export type OwnTimeLevel = 'off' | 'low' | 'normal';
-export interface OwnTimeSettings { level: OwnTimeLevel }
+export interface OwnTimeSettings {
+  level: OwnTimeLevel;
+  dailyLimits: Record<Exclude<OwnTimeLevel, 'off'>, number>;
+  focusMinutes: number;
+}
 /** Her own time for the room and the avatar line. Display only, never model input. */
 export interface ActivityState {
   running: boolean;
@@ -93,7 +123,7 @@ export interface ArcadeResult { board: ArcadeBoard; her?: { game: ArcadeGame; sc
 export type { MessageMode, MessageReceipt, RunPreview, RunRecord, RunStatus, SessionRecord, TaskRecord } from './work/index.js';
 export type DiaryAuthor = 'miku' | 'user';
 export interface DiaryComment { author: DiaryAuthor; at: string; text: string }
-export interface DiaryPage { date: string; diary: DiaryAuthor; text: string; comments: DiaryComment[] }
+export interface DiaryPage { date: string; diary: DiaryAuthor; text: string; comments: DiaryComment[]; focusMs?: number }
 export interface DiaryEdit { date: string; text: string; expected: string }
 export interface DiaryReply { date: string; diary: DiaryAuthor; text: string }
 

@@ -15,8 +15,10 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   let volume = .3;
   const playingPreviews = new Set();
   const applyVolume = () => { audio.volume = volume * (playingPreviews.size ? .15 : 1); };
-  let tracks = [], index = -1, folder = '';
-  const state = () => ({ tracks, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder });
+  let tracks = [], index = -1, folder = '', playableFolder = '', unavailable = false;
+  let wantsPlayback = true, request = 0, initialized;
+  const listeners = new Set();
+  const state = () => ({ tracks, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder, unavailable });
   let reported = '';
   function report() {
     const track = tracks[index];
@@ -49,38 +51,74 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     toggle.querySelector('use').setAttribute('href', audio.paused ? '#play' : '#pause');
     bar.style.width = (state().progress * 100).toFixed(2) + '%';
   }
-  async function play(i) {
-    if (!tracks.length) return;
-    index = (i + tracks.length) % tracks.length;
-    audio.src = '/music/' + encodeURIComponent(tracks[index].file);
-    await audio.play().catch(() => {});
-    void desktop.prefs.set({ track: tracks[index].file });
+  function update() {
     render(); onChange(state()); report();
+  }
+  function select(i) {
+    index = i;
+    const track = tracks[index];
+    if (track) {
+      audio.src = '/music/' + encodeURIComponent(track.file);
+      void desktop.prefs.set({ track: track.file });
+      if (wantsPlayback) return audio.play().catch(() => {});
+    } else {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+  }
+  function play(i) {
+    if (!tracks.length) return;
+    wantsPlayback = true;
+    const playing = select((i + tracks.length) % tracks.length);
+    update();
+    return playing;
   }
   async function reload() {
-    const listing = await desktop.music.list();
+    const ticket = ++request;
+    initialized ??= desktop.prefs.get().then(prefs => {
+      volume = prefs.volume ?? .3;
+      applyVolume();
+      return prefs.track;
+    });
+    const [listing, remembered] = await Promise.all([desktop.music.list(), initialized]);
+    if (ticket !== request) return;
+    const previous = tracks, previousIndex = index, sameFolder = playableFolder === listing.folder;
+    const nextFiles = listing.files;
+    const playlistChanged = nextFiles && (!sameFolder || nextFiles.length !== previous.length || nextFiles.some((file, i) => file !== previous[i].file));
+    if (folder === listing.folder && unavailable === !!listing.unavailable && !playlistChanged) return;
     folder = listing.folder;
-    tracks = listing.files.map(trackFrom);
-    const prefs = await desktop.prefs.get();
-    volume = prefs.volume ?? .3; applyVolume();
-    const remembered = tracks.findIndex(t => t.file === prefs.track);
-    index = tracks.length ? Math.max(0, remembered) : -1;
-    if (index >= 0) {
-      audio.src = '/music/' + encodeURIComponent(tracks[index].file);
-      // Music is on whenever the room opens; only the last song is remembered.
-      await audio.play().catch(() => {});
+    unavailable = !!listing.unavailable;
+    if (playlistChanged) {
+      playableFolder = folder;
+      tracks = nextFiles.map(trackFrom);
+      const names = new Map(nextFiles.map((file, i) => [file, i]));
+      const current = previous[previousIndex]?.file;
+      const surviving = sameFolder ? names.get(current) : undefined;
+      if (surviving !== undefined) index = surviving;
+      else if (!tracks.length) select(-1);
+      else {
+        const successors = sameFolder && current ? [...previous.slice(previousIndex + 1), ...previous.slice(0, previousIndex)] : [];
+        const next = successors.map(track => names.get(track.file)).find(i => i !== undefined);
+        select(next ?? (!current ? names.get(remembered) : undefined) ?? 0);
+      }
     }
-    render(); onChange(state()); report();
+    update();
+    for (const listener of listeners) listener(state());
   }
+  desktop.music.onChanged(() => void reload().catch(() => {}));
   row.addEventListener('click', event => {
     const m = event.target.closest('[data-m]')?.dataset.m;
-    if (m === 'pp') audio.paused ? audio.play().catch(() => {}) : audio.pause();
+    if (m === 'pp') {
+      wantsPlayback = audio.paused;
+      if (wantsPlayback) void audio.play().catch(() => {}); else audio.pause();
+    }
     if (m === 'next') void play(index + 1);
     if (m === 'prev') void play(audio.currentTime > 3 ? index : index - 1);
   });
   audio.addEventListener('ended', () => void play(index + 1));
-  audio.addEventListener('play', () => { render(); onChange(state()); report(); });
-  audio.addEventListener('pause', () => { render(); onChange(state()); report(); });
+  audio.addEventListener('play', update);
+  audio.addEventListener('pause', update);
   let tick = 0;
   // Loudness for the desk speaker in the room: an analyser on the same element. Once connected, the
   // element plays through this graph, so it is made on the first play (the window allows autoplay).
@@ -119,6 +157,7 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   });
   return {
     reload, play, state, level,
+    subscribe(listener) { listeners.add(listener); listener(state()); return () => listeners.delete(listener); },
     reconnect() { reported = ''; report(); },
     volume: () => volume,
     duck(playing, source = 'panel') {

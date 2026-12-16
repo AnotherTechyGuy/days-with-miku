@@ -2,12 +2,42 @@ import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ModelConfig, AppConfig } from '../config.js';
 import { readBook, connectionKey } from '../model-connections.js';
 import { isDeepStrictEqual } from 'node:util';
+import type { ModelPreset } from './index.js';
+import type { ModelOverride } from '../protocol.js';
 
 type PiModel = NonNullable<ReturnType<ModelRuntime['getModel']>>;
 const capabilities = (m: PiModel) => ({ input: [...m.input].sort(), reasoning: m.reasoning, contextWindow: m.contextWindow, maxTokens: m.maxTokens });
 const agrees = (candidates: PiModel[]) => {
   const first = candidates[0];
   return first && candidates.every(m => isDeepStrictEqual(capabilities(m), capabilities(first))) ? first : undefined;
+};
+
+const enumerablePresets = new Set([
+  'openai', 'anthropic', 'qwen-token-plan', 'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn',
+]);
+
+export function presetDirectory(runtime: ModelRuntime, id: string): ModelPreset['directory'] {
+  const provider = runtime.getProvider(id);
+  const models = runtime.getModels(id);
+  if (!provider?.auth.apiKey || !models.length) return;
+  const { api: nativeApi, baseUrl } = models[0]!;
+  // A unique native route can host manual IDs. Catalog enumeration is enabled
+  // only for providers with a separately determined directory protocol.
+  const api = (['openai-completions', 'openai-responses', 'anthropic-messages'] as const).find(api => api === nativeApi);
+  if (!api) return;
+  if (models.some(model => model.api !== api || model.baseUrl !== baseUrl)) return;
+  if (/[{}]/.test(baseUrl)) return;
+  const url = URL.parse(baseUrl);
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return;
+  // Anthropic's SDK and the directory share the root, without the API's /v1 suffix.
+  if (api === 'anthropic-messages' && /\/v1\/?$/.test(url.pathname)) return;
+  return { api, baseUrl: url.href.replace(/\/$/, ''), enumerable: enumerablePresets.has(id) };
+}
+
+const limits = (override: ModelOverride | undefined, source: Partial<ModelOverride> | undefined) => {
+  const contextWindow = override?.contextWindow ?? source?.contextWindow ?? 272000;
+  const maxTokens = Math.min(contextWindow, override?.maxTokens ?? source?.maxTokens ?? 32000);
+  return { contextWindow, maxTokens };
 };
 
 function describe(config: ModelConfig, existing: PiModel | undefined, source: PiModel | undefined) {
@@ -62,7 +92,7 @@ export async function registerConnections(runtime: ModelRuntime, config: AppConf
       const contextWindow = m?.contextWindow ?? source?.contextWindow ?? remote?.contextWindow ?? 272000;
       const maxTokens = Math.min(contextWindow, m?.maxTokens ?? source?.maxTokens ?? remote?.maxTokens ?? 32000);
       return { ...existing, provider: c.id, id, name: existing?.name ?? id, baseUrl: c.baseUrl, api: c.api, contextWindow, maxTokens,
-        input: m?.input ?? source?.input ?? ['text', 'image'] as const, reasoning: m?.reasoning ?? source?.reasoning ?? false,
+        input: m?.input ?? source?.input ?? remote?.input ?? ['text', 'image'] as const, reasoning: m?.reasoning ?? source?.reasoning ?? remote?.reasoning ?? false,
         thinkingLevelMap: source?.api === c.api ? source.thinkingLevelMap : undefined,
         cost: existing?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
     });
@@ -72,15 +102,23 @@ export async function registerConnections(runtime: ModelRuntime, config: AppConf
     if (key) await runtime.setRuntimeApiKey(c.id, key);
   }
   for (const [provider, settings] of Object.entries(book.presets ?? {})) {
-    if (!runtime.getProvider(provider) || !settings.overrides.length) continue;
+    if (!runtime.getProvider(provider) || !settings.overrides.length && !settings.models?.length) continue;
+    const route = presetDirectory(runtime, provider);
     const overrides = new Map(settings.overrides.map(model => [model.id, model]));
     const models = runtime.getAllModels(provider).map(model => {
       const override = overrides.get(model.id);
       if (!override || !('reasoning' in model)) return model;
-      const contextWindow = override.contextWindow ?? model.contextWindow;
-      return { ...model, contextWindow, maxTokens: Math.min(contextWindow, override.maxTokens ?? model.maxTokens),
+      return { ...model, ...limits(override, model),
         input: override.input ?? model.input, reasoning: override.reasoning ?? model.reasoning };
     });
-    runtime.registerProvider(provider, { models });
+    const newModels = [...new Set([...settings.models ?? [], ...settings.retired ?? []])].filter(id => !models.some(model => model.id === id));
+    if (route) for (const id of newModels) {
+      const metadata = settings.metadata?.[id], override = overrides.get(id);
+      models.push({ id, name: id, provider, api: route.api, baseUrl: route.baseUrl, ...limits(override, metadata),
+        input: override?.input ?? metadata?.input ?? ['text'], reasoning: override?.reasoning ?? metadata?.reasoning ?? false,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+    }
+    if (settings.overrides.length || route && newModels.length)
+      runtime.registerProvider(provider, { ...runtime.getRegisteredProviderConfig(provider), models });
   }
 }

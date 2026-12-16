@@ -6,15 +6,16 @@ import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { loadConfig, type AppConfig } from '../src/config.js';
 import { bookPath, connectionKey, readBook, recordModelTest, saveConnection } from '../src/model-connections.js';
+import { ConnectionChecks } from '../src/connection-checks.js';
 import { PiFactory, type ExecutionFactory } from '../src/harness/index.js';
 import { registerConnections } from '../src/harness/models.js';
 import { PiSessionFactory } from '../src/harness/pi.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import { answer } from './model-fixture.js';
-import { ControlledFactory, temporary, until } from './helpers.js';
+import { ControlledFactory, temporary, until, workClock } from './helpers.js';
 import { relayIds, seedPiCatalog } from './relay-catalog-fixture.mjs';
-import type { DesktopModelRequest, DesktopModels, DesktopProviders, DiscoverResult, LoginState, RelayApi, RelaySaveRequest } from '../src/protocol.js';
+import type { ActivityYear, ConnectionRemoval, DesktopModelRequest, DesktopModels, DesktopProviders, DiscoverResult, LoginState, ModelCheck, NetworkCheck, RelayApi, RelaySaveRequest } from '../src/protocol.js';
 import { modelLimit } from '../src/model-limits.js';
 
 async function listen(handler: RequestListener) {
@@ -36,6 +37,30 @@ test('context and output limits parse one decimal K/M representation', () => {
     assert.equal(modelLimit(input), value);
   }
   for (const input of ['1.2345K', '0', '-1', '1.2', '1Gi', '1e3', '9007199254740992']) assert.throws(() => modelLimit(input));
+});
+
+test('network errors distinguish DNS, refused sockets, TLS and missing addresses', async t => {
+  const tmp = temporary();
+  const config = loadConfig(tmp.dir('state')), provider = 'diagnostic-fixture', id = 'test';
+  const factory: ExecutionFactory = new ControlledFactory();
+  const checks = new ConnectionChecks(config, factory);
+  const selection = { provider, id };
+  try {
+    const unavailable = await checks.network(selection);
+    assert.equal(unavailable.state, 'unavailable');
+    factory.modelEndpoint = async () => ({ api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1' });
+    let cause = '';
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket fixture'), { code: cause }) });
+    });
+    for (const [code, text] of [['ENOTFOUND', /无法解析/], ['ECONNREFUSED', /连接被拒绝/], ['ERR_SSL_WRONG_VERSION_NUMBER', /安全连接/]] as const) {
+      cause = code;
+      const result = await checks.network(selection);
+      assert.equal(result.state, 'unreachable');
+      assert.match('message' in result ? result.message : '', text);
+    }
+    assert.equal(fetch.mock.callCount(), 3);
+  } finally { tmp.cleanup(); }
 });
 
 test('presets expose the full catalog and preserve capability overrides across key rotation', async () => {
@@ -70,6 +95,102 @@ test('presets expose the full catalog and preserve capability overrides across k
   } finally { await app.close(); tmp.cleanup(); }
 });
 
+test('native Qwen discovery enables only the selected new ID across tests, tool loops, workers and restart', { timeout: 60000 }, async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), pi = tmp.dir('state/pi'), config = loadConfig(dir);
+  const clock = workClock();
+  const provider = 'qwen-token-plan-individual-cn', id = 'new-qwen-fixture', known = 'old-qwen-fixture';
+  const seen: { api: string; key: string; id?: string }[] = [];
+  let simulateTools = false, responseIndex = 0, directoryStatus = 200;
+  const relay = await listen(async (req, res) => {
+    const key = String(req.headers.authorization).replace(/^Bearer /, '');
+    const url = new URL(req.url!, 'http://localhost');
+    if (req.method === 'GET') {
+      seen.push({ api: url.pathname, key });
+      if (directoryStatus !== 200) { res.writeHead(directoryStatus).end(); return; }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(url.search ? { data: [{ id, context_window: 65536, max_output_tokens: 4096 },
+        { id: 'fixture-image', output_modalities: ['image'] }] } : { data: [{ id: known }], next: '?page=2' }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const part of req) chunks.push(part);
+    const payload = JSON.parse(Buffer.concat(chunks).toString());
+    seen.push({ api: url.pathname, key, id: payload.model });
+    if (simulateTools && responseIndex++ === 0) answer(res, { name: 'ls', args: {} }, 119, undefined, 35);
+    else answer(res, 'fixture response', simulateTools ? 79 : 10);
+  });
+  writeFileSync(join(pi, 'models.json'), JSON.stringify({ providers: { [provider]: { baseUrl: relay.url + '/v1',
+    api: 'openai-completions', models: [{ id: known, input: ['text'], reasoning: false, contextWindow: 65536, maxTokens: 4096 }] } } }));
+  writeFileSync(join(pi, 'settings.json'), JSON.stringify({ cacheWarming: 'off', defaultProjectTrust: 'never' }));
+  const factory = new PiFactory(config);
+  let app = await startServer(config, factory, clock.now);
+  const post = <T = unknown>(path: string, body: object) => request<T>(dir, path, body);
+  const getUsage = async () => Object.values((await request<ActivityYear>(dir, '/activity?year=' + new Date().getFullYear())).days)
+    .reduce((sum, row) => sum + (row.tokens ?? 0), 0);
+  const key = 'isolated-fixture-qwen-key', selection = { provider, id };
+  try {
+    const presets = new Map((await factory.getModelPresets()).map(p => [p.id, p.directory]));
+    for (const name of ['qwen-token-plan', 'qwen-token-plan-individual', 'qwen-token-plan-cn']) {
+      const region = name.endsWith('-cn') ? 'cn-beijing' : 'ap-southeast-1';
+      assert.deepEqual(presets.get(name), { api: 'openai-completions', enumerable: true,
+        baseUrl: 'https://token-plan.' + region + '.maas.aliyuncs.com/compatible-mode/v1' });
+    }
+    assert.equal(presets.get('openai')?.api, 'openai-responses');
+    assert.equal(presets.get('anthropic')?.api, 'anthropic-messages');
+    await post('/connections/preset', { provider, apiKey: key });
+    directoryStatus = 401;
+    await assert.rejects(post('/connections/discover', { provider }), /401/);
+    directoryStatus = 404;
+    assert.match((await post<DiscoverResult>('/connections/discover', { provider })).unavailable!, /404/);
+    directoryStatus = 200;
+    const catalog = await post<DiscoverResult>('/connections/discover', { provider });
+    assert.deepEqual(catalog.ids, [known, id, 'fixture-image']);
+    assert.ok(catalog.models?.find(m => m.id === 'fixture-image')?.incompatible);
+    assert.equal(await getUsage(), 0);
+    assert.ok(seen.every(call => call.key === key && call.api === '/v1/models'));
+    await post('/connections/test-and-save', { provider, models: [id], catalog: catalog.models, testModel: id });
+    assert.deepEqual(seen.at(-1), { api: '/v1/chat/completions', key, id });
+    assert.equal(await getUsage(), 11);
+    const groups = await request<DesktopModels>(dir, '/desktop-models');
+    assert.deepEqual(groups.groups.find(g => g.provider === provider)?.models.map(m => m.id), [id]);
+    await assert.rejects(post('/desktop-model/test', { provider, id: known }), /已移除/);
+    await post('/desktop-model', { role: 'companion', ...selection });
+    await post('/desktop-model', { role: 'worker', ...selection });
+    simulateTools = true;
+    const turn = await app.work.send(app.work.companionId, '模拟主对话');
+    clock.tick(app.work);
+    await until(() => !['queued', 'running'].includes(app.work.getRun(turn.runId!).status), 12000)
+      .catch(error => { throw Error('主对话状态 ' + app.work.getRun(turn.runId!).status + '，已收到 ' + seen.filter(call => call.id).length +
+        ' 次模型请求，待确认 ' + JSON.stringify(app.work.snapshot().interactions?.map(x => x.request.title)), { cause: error }); });
+    await app.work.wait(app.work.companionId);
+    assert.equal(app.work.getRun(turn.runId!).status, 'returned');
+    assert.equal(responseIndex, 2, '每次工具请求后再调用模型');
+    assert.equal(await getUsage(), 211);
+    simulateTools = false;
+    const review = await factory.open({ id: 'usage-review-fixture', cwd: tmp.dir('review'), model: selection, memoryReview: true, onEvent() {} });
+    try { assert.equal((await review.run('模拟后台回顾')).text, 'fixture response'); }
+    finally { await review.dispose(); }
+    assert.equal(await getUsage(), 222);
+    const task = app.work.delegate('模拟新工作', '请给出验收回执', tmp.dir('project'));
+    await until(() => app.work.taskResult(task.id).run?.status === 'returned', 12000);
+    await app.work.wait(app.work.companionId);
+    assert.deepEqual(app.work.getSession(task.sessionId).model, selection);
+    assert.ok(await getUsage() >= 233);
+    const before = await getUsage();
+    await app.close();
+    app = await startServer(config, new PiFactory(config), clock.now);
+    assert.equal(await getUsage(), before);
+    const restarted = await request<DesktopModels>(dir, '/desktop-models');
+    assert.deepEqual(restarted.companion.model, selection);
+    assert.deepEqual(restarted.groups.find(g => g.provider === provider)?.models.map(m => m.id), [id]);
+    await post('/connections/preset', { provider, models: [known] });
+    const resumed = await app.work.send(task.sessionId, '继续原模型');
+    await until(() => !['queued', 'running'].includes(app.work.getRun(resumed.runId!).status), 12000);
+    assert.equal(app.work.getRun(resumed.runId!).status, 'returned');
+    assert.ok(seen.filter(call => call.id).every(call => call.key === key && call.id === id && call.api === '/v1/chat/completions'));
+  } finally { await app.close(); await relay.close(); tmp.cleanup(); }
+});
+
 test('a late login cancellation never aborts another client signing into the same provider', async () => {
   const tmp = temporary(), config = loadConfig(tmp.dir('state'));
   class LoginFactory extends ControlledFactory {
@@ -91,6 +212,196 @@ test('a late login cancellation never aborts another client signing into the sam
     assert.equal(current.flowId,second.flowId);
     assert.equal(current.status,'running');
     await cancel(second.flowId);
+  } finally { await app.close(); tmp.cleanup(); }
+});
+
+test('saved providers probe local HTTP headers separately from one redacted model request', { timeout: 45000 }, async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), config = loadConfig(dir);
+  seedPiCatalog(dir);
+  const key = 'fixture-diagnostics-private', provider = 'desk-base-other', id = 'fixture-other-api';
+  let status = 200, delay = 0, release: (() => void) | undefined, modelRequests = 0, failed = false, redirected = false;
+  const paths: string[] = [];
+  const relay = await listen(async (req, res) => {
+    if (req.method === 'HEAD') {
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(req.headers['x-api-key'], undefined);
+      assert.equal(req.headers.cookie, undefined);
+      paths.push(req.url!);
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay).unref());
+      res.writeHead(status, status === 302 ? { Location: '/redirect-target' } : {});
+      res.end();
+      return;
+    }
+    if (req.method === 'GET') return void res.end('{"data":[]}');
+    assert.equal(req.headers.authorization, 'Bearer ' + key);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString());
+    assert.ok([id, 'second-model'].includes(payload.model));
+    assert.ok(JSON.stringify(payload.messages).includes('Hi'));
+    assert.equal(payload.messages.length, 1);
+    modelRequests++;
+    if (redirected) {
+      res.writeHead(307, { Location: '/redirect-target' });
+      return void res.end();
+    }
+    if (failed) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return void res.end(JSON.stringify({ error: { message: 'invalid_api_key ' + key } }));
+    }
+    await new Promise<void>(resolve => { release = resolve; });
+    answer(res, 'ok');
+  });
+  const path = join(dir, 'pi', 'models.json'), catalog = JSON.parse(readFileSync(path, 'utf8'));
+  catalog.providers[provider].baseUrl = relay.url + '/v1';
+  catalog.providers[provider].models.push({ ...catalog.providers[provider].models[0], id: 'second-model' });
+  writeFileSync(path, JSON.stringify(catalog));
+  const app = await startServer(config, new PiSessionFactory(config));
+  try {
+    await request(dir, '/connections/preset', { provider, apiKey: key });
+    await request(dir, '/desktop-model', { role: 'companion', provider, id });
+    const before = await request<DesktopModels>(dir, '/desktop-models');
+    const check = (p = provider) => request<NetworkCheck>(dir, '/connections/check', { provider: p });
+    const model = (modelId: string) => request<ModelCheck>(dir, '/desktop-model/test', { provider, id: modelId, detailed: true });
+    for (status of [200, 302, 401, 403, 404, 429, 500]) {
+      const result = await check();
+      assert.equal(result.state, 'reachable');
+      assert.equal(result.httpStatus, status);
+      assert.ok('ms' in result && result.ms >= 0);
+    }
+    assert.ok(paths.every(url => url === '/v1/chat/completions'));
+    assert.equal(modelRequests, 0);
+    const { id: relayId } = await request<{ id: string }>(dir, '/connections', { api: 'openai-responses',
+      baseUrl: relay.url, models: ['fixture'], apiKey: key });
+    delay = 1600; status = 200;
+    assert.equal((await check(relayId)).state, 'slow');
+    assert.equal(paths.at(-1), '/v1/responses');
+    delay = 10000;
+    const timed = await check(relayId);
+    assert.equal(timed.state, 'unreachable');
+    assert.match('message' in timed ? timed.message : '', /超时/);
+    const first = model('second-model');
+    await until(() => !!release);
+    const duplicate = model('second-model');
+    await assert.rejects(model(id), /正在检测/);
+    release!();
+    assert.deepEqual(await first, await duplicate);
+    assert.equal(modelRequests, 1);
+    assert.equal((await first).id, 'second-model');
+    assert.equal((await first).ok, true);
+    failed = true;
+    const result = await model(id);
+    assert.equal(result.ok, false);
+    assert.equal(!result.ok && result.httpStatus, 401);
+    assert.match(!result.ok ? result.message : '', /API Key 无效/);
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(key));
+    const stored = async () => (await request<DesktopProviders>(dir, '/desktop-providers')).native.find(p => p.id === provider)!;
+    const next = await stored();
+    assert.equal(next.network?.httpStatus, 500);
+    assert.equal(next.tested, 'second-model');
+    assert.equal(next.modelCheck?.id, id);
+    redirected = true;
+    assert.equal((await model(id)).ok, false);
+    assert.equal(modelRequests, 3, 'the model request cannot forward credentials on redirect');
+    const after = await request<DesktopModels>(dir, '/desktop-models');
+    assert.deepEqual([after.companion, after.worker], [before.companion, before.worker]);
+    await request(dir, '/connections/preset', { provider, apiKey: 'fixture-new-key' });
+    const updated = await stored();
+    assert.equal(updated.tested, undefined);
+    assert.equal(updated.network, undefined);
+    assert.equal(updated.modelCheck, undefined);
+  } finally { release?.(); await app.close(); await relay.close(); tmp.cleanup(); }
+});
+
+test('removing Qwen presets clears only app-owned keys and hides inherited credentials across restart', async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), config = loadConfig(dir);
+  const provider = 'qwen-token-plan', env = 'QWEN_TOKEN_PLAN_API_KEY', oldEnv = process.env[env];
+  const factory = new PiSessionFactory(config);
+  let app: Awaited<ReturnType<typeof startServer>> | undefined;
+  try {
+    process.env[env] = 'fixture-external-token';
+    seedPiCatalog(dir);
+    const authPath = join(dir, 'pi', 'auth.json');
+    writeFileSync(authPath, JSON.stringify({
+      'qwen-token-plan-cn': { type: 'api_key', key: 'fixture-shared-china' },
+      'desk-base-a': { type: 'api_key', key: 'fixture-unrelated' },
+    }));
+    app = await startServer(config, factory);
+    const post = (route: string, body: object) => request(dir, route, body);
+    const list = async () => (await request<DesktopProviders>(dir, '/desktop-providers')).native;
+    const preset = (await list()).find(p => p.id === provider)!;
+    const china = (await list()).find(p => p.id === 'qwen-token-plan-cn')!;
+    assert.ok(china);
+    await post('/connections/preset', { provider, apiKey: 'fixture-qwen-token' });
+    await post('/connections/preset', { provider: china.id, apiKey: 'fixture-china-token' });
+    const keyFile = join(dir, readBook(config).credentials[provider]!.apiKeyFile!);
+    const model = { provider, id: preset.models[0]!.id };
+    await post('/desktop-model', { role: 'companion', ...model });
+    const plan = await request<ConnectionRemoval>(dir, '/connections/removal', { provider });
+    assert.deepEqual(plan.slots, ['companion', 'worker']);
+    assert.equal(plan.follows, true);
+    assert.equal(plan.sharedAuth, undefined);
+    assert.ok(existsSync(keyFile), 'preview alone does not change saved configuration');
+    await post('/connections/delete', { provider });
+    assert.ok(!existsSync(keyFile));
+    assert.equal(process.env[env], 'fixture-external-token');
+    assert.equal(connectionKey(config, readBook(config), china.id), 'fixture-china-token');
+    await app.close();
+    app = await startServer(config, new PiSessionFactory(config));
+    const removed = (await list()).find(p => p.id === provider)!;
+    assert.equal(removed.configured, false);
+    assert.equal(removed.removed, true);
+    assert.equal(removed.external, 'environment');
+    const slots = await request<DesktopModels>(dir, '/desktop-models');
+    assert.deepEqual(slots.companion.model, model);
+    assert.ok(!slots.groups.some(g => g.provider === provider));
+    await post('/connections/preset', { provider, overrides: [] });
+    assert.equal((await list()).find(p => p.id === provider)?.configured, true);
+    const shared = await request<ConnectionRemoval>(dir, '/connections/removal', { provider: china.id });
+    assert.equal(shared.sharedAuth, 'api_key');
+    await post('/connections/delete', { provider: china.id, sharedAuth: shared.sharedAuth });
+    const auth = JSON.parse(readFileSync(authPath, 'utf8'));
+    assert.equal(auth[china.id], undefined);
+    assert.equal(auth['desk-base-a'].key, 'fixture-unrelated');
+  } finally {
+    if (oldEnv === undefined) delete process.env[env]; else process.env[env] = oldEnv;
+    await app?.close();
+    tmp.cleanup();
+  }
+});
+
+test('official deletion waits for pinned work and requires consent before shared OAuth logout', async () => {
+  const tmp = temporary(), dir = tmp.dir('state'), config = { ...loadConfig(dir), maxWorkers: 1 };
+  const provider = 'fixture-oauth', id = 'model', selection = { provider, id };
+  class OAuthFactory extends ControlledFactory {
+    loggedIn = true;
+    getModelPresets: ExecutionFactory['getModelPresets'] = async () => [{ id: provider, name: 'Mock OAuth', methods: ['oauth'],
+      authenticated: this.loggedIn, sharedAuth: this.loggedIn ? 'oauth' : undefined,
+      models: [{ id, name: id, contextWindow: 65536, maxTokens: 1024 }] }];
+    getModels: ExecutionFactory['getModels'] = async () => ({ models: this.loggedIn ? [{ ...selection, name: id }] : [] });
+    logout: ExecutionFactory['logout'] = async p => { assert.equal(p, provider); this.loggedIn = false; };
+  }
+  const factory = new OAuthFactory(), app = await startServer(config, factory);
+  try {
+    await request(dir, '/desktop-model', { role: 'worker', ...selection });
+    const running = app.work.delegate('Running', 'first', tmp.dir('project'));
+    const queued = app.work.delegate('Queued', 'second', tmp.dir('project'));
+    await until(() => factory.pending.has(running.sessionId));
+    const preview = () => request<ConnectionRemoval>(dir, '/connections/removal', { provider });
+    assert.equal((await preview()).active, 2);
+    const remove = (sharedAuth?: string) => request(dir, '/connections/delete', { provider, sharedAuth });
+    await assert.rejects(remove('oauth'), /运行中或排队中/);
+    factory.finish(running.sessionId);
+    await until(() => factory.pending.has(queued.sessionId));
+    factory.finish(queued.sessionId);
+    await app.work.wait(queued.sessionId);
+    assert.equal((await preview()).history, 2);
+    await assert.rejects(remove(), /共享认证/);
+    assert.equal(factory.loggedIn, true);
+    await remove('oauth');
+    assert.equal(factory.loggedIn, false);
+    assert.deepEqual(app.work.getSession(queued.sessionId).model, selection);
+    await assert.rejects(app.work.send(queued.sessionId, 'continue'), /重新选择/);
   } finally { await app.close(); tmp.cleanup(); }
 });
 
@@ -158,7 +469,10 @@ test('discovery with a saved connection returns only IDs and does not write the 
     const { id } = await saveConnection(config, { name: 'Discovery', api: 'openai-responses', baseUrl: relay.url,
       apiKey: 'discovery-fixture-key', models: ['fixture-auto'] });
     const saved = readFileSync(bookPath(config.dataDir), 'utf8');
-    assert.deepEqual(await request<DiscoverResult>(config.dataDir, '/connections/discover', { id, api: 'openai-responses', baseUrl: relay.url }), { ids: relayIds });
+    const draft = { id, api: 'openai-responses', baseUrl: relay.url };
+    assert.deepEqual(await request<DiscoverResult>(config.dataDir, '/connections/discover', draft), { ids: relayIds });
+    assert.deepEqual(await request<DiscoverResult>(config.dataDir, '/connections/discover', { ...draft, includeMetadata: true }),
+      { ids: relayIds, models: relayIds.map(id => ({ id, contextWindow: 200000 })) });
     assert.equal(readFileSync(bookPath(config.dataDir), 'utf8'), saved);
   } finally { await app.close(); await relay.close(); tmp.cleanup(); }
 });

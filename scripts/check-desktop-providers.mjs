@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { request } from '../dist/client.js';
+
+const provider = 'qwen-token-plan', key = 'desktop-providers-fixture-key';
+const id = 'fixture-qwen-chat', second = 'fixture-qwen-work';
+const longId = 'zz-fixture-long-model-' + 'catalog-name-'.repeat(10);
+
+export async function prepareProviderFixture(dir) {
+  const calls = [];
+  const relay = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      const url = new URL(req.url, 'http://127.0.0.1'), page = Number(url.searchParams.get('page') ?? 1);
+      const secret = req.headers.authorization;
+      if (secret === 'Bearer slow-directory') {
+        await wait(1000);
+        res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ data: [{ id: 'stale-result' }] }));
+        return;
+      }
+      if (secret === 'Bearer rejected-directory') { res.writeHead(401).end(); return; }
+      const rows = Array.from({ length: 150 }, (_, i) => ({ id: 'fixture-list-' + String((page - 1) * 150 + i).padStart(3, '0') }));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(page === 1 ? { data: [{ id }, { id: second }, ...rows], next: '?page=2' }
+        : { data: [...rows, { id: longId, context_window: 128000 }] }));
+      return;
+    }
+    if (req.method === 'HEAD') {
+      calls.push({ method: req.method, hasAuth: !!req.headers.authorization });
+      await wait(250);
+      res.writeHead(401).end();
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({ method: req.method, id: JSON.parse(Buffer.concat(chunks).toString()).model });
+    res.writeHead(401, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ error: { message: 'invalid_api_key ' + key } }));
+  });
+  await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
+  const baseUrl = 'http://127.0.0.1:' + relay.address().port + '/v1';
+  mkdirSync(join(dir, 'pi'), { recursive: true });
+  writeFileSync(join(dir, 'pi', 'models.json'), JSON.stringify({ providers: { [provider]: {
+    baseUrl, api: 'openai-completions', models: [id, second].map(id => ({ id,
+      input: ['text'], reasoning: false, contextWindow: 65536, maxTokens: 2048 })),
+  } } }));
+  return { baseUrl, calls, close() { relay.closeAllConnections(); relay.close(); } };
+}
+
+export async function checkProviderFlow(window, dir, fixture, capture) {
+  const page = window.webContents;
+  const read = expression => page.executeJavaScript(expression, true);
+  const click = selector => read('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  const focus = selector => read('document.querySelector(' + JSON.stringify(selector) + ').focus()');
+  await read("Object.defineProperty(navigator.clipboard, 'writeText', {value: value => { window.providerClipboard = value; return Promise.resolve(); }})");
+  const press = async keyCode => {
+    const key = { keyCode, type: 'keyDown' };
+    page.sendInputEvent(key);
+    if (keyCode === 'Enter') page.sendInputEvent({ ...key, type: 'char' });
+    page.sendInputEvent({ ...key, type: 'keyUp' });
+    await wait(80);
+  };
+  async function until(condition, name) {
+    const deadline = Date.now() + 15000;
+    while (!await read(condition)) {
+      if (Date.now() > deadline) throw Error('等不到' + name + ' · ' + await read(`JSON.stringify({
+        focus: document.activeElement.outerHTML.slice(0, 180), visible: document.visibilityState,
+        dialogs: [...document.querySelectorAll('dialog[open]')].map(d => d.id),
+        popover: !!document.querySelector(':popover-open')
+      })`));
+      await wait(70);
+    }
+  }
+  const selector = '.provider-row:has(button[aria-label^="检测 Qwen Token Plan"])';
+  const row = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const apply = (path, data) => request(dir, path, data);
+  await apply('/connections/preset', { provider, apiKey: key });
+  await apply('/connections', { name: '本地 OpenAI 中转站', api: 'openai-completions', baseUrl: fixture.baseUrl,
+    models: ['fixture-relay'], apiKey: 'local-relay-fixture-key' });
+  await apply('/desktop-model', { role: 'companion', provider, id });
+  await click('[data-open=settings]');
+  await until('!!' + row, '官方服务商操作行');
+  assert.equal(await read('document.querySelectorAll("[data-provider-check]").length'), 2);
+  const initial = await read(row + '.textContent');
+  assert.match(initial, /尚未检测/);
+  const toggle = selector + ' [data-provider-check]';
+  const bounds = '(() => { const r = document.querySelector(".provider-check:popover-open").getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()';
+
+  window.setContentSize(1600, 900);
+  window.show();
+  window.focus();
+  page.focus();
+  await wait(350);
+  await focus(toggle);
+  assert.equal(await read('document.activeElement.hasAttribute("data-provider-check")'), true);
+  await press('Space');
+  await until('!!document.querySelector(".provider-check:popover-open")', '键盘检测浮层');
+  assert.equal(await read('document.activeElement.hasAttribute("data-network")'), true);
+  assert.equal(await read(bounds), true);
+  assert.equal(await read('document.querySelector(".provider-check:popover-open select").value'), id);
+  await press('Space');
+  await until(row + '.querySelector("[data-provider-status]").textContent.includes("检测中")', '检测中');
+  await until(row + '.querySelector("[data-network-result]").textContent.includes("HTTP 401")', 'HTTP 可达结果');
+  assert.deepEqual(fixture.calls.filter(call => call.method === 'HEAD'), [{ method: 'HEAD', hasAuth: false }]);
+  await read(`(() => { const select = document.querySelector('.provider-check:popover-open select');
+    select.value = ${JSON.stringify(second)}; select.dispatchEvent(new Event('change')); })()`);
+  await click('.provider-check:popover-open [data-model]');
+  await until(row + '.querySelector("[data-model-result]").textContent.includes("模型调用失败")', '模型失败结果');
+  assert.ok(fixture.calls.some(call => call.method === 'POST' && call.id === second));
+  assert.equal(await read(row + '.textContent.includes(' + JSON.stringify(key) + ')'), false);
+  await capture?.('providers-desktop-1600');
+  await click('.provider-check:popover-open [data-model-result] summary');
+  await click('.provider-check:popover-open [data-model-result] [data-copy]');
+  await until('document.querySelector(".provider-check:popover-open [data-model-result] [data-copy-status]").textContent === "已复制"', '复制错误');
+  const copied = await read('window.providerClipboard');
+  assert.match(copied, /HTTP 401/);
+  assert.ok(!copied.includes(key));
+  await focus('.provider-check:popover-open [data-model]');
+  await press('Escape');
+  await until('!document.querySelector(".provider-check:popover-open")', 'Escape 收起浮层');
+  assert.equal(await read('document.activeElement.hasAttribute("data-provider-check")'), true);
+
+  window.setContentSize(960, 540);
+  await wait(300);
+  assert.deepEqual(window.getContentSize(), [960, 540]);
+  await focus(toggle);
+  await press('Enter');
+  await until('!!document.querySelector(".provider-check:popover-open")', '最小窗口检测浮层');
+  assert.equal(await read(bounds), true);
+  await capture?.('providers-minimum-960');
+  await press('Escape');
+  const edit = selector + ' [data-provider-edit]';
+  const list = '.model-directory-list';
+  const setSecret = value => read(`(() => {
+    const input=document.querySelector('[data-secret]');
+    input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await click(edit);
+  await setSecret('slow-directory');
+  await click('[data-directory-fetch]');
+  await setSecret('rejected-directory');
+  await click('[data-directory-fetch]');
+  await until('document.querySelector("[data-directory-status]").textContent.includes("401")', '目录鉴权错误');
+  await setSecret('');
+  await click('[data-directory-fetch]');
+  await until('document.querySelectorAll(".model-directory-row").length>=303', '多页模型目录');
+  await wait(1000);
+  assert.doesNotMatch(await read("document.querySelector('.model-directory-list').textContent"), /stale-result/);
+  await read(`document.querySelector('${list}').scrollIntoView({block:'center'})`);
+  const rect = await read(`(() => {const r=document.querySelector('${list}').getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+  const outerBefore = await read("document.querySelector('.set .pg').scrollTop");
+  for (let i = 0; i < 22; i++) {
+    page.sendInputEvent({ type: 'mouseWheel', ...rect, deltaY: -900, deltaX: 0, canScroll: true });
+    await wait(45);
+  }
+  await until(`(() => {const list=document.querySelector('${list}'); return list.scrollTop+list.clientHeight>=list.scrollHeight-2})()`, '鼠标滚轮滚到目录最后一项');
+  assert.equal(await read("document.querySelector('.set .pg').scrollTop"), outerBefore);
+  await click(list + ' .model-directory-row:last-child');
+  assert.equal(await read(`document.querySelector('${list} .model-directory-row:last-child').getAttribute('aria-selected')`), 'true');
+  await capture?.('providers-long-list-960');
+  await click('[data-directory-copy]');
+  assert.equal(await read('window.providerClipboard'), longId);
+  await click('[data-directory-selected]');
+  assert.equal(await read(`document.querySelector('${list}').children.length`), 2);
+  await click('[data-cancel]');
+  await until('!!' + row, '取消目录草稿');
+  assert.ok(!(await apply('/desktop-providers')).native.find(p => p.id === provider).models.some(m => m.id === longId));
+  await click(edit);
+  await click('[data-directory-fetch]');
+  await until('document.querySelectorAll(".model-directory-row").length>=303', '重新打开目录');
+  await focus(list);
+  await press('End');
+  await press('Space');
+  await click('[data-save-only]');
+  await until('!!' + row, '保存已选模型');
+  assert.deepEqual((await apply('/desktop-providers')).native.find(p => p.id === provider).models.map(m => m.id), [id, longId]);
+  const remove = selector + ' [data-provider-delete]';
+  const trash = await read(`(() => {const r=document.querySelector(${JSON.stringify(remove)}).getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+  page.sendInputEvent({ type:'mouseMove', ...trash });
+  await wait(220);
+  assert.equal(await read('document.querySelector(' + JSON.stringify(remove) + ').matches(":hover")'), true);
+  await capture?.('providers-delete-hover-960');
+  await click(remove);
+  await until('!!document.querySelector(".provider-removal[open]")', '删除确认');
+  assert.match(await read('document.querySelector(".provider-removal").textContent'), /Miku 用的模型.*工作用的模型（跟随 Miku）/s);
+  assert.equal(await read('document.activeElement.value'), 'cancel');
+  await capture?.('providers-delete-960');
+  await press('Escape');
+  await until('!document.querySelector(".provider-removal")', '取消删除');
+  assert.ok(await read('!!' + row));
+  await click(remove);
+  await until('!!document.querySelector(".provider-removal[open]")', '再次删除确认');
+  await click('.provider-removal button[value=delete]');
+  await until('!' + row, '删除后列表刷新');
+  assert.match(await read('document.querySelector("[data-role=companion] summary").textContent'), /需重新选择/);
+  assert.match(await read('document.querySelector("[data-role=worker] summary").textContent'), /需重新选择/);
+  assert.equal(await read('document.querySelectorAll("[data-provider-delete]").length'), 1);
+  await capture?.('providers-removed-960');
+}

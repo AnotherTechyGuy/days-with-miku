@@ -137,7 +137,7 @@ export async function checkDesktopWrite(window, profile, capture) {
     };
     await chooseWorker('spare', 'spare');
     await click('[data-provider-edit]');
-    await click('[aria-label="移除 spare"]');
+    await click('[aria-label="移除已选模型 spare"]');
     const impact = await read("document.querySelector('[data-model-impact]').textContent");
     assert.match(impact, /工作用的模型需重新选择/);
     assert.doesNotMatch(impact, /Miku 用的模型/);
@@ -145,14 +145,12 @@ export async function checkDesktopWrite(window, profile, capture) {
     assert.match(await read(summary('worker')), /需重新选择/);
     assert.equal(await read("document.querySelector('#input').disabled"), false, '仅工作模型失效，聊天可用');
     await chooseWorker('跟 Miku 一样', '跟 Miku 一样 · writer');
-    const warning = await read(`(() => {
-      let warning;
-      const original = window.confirm;
-      window.confirm = text => { warning = text; return true; };
-      try { document.querySelector('[data-provider-delete]').click(); return warning; }
-      finally { window.confirm = original; }
-    })()`);
-    assert.match(warning, /Miku 用的模型.*工作用的模型.*需重新选择.*排队/);
+    await click('[data-provider-delete]');
+    await until(() => read('!!document.querySelector(".provider-removal[open]")'), 'relay removal confirmation');
+    const warning = await read('document.querySelector(".provider-removal").textContent');
+    assert.match(warning, /需重新选择.*Miku 用的模型.*工作用的模型（跟随 Miku）/s);
+    assert.doesNotMatch(warning, /排队/);
+    await click('.provider-removal button[value=delete]');
     await until(() => read("!document.querySelector('[data-provider-edit]') && document.querySelector('#input').disabled"), 'last service removed');
     const provider = await addService('writer');
     assert.notEqual(provider, old);

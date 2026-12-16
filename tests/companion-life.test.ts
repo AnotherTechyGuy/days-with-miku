@@ -1175,8 +1175,9 @@ test('corrupt arcade and own-time settings fall back to empty, and HTTP routes v
   try {
     const dir = config.dataDir;
     const get = <T>(route: string, input?: object) => request<T>(dir, route, input);
-    assert.deepEqual(await get('/own-time'), { level: 'normal' });
-    assert.deepEqual(await get('/own-time', { level: 'off' }), { level: 'off' });
+    const rules = { dailyLimits: { normal: 3, low: 2 }, focusMinutes: 5 };
+    assert.deepEqual(await get('/own-time'), { level: 'normal', ...rules });
+    assert.deepEqual(await get('/own-time', { level: 'off' }), { level: 'off', ...rules });
     await assert.rejects(get('/own-time', { level: 'never' }));
     await assert.rejects(get('/presence', { state: 'maybe' }));
     await get('/presence', { state: 'here' });
@@ -1187,14 +1188,14 @@ test('corrupt arcade and own-time settings fall back to empty, and HTTP routes v
     assert.equal((await get<{games: {you: unknown[]}[]}>('/arcade')).games[0]!.you.length, 1);
     await app.close();
     app = await startServer(config, factory);
-    assert.deepEqual(await get('/own-time'), { level: 'off' });
+    assert.deepEqual(await get('/own-time'), { level: 'off', ...rules });
     await app.close();
     const db = new DatabaseSync(join(dir, 'work.sqlite'));
     try { db.prepare("UPDATE life SET body='invalid json' WHERE id='own-time'").run(); }
     finally { db.close(); }
     unlinkSync(join(dir, 'arcade.sqlite'));
     app = await startServer(config, factory);
-    assert.deepEqual(await get('/own-time'), { level: 'normal' });
+    assert.deepEqual(await get('/own-time'), { level: 'normal', ...rules });
     assert.deepEqual(app.work.snapshot().activity, { running: false, latest: undefined });
     assert.equal((await get<{games: {you: unknown[]}[]}>('/arcade')).games[0]!.you.length, 0);
   } finally { await app.close(); tmp.cleanup(); }

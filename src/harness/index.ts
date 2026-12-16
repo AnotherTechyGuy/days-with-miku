@@ -1,6 +1,7 @@
 import type { SessionSteps } from './steps.js';
 import type { ConnectionCandidate } from '../model-connections.js';
 import type { CompanionAttachmentInput } from './companion-context.js';
+import type { RelayApi } from '../protocol.js';
 export type { SessionSteps, ToolStep, FileChange } from './steps.js';
 
 export type SessionRole = 'companion' | 'worker' | 'user';
@@ -10,7 +11,10 @@ export interface ModelOption extends ModelSelection { name: string; levels?: str
 export interface ModelCatalog { models: ModelOption[]; defaultModel?: ModelSelection; }
 export interface ModelPreset {
   id: string; name: string; methods: ('oauth' | 'api_key')[]; authenticated?: boolean;
+  sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
   models: { id: string; name: string; contextWindow: number; maxTokens: number }[];
+  directory?: { api: RelayApi; baseUrl: string; enumerable: boolean };
+  nonChat?: string[];
 }
 
 export interface Interaction {
@@ -32,6 +36,7 @@ export interface AppTool {
 }
 
 export type HarnessEvent =
+  | ({ type: 'model-usage' } & ModelUsage)
   | { type: 'environment-saved' }
   | { type: 'review-usage'; iterations: number; inputTokens: number }
   | ({ type: 'skill-used' } & ({ path: string } | { name: string }))
@@ -46,6 +51,8 @@ export type HarnessEvent =
   | { type: 'interaction-end'; id: string }
   | { type: 'notice'; text: string; level: 'info' | 'warning' | 'error'; link?: string }
   | { type: 'resource-diagnostics'; loaded: string[]; failed: string[] };
+
+export interface ModelUsage { id: string; completedAt: number; tokens?: number }
 
 export interface SkillResource { name: string; description: string; filePath: string; packaged?: boolean; }
 export interface TurnEvidence { start?: string; end: string; toolIterations: number; modelIterations?: number; skillManaged?: boolean; model?: ModelSelection; }
@@ -82,12 +89,16 @@ export interface CompanionInputBatch {
 }
 
 export interface ExecutionFactory {
+  setUsageRecorder?(record: (usage: ModelUsage) => void): void;
+  backfillUsage?(before: number, emit: (usage: ModelUsage) => void, signal: AbortSignal): Promise<void>;
   /** Close all live sessions, including idle tool connections, on backend shutdown. */
   close(): void | Promise<void>;
   getModels?(currentThinking?: string): Promise<ModelCatalog>;
   testModel?(selection: ModelSelection, candidate?: ConnectionCandidate): Promise<void>;
+  modelEndpoint?(selection: ModelSelection): Promise<{ baseUrl: string; api: string } | undefined>;
   getLoginProviders?(): Promise<LoginProvider[]>;
   getModelPresets?(): Promise<ModelPreset[]>;
+  presetDirectoryKey?(provider: string): Promise<string | undefined>;
   login?(provider: string, method: 'api_key' | 'oauth', interaction: {
     ask(request: Omit<Interaction, 'id'>, signal?: AbortSignal): Promise<InteractionAnswer>;
     notify(text: string): void; signal: AbortSignal;

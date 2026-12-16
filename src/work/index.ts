@@ -26,6 +26,7 @@ export type { ScheduleInput, ScheduleRecord } from './types.js';
 interface ActiveRun {
   abort: AbortController;
   record: RunRecord;
+  model?: ModelSelection;
   handle?: ExecutionSession;
   pending: { text: string; source: RunRecord['source']; queuedId?: string; attachments?: string[]; message?: TaskMessage; replyAfterMs?: number }[];
   done: Promise<void>;
@@ -570,8 +571,9 @@ export class WorkService {
 
   private checkSessionModel(session: SessionRecord) {
     // A worker keeps the model it was assigned, including while waiting for capacity.
-    if (session.role === 'worker' || session.skillReview) return;
-    requireActiveModel(this.options.dataDir, session.model ?? this.options.defaultModel?.(), session.role === 'companion' ? 'Miku 用的模型' : '模型');
+    if (session.skillReview) return;
+    requireActiveModel(this.options.dataDir, session.model ?? this.options.defaultModel?.(),
+      session.role === 'companion' ? 'Miku 用的模型' : '模型', session.role === 'worker');
   }
 
   private openSession(session: SessionRecord, review?: SkillReview, reviewSource?: Parameters<ExecutionFactory['open']>[0]['reviewSource']): Promise<ExecutionSession> {
@@ -702,7 +704,8 @@ export class WorkService {
     };
     for (const relay of providers.relays) add(relay.id, relay.name, relay.models.map(id => ({ id, name: id })));
     for (const preset of providers.native) {
-      if (preset.configured || available.has(preset.id)) add(preset.id, preset.name, preset.models);
+      if (preset.removed) available.delete(preset.id);
+      else if (preset.configured || available.has(preset.id)) add(preset.id, preset.name, preset.models);
     }
     for (const [provider, models] of available) groups.push({ provider, name: provider, models: [...models.values()] });
     // Report the level each slot will actually run with, so clients never guess defaults or clamping.
@@ -714,6 +717,23 @@ export class WorkService {
     const worker = main.newWorkerModel?.model;
     return { companion: { model: companion, thinking: level(companion, main.thinking ?? defaultThinking) },
       worker: { model: worker, thinking: level(worker ?? companion, main.newWorkerModel?.thinking ?? defaultThinking) }, groups };
+  }
+
+  connectionUsage(provider: string, fallback = this.options.defaultModel?.()) {
+    const main = this.getSession(this.companionId), companion = main.model ?? fallback;
+    const worker = main.newWorkerModel?.model;
+    const slots: ('companion' | 'worker')[] = [];
+    if (companion?.provider === provider) slots.push('companion');
+    if ((worker ?? companion)?.provider === provider) slots.push('worker');
+    const active = new Set<string>();
+    for (const run of this.store.unfinished()) {
+      const session = this.getSession(run.sessionId);
+      const model = this.active.get(session.id)?.model ?? session.model ?? fallback;
+      if (model?.provider === provider) active.add(session.id);
+    }
+    const history = this.store.sessions().filter(session => (session.role === 'worker' || session.role === 'user') &&
+      session.model?.provider === provider && !active.has(session.id)).length;
+    return { slots, follows: !worker, active: active.size, history };
   }
 
   async selectDesktopModel({ role, provider, id, thinking }: DesktopModelRequest, providers: DesktopProviders): Promise<{ pending: boolean }> {
@@ -866,7 +886,7 @@ export class WorkService {
       ? run.source === 'user' ? this.waitingUserRuns.get(run.id) : this.roomAction
       : undefined;
     this.waitingUserRuns.delete(run.id);
-    const active: ActiveRun = { record: run, abort: new AbortController(), pending: [], done: Promise.resolve(),
+    const active: ActiveRun = { record: run, model: session.model ?? this.options.defaultModel?.(), abort: new AbortController(), pending: [], done: Promise.resolve(),
       deliveries: Promise.resolve(), accepting: true, privateInput, roomAction, replyAfterMs: this.firstReplies.get(run.id), userRevision: this.userRevision, preview: { runId: run.id, text: '' } };
     const sessionId = session.id;
     this.idleWorkers.delete(sessionId);
