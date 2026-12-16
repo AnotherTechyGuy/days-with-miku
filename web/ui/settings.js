@@ -7,17 +7,19 @@ import { connectionForm } from './connections.js';
 import { mountResources } from './resources.js';
 import { replayResultTour } from './result-tour.js';
 import { clearAvatar, hasAvatar, setAvatar } from './avatar.js';
+import { activityCalendar } from './activity.js';
+import { helpIcon } from './tooltips.js';
 
 const pages = [['model', '模型'], ['ext', '工具与扩展'], ['miku', 'Miku'], ['me', '我'], ['general', '通用']];
 // The remembered lines are the file's list items; the rest of the file (its title) is kept as is.
 const item = /^\s*[-*]\s+(.*\S)\s*$/;
 const remembered = text => text.split(/\r?\n/).map((line, at) => ({ at, text: item.exec(line)?.[1] })).filter(line => line.text);
 
-export function settingsPanel({ api, desktop, music, models, store, showTour }) {
+export function settingsPanel({ api, desktop, music, models, store, focus, showTour }) {
   return {
     render(el, params, nav) {
       let page = pages.some(([key]) => key === params.page) ? params.page : 'model';
-      el.innerHTML = header({ title: '设置' }) + `<div class="set"><nav>${pages.map(([k, n]) => `<button data-page="${k}">${n}</button>`).join('')}</nav><div class="pg"></div></div>`;
+      el.innerHTML = header({ title: '设置', settings: true }) + `<div class="set"><nav>${pages.map(([k, n]) => `<button data-page="${k}">${n}</button>`).join('')}</nav><div class="pg"></div></div>`;
       const pg = el.querySelector('.pg');
       let view, persona, aboutYou = '';
       const show = async next => {
@@ -34,6 +36,8 @@ export function settingsPanel({ api, desktop, music, models, store, showTour }) 
       };
       // A long text edited in place: the box fills the page, save and cancel stay at the bottom.
       const editor = (text, save) => {
+        view?.abort();
+        view = new AbortController();
         pg.innerHTML = `<div class="long-edit"><textarea data-long>${esc(text)}</textarea>
           <div class="long-acts"><button class="b1" data-long-save>保存</button><button class="b2" data-long-cancel>取消</button><span data-note class="bad"></span></div></div>`;
         pg.querySelector('[data-long]').focus();
@@ -44,19 +48,23 @@ export function settingsPanel({ api, desktop, music, models, store, showTour }) 
           const mount = document.createElement('div');
           pg.replaceChildren(mount);
           await connectionForm(mount, { api, desktop, models, edit: params.edit, signal });
-          params.edit = undefined;
+          if (!signal.aborted) params.edit = undefined;
         },
         ext(signal) { mountResources(pg, { api, desktop, store, nav, signal }); },
-        async miku() {
-          const own = await api('/own-time');
-          persona = await api('/persona');
+        async miku(signal) {
+          const [own, profile] = await Promise.all([api('/own-time'), api('/persona')]);
+          if (signal.aborted) return;
+          persona = profile;
           const levels = [['off', '关'], ['low', '少'], ['normal', '正常']];
-          pg.innerHTML = `<div class="fld"><label>她自己的时间</label>
+          // A restarted window can still be connected to the previous backend.
+          const { dailyLimits = { normal: 3, low: 2 }, focusMinutes = 5 } = own;
+          pg.innerHTML = `<div class="fld"><div class="help-label"><label>她自己的时间</label>${helpIcon('她自己的时间说明',
+            `她会用你的模型上网逛逛、写点东西。每天从本地 05:00 起计，正常最多 ${dailyLimits.normal} 次，少最多 ${dailyLimits.low} 次。每组番茄钟累计专注满 ${focusMinutes} 分钟后也可能开始，计入当天次数。`)}</div>
             <div class="seg" role="radiogroup" aria-label="她自己的时间">${levels.map(([value, name]) =>
               `<button role="radio" aria-checked="${own.level === value}" data-own-time="${value}">${name}</button>`).join('')}</div>
-            <small>她会用你的模型上网逛逛、写点东西。每天最多 3 次，选“少”最多 2 次。一起专注满 5 分钟后也可能开始，计入当天次数。</small></div>
+            <small>使用你的模型，可能产生费用。</small><small data-note class="bad" role="status"></small></div>
             <div class="fld"><div class="fld-head"><label>她的档案</label>
-              ${persona.custom ? '<button class="b2" data-reset-persona>恢复默认</button>' : ''}<button class="b2" data-edit-persona>编辑</button></div>
+              ${persona.custom ? `<button class="ib" data-reset-persona aria-label="恢复默认档案">${icon('undo')}</button>` : ''}<button class="ib" data-edit-persona aria-label="编辑她的档案">${icon('edit')}</button></div>
               <article class="doc md profile">${markdown(persona.text)}</article>
               ${persona.active ? '' : '<small>改动在下次启动后台时生效。</small>'}</div>`;
         },
@@ -67,28 +75,43 @@ export function settingsPanel({ api, desktop, music, models, store, showTour }) 
           const lines = remembered(aboutYou);
           pg.innerHTML = `<div class="fld"><label>我的头像</label>
             <div class="avatar-row"><button class="avatar-pick" data-pick-avatar aria-label="更换头像"><span class="av you"></span><span class="avatar-tip">更换</span></button>
-            ${hasAvatar() ? '<button class="b2" data-clear-avatar>恢复默认</button>' : ''}</div>
+            ${hasAvatar() ? `<button class="ib" data-clear-avatar aria-label="恢复默认头像">${icon('undo')}</button>` : ''}</div>
             <input type="file" accept="image/*" data-avatar-file hidden><p class="bad" data-note></p></div>
-            <div class="fld"><div class="fld-head"><label>她记得的关于你</label>${aboutYou.trim() ? '<button class="b2" data-edit-about>编辑全部</button>' : ''}</div>
-              ${lines.length ? `<ul class="memory-list">${lines.map(line => `<li><span>${esc(line.text)}</span><button class="ib x" data-forget="${line.at}" aria-label="删掉这一条"><svg class="i"><use href="#x"/></svg></button></li>`).join('')}</ul>`
+            <div class="activity-calendar"></div>
+            <div class="fld"><div class="fld-head"><label>她记得的关于你</label>${aboutYou.trim() ? `<button class="ib" data-edit-about aria-label="编辑全部记忆">${icon('edit')}</button>` : ''}</div>
+              ${lines.length ? `<ul class="memory-list">${lines.map(line => `<li><span>${esc(line.text)}</span><button class="ib danger" data-forget="${line.at}" aria-label="删除该条记忆">${icon('trash')}</button></li>`).join('')}</ul>`
                 : '<p class="from">她还没记下什么。聊得多了，她会记下关于你的事，这里都看得到。</p>'}</div>`;
+          activityCalendar(pg.querySelector('.activity-calendar'), { api, focus, signal });
         },
-        async general() {
-          const [prefs, listing, info] = await Promise.all([desktop.prefs.get(), desktop.music.list(), desktop.app.info()]);
-          const volume = Math.round((prefs.volume ?? .3) * 100);
+        async general(signal) {
+          const info = await desktop.app.info();
+          if (signal.aborted) return;
+          const volume = Math.round(music.volume() * 100);
           pg.innerHTML = `<label class="rng"><span>音乐</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
-            <div class="fld"><label>音乐文件夹</label><div class="row"><input readonly value="${esc(listing.folder)}"><button class="b2" data-folder>更换…</button></div><small>${listing.files.length} 首。CRT 上的歌单来自这里</small></div>
-            <div class="fld"><label>数据位置</label><div class="row"><input readonly value="${esc(info.dataDir)}"><button class="b2" data-open-data>打开文件夹</button></div><small>对话、记忆、月笔记和任务记录都在这里</small></div>
-            <button class="b2" data-tour>重新参观房间${icon('back')}</button>
-            <button class="b2" data-result-tour>重新查看成果引导${icon('back')}</button>
+            <div class="fld"><div class="help-label"><label for="settings-music-folder">音乐文件夹</label>${helpIcon('音乐文件夹说明')}</div>
+              <div class="row settings-path"><input id="settings-music-folder" readonly><button class="ib" data-folder aria-label="更换音乐文件夹">${icon('folder')}</button></div>
+              <small data-music-error class="warn" role="status" hidden></small></div>
+            <div class="fld"><div class="help-label"><label for="settings-data-folder">数据位置</label>${helpIcon('数据位置说明', '对话、记忆、月笔记和任务记录都存放在这里。')}</div>
+              <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div></div>
+            <div class="settings-actions"><button class="b2" data-tour>${icon('book')}重新参观房间</button>
+            <button class="b2" data-result-tour>${icon('book')}重新查看成果引导</button></div>
             <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small>
             <div class="about"><b>Days with Miku</b><span>${esc(info.version)}</span>
-              <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="b2" data-url="https://github.com/freezinlove/days-with-miku">打开</button></div></div>`;
+              <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="ib" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
           pg.dataset.dir = info.dataDir;
+          const path = pg.querySelector('#settings-music-folder'), help = pg.querySelector('[aria-label="音乐文件夹说明"]');
+          const error = pg.querySelector('[data-music-error]');
+          const unsubscribe = music.subscribe(({ tracks, folder, unavailable }) => {
+            path.value = folder;
+            help.dataset.help = `当前歌单共有 ${tracks.length} 首歌曲。CRT 上的歌单来自音乐文件夹。`;
+            error.hidden = !unavailable;
+            error.textContent = unavailable ? '暂时无法读取音乐文件夹，已保留原歌单。恢复访问后会自动更新，也可以更换文件夹。' : '';
+          });
+          signal.addEventListener('abort', unsubscribe, { once: true });
         },
       };
       el.onclick = async event => {
-        const t = event.target.closest('button'); if (!t) return;
+        const t = event.target.closest('button'); if (!t || t.disabled || t.hasAttribute('data-help')) return;
         if (t.hasAttribute('data-tour')) return showTour();
         if (t.hasAttribute('data-result-tour')) {
           replayResultTour();
@@ -101,17 +124,34 @@ export function settingsPanel({ api, desktop, music, models, store, showTour }) 
         const note = text => { const n = pg.querySelector('[data-note]'); if (n) n.textContent = text; };
         try {
           if (t.dataset.ownTime) {
-            await api('/own-time', { level: t.dataset.ownTime });
-            return current() && pg.querySelectorAll('[data-own-time]').forEach(b => b.setAttribute('aria-checked', String(b === t)));
+            const levels = pg.querySelectorAll('[data-own-time]');
+            levels.forEach(b => { b.disabled = true; });
+            try {
+              await api('/own-time', { level: t.dataset.ownTime });
+              if (current()) levels.forEach(b => b.setAttribute('aria-checked', String(b === t)));
+              return;
+            } finally { levels.forEach(b => { b.disabled = false; }); }
           }
           if (t.hasAttribute('data-edit-persona')) return editor(persona.text, 'persona');
           if (t.hasAttribute('data-edit-about')) return editor(aboutYou, 'about');
           if (t.hasAttribute('data-long-cancel')) return show(page);
           if (t.hasAttribute('data-long-save') && pg.dataset.editing === 'persona') {
-            await api('/persona', { text: pg.querySelector('[data-long]').value });
-            return current() && show(page);
+            const draft = pg.querySelector('[data-long]'), text = draft.value;
+            t.disabled = true;
+            try { await api('/persona', { text }); }
+            finally { t.disabled = false; }
+            if (current()) {
+              persona.text = text;
+              if (draft.value === text) return show(page);
+              note('已保存提交的内容。草稿还有修改，可以继续保存。');
+            }
+            return;
           }
-          if (t.hasAttribute('data-reset-persona')) { await api('/persona', { reset: true }); return current() && show('miku'); }
+          if (t.hasAttribute('data-reset-persona')) {
+            t.disabled = true;
+            try { await api('/persona', { reset: true }); return current() && show('miku'); }
+            finally { t.disabled = false; }
+          }
           if (t.dataset.forget !== undefined || t.hasAttribute('data-long-save')) {
             const draft = pg.querySelector('[data-long]');
             const expected = aboutYou;
@@ -141,7 +181,11 @@ export function settingsPanel({ api, desktop, music, models, store, showTour }) 
             if (draft && draft.value !== text) { aboutYou = text; t.disabled = false; return; }
             return show('me');
           }
-          if (t.hasAttribute('data-folder')) { await desktop.music.choose(); await music.reload(); return current() && show('general'); }
+          if (t.hasAttribute('data-folder')) {
+            t.disabled = true;
+            try { return await desktop.music.choose(); }
+            finally { t.disabled = false; }
+          }
           if (t.hasAttribute('data-pick-avatar')) return pg.querySelector('[data-avatar-file]').click();
           if (t.hasAttribute('data-clear-avatar')) { clearAvatar(); return show('me'); }
           if (t.hasAttribute('data-open-data')) return await desktop.shell.open(pg.dataset.dir);

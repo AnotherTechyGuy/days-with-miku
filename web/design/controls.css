@@ -24,7 +24,7 @@ svg.i{
   width:var(--icon-md);height:var(--icon-md);flex:none;pointer-events:none;
   fill:none;stroke:currentColor;stroke-width:var(--icon-stroke);stroke-linecap:round;stroke-linejoin:round
 }
-:where(.lk,.path-chip,.st .k,.st .q,.changes-tab,.b1,.b2,.res-kinds,.res-folder,.gh.fold,#chat-latest) .i,
+:where(.lk,.path-chip,.st .k,.st .q,.changes-tab,.b1,.b2,.res-kinds,.gh.fold,#chat-latest) .i,
 .ctx>.i,.file-tab [data-tab] .i,.file-change summary>.i{
   width:var(--icon-sm);height:var(--icon-sm)
 }
@@ -136,7 +136,22 @@ body:is(.away,.ui-hidden,:has(#tour[open])) .control-tip{display:none}
 .b1:disabled{opacity:.5;cursor:default}
 .b2{color:var(--paper-mid)}
 .b2:hover{color:var(--paper-ink)}
+:where(.set,#connection,.res-actions,.res-choose,.res-check) .b2,.ib.txt[data-remove]{padding:var(--space-2) var(--space-4)}
+/* Settings actions use the same warm tint as the segmented control track. */
+:where(.set,.res-actions,.res-choose,.res-check) .b2,.ib.txt[data-remove],.set .provider-choices button{
+  background:var(--paper-hover);
+  &:not(:disabled):is(:hover,:focus-visible){background:var(--paper-selected)}
+  &:not(:disabled):is(:active,[aria-expanded=true],details[open]>summary){background:var(--paper-line-2)}
+}
+#connection .b2{
+  background:var(--field-bg);box-shadow:inset 0 0 0 1px var(--paper-line);
+  &:not(:disabled):is(:hover,:focus-visible){
+    background:var(--field-focus);box-shadow:inset 0 0 0 1px var(--paper-line-2);
+  }
+  &:not(:disabled):is(:active,[aria-expanded=true],details[open]>summary){background:var(--paper-selected)}
+}
 .b2.danger{color:var(--rose)}
+.b2:disabled{opacity:.5}
 
 .fld{display:flex;flex-direction:column;gap:var(--space-2)}
 .fld>label{font-size:var(--text-label);color:var(--paper-mid)}
@@ -151,7 +166,7 @@ body:is(.away,.ui-hidden,:has(#tour[open])) .control-tip{display:none}
 .fld small{font-size:var(--text-meta);color:var(--paper-faint)}
 .fld .chk{display:flex;align-items:center;gap:var(--space-3);color:var(--paper-mid)}
 /* Popovers, searchable model menu and native select pickers. */
-.menu,select::picker(select){
+.menu,.provider-check,select::picker(select){
   padding:var(--menu-padding);
   border:1px solid var(--paper-line-2);
   border-radius:var(--radius-popover);
@@ -168,7 +183,7 @@ body:is(.away,.ui-hidden,:has(#tour[open])) .control-tip{display:none}
 :is(.menu button,select option,.set nav button):not(:disabled):is(:hover,:focus-visible){
   color:var(--control-strong);background:var(--control-hover);
 }
-:is(.menu button,select option,.set nav button):not(:disabled):is(:active,[aria-pressed=true],:checked,[aria-current=true],[aria-current=page]){
+:is(.menu button,select option,.set nav button):not(:disabled):is(:active,[aria-pressed=true],[aria-checked=true],:checked,[aria-current=true],[aria-current=page]){
   background:var(--control-selected);color:var(--control-strong);font-weight:var(--weight-medium);
 }
 .menu button:disabled,select option:disabled{opacity:.55;cursor:default}
@@ -201,7 +216,7 @@ body:is(.away,.ui-hidden,:has(#tour[open])) .control-tip{display:none}
   border-radius:calc(var(--radius-control) - var(--space-1));color:var(--paper-mid)
 }
 .seg button:hover{background:var(--paper-selected);color:var(--paper-ink)}
-.seg button[aria-checked=true]{background:var(--action-bg);color:var(--paper-2);font-weight:var(--weight-medium)}
+.seg button:is([aria-checked=true],[aria-pressed=true]){background:var(--action-bg);color:var(--paper-2);font-weight:var(--weight-medium)}
 
 .ok{color:var(--green);font-size:var(--text-body)}
 .bad{color:var(--rose);font-size:var(--text-body)}

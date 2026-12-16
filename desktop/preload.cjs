@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const listen = (channel, callback) => {
   const handler = (_event, value) => callback(value);
   ipcRenderer.on(channel, handler);
-  return () => ipcRenderer.removeListener(channel, handler);
+  return () => { ipcRenderer.removeListener(channel, handler); };
 };
 
 const desktopPage = process.isMainFrame && location.href === 'miku://app/web/index.html';
@@ -24,7 +24,8 @@ if (desktopPage) contextBridge.exposeInMainWorld('miku', {
   onConnection: callback => listen('api:connection', callback),
   onRoomVisibility: callback => listen('room:visibility', callback),
   roomParked: () => ipcRenderer.invoke('room:parked'),
-  music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose') },
+  music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose'),
+    onChanged: callback => listen('music:changed', callback) },
   files: { pick: () => ipcRenderer.invoke('files:pick'), pickFolder: () => ipcRenderer.invoke('files:pick-folder'),
     // Dropped files carry their path only through webUtils; main tells files from folders.
     dropped: files => ipcRenderer.invoke('files:kinds', [...files].map(file => webUtils.getPathForFile(file)).filter(Boolean)),

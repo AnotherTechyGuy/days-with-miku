@@ -8,13 +8,15 @@ import { temporary } from './helpers.js';
 
 export type Packet = Record<string, any>;
 type ToolCall = { name: string; args: Packet };
-export function answer(response: ServerResponse, content: string | ToolCall | ToolCall[], inputTokens = 10, finish?: 'length') {
+export function answer(response: ServerResponse, content: string | ToolCall | ToolCall[], inputTokens = 10, finish?: 'length', cachedTokens?: number) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const tool = typeof content !== 'string';
   const calls = !tool ? [] : Array.isArray(content) ? content : [content];
   const delta = tool ? { role: 'assistant', tool_calls: calls.map((call, index) => ({ index, id: index ? `call-fixture-${index}` : 'call-fixture',
     type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } })) } : { role: 'assistant', content };
-  for (const [value, finish_reason] of [[delta, null], [{}, finish ?? (tool ? 'tool_calls' : 'stop')]]) response.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }], usage: { prompt_tokens: inputTokens, completion_tokens: 1, total_tokens: inputTokens + 1 } })}\n\n`);
+  const usage = { prompt_tokens: inputTokens, completion_tokens: 1, total_tokens: inputTokens + 1,
+    prompt_tokens_details: cachedTokens === undefined ? undefined : { cached_tokens: cachedTokens } };
+  for (const [value, finish_reason] of [[delta, null], [{}, finish ?? (tool ? 'tool_calls' : 'stop')]]) response.write(`data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: value, finish_reason }], usage })}\n\n`);
   response.end('data: [DONE]\n\n');
 }
 

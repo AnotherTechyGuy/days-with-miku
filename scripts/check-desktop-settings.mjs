@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { dialog } from 'electron';
+import { request } from '../dist/client.js';
+import { musicDirectory } from '../desktop/music-folder.js';
+
+const file = n => `${String(n).padStart(2, '0')} - Fixture.wav`;
+const wav = Buffer.alloc(44 + 8000 * 2 * 90);
+wav.write('RIFF', 0);
+wav.writeUInt32LE(wav.length - 8, 4);
+wav.write('WAVEfmt ', 8);
+wav.writeUInt32LE(16, 16);
+wav.writeUInt16LE(1, 20);
+wav.writeUInt16LE(1, 22);
+wav.writeUInt32LE(8000, 24);
+wav.writeUInt32LE(16000, 28);
+wav.writeUInt16LE(2, 32);
+wav.writeUInt16LE(16, 34);
+wav.write('data', 36);
+wav.writeUInt32LE(wav.length - 44, 40);
+
+export async function prepareSettingsMusic(profile) {
+  const folder = join(profile, 'music-fixture');
+  await mkdir(folder);
+  await Promise.all(Array.from({ length: 10 }, (_, index) => writeFile(join(folder, file(index + 1)), wav)));
+  await writeFile(join(folder, 'cover.jpg'), 'ignore');
+  await writeFile(join(profile, 'desktop.json'), JSON.stringify({ musicFolder: folder, track: file(1), volume: .37 }));
+  return folder;
+}
+
+export async function checkSettings(window, profile, folder, provider, capture) {
+  const page = window.webContents;
+  const read = expression => page.executeJavaScript(expression, true).catch(error => {
+    throw Error(error.message + '\n' + expression);
+  });
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => read(query(selector) + '.click()');
+  async function until(expression) {
+    const end = Date.now() + 15000;
+    while (!await read(expression)) {
+      if (Date.now() > end) throw Error('等待设置界面变化超时：' + expression + '\n' + await read(`JSON.stringify({
+        media: window.fixturePlayer && [fixturePlayer.currentTime, fixturePlayer.duration, fixturePlayer.readyState, fixturePlayer.error?.message],
+        music: mikuCheck.music(), visible: document.visibilityState, panel: document.body.className,
+        pointer: window.settingsFixturePointer, label: document.querySelector('.control-tip')?.textContent,
+      })`));
+      await wait(65);
+    }
+  }
+  const visible = selector => until(`!!${query(selector)}?.checkVisibility()`);
+  const tab = async (name, selector) => { await click(`[data-page=${name}]`); await visible(selector); };
+  async function move(selector) {
+    const rect = await read(`${query(selector)}.getBoundingClientRect().toJSON()`);
+    const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
+    await read(`window.settingsFixturePointer = document.elementFromPoint(${x}, ${y})?.outerHTML.slice(0, 160)`);
+    if (selector !== '#settings-help-tip:popover-open') {
+      page.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+      await wait(30);
+    }
+    page.sendInputEvent({ type: 'mouseMove', x, y });
+  }
+  function press(keyCode) {
+    page.sendInputEvent({ type: 'keyDown', keyCode });
+    page.sendInputEvent({ type: 'keyUp', keyCode });
+  }
+  async function shot(name) { await wait(280); await capture(name); }
+  const checkButton = async selector => {
+    await visible(selector);
+    assert.ok(await read(`(() => {
+      const style = getComputedStyle(${query(selector)});
+      return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(style.paddingInlineStart) > 0;
+    })()`), selector + ' 应有常驻底色和内边距');
+  };
+  const service = (path, data) => request(process.env.MIKU_HOME, path, data);
+  await service('/connections', { name: '本地测试服务', api: 'openai-completions', baseUrl: provider.baseUrl,
+    models: ['fixture-chat', 'fixture-work'], apiKey: 'local-settings-fixture-key' });
+  await service('/own-time', { level: 'off' });
+  const { text: expected } = await service('/about-you');
+  await service('/about-you', { expected, text: '# 记忆\n\n- 喜欢听安静的音乐。\n- 在下午记录专注时长。' });
+  const skill = join(profile, 'settings-skill');
+  await mkdir(skill);
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: settings-fixture\ndescription: 本地验收用的示例 Skill。\n---\n正文。\n');
+  await service('/resources', { action: 'add', source: skill });
+
+  window.setContentSize(1600, 900);
+  window.show();
+  window.focus();
+  page.focus();
+  page.setAudioMuted(true);
+  await read(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'paused');
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { configurable: true, get() {
+      if (this.src.includes('/music/')) window.fixturePlayer = this;
+      return get.call(this);
+    }});
+  })()`);
+  await click('[data-open=settings]');
+  await visible('[data-provider-edit]');
+  await wait(1000);
+  await checkButton('[data-provider-check]');
+  assert.ok(await read(`(() => {
+    const size = selector => document.querySelector(selector).getBoundingClientRect().height;
+    return size('[data-add-provider]') >= size('[data-role=companion] summary') - 1 &&
+      size('[data-provider-edit]') === size('#ws .wh [data-nav=close]');
+  })()`), '设置页与公共控件保持相同的按钮尺寸');
+  await shot('01-model-1600');
+  await move('[data-provider-delete]');
+  await visible('.control-tip');
+  await shot('09-delete-hover-1600');
+  await click('[data-provider-edit]');
+  await visible('[data-directory-fetch]');
+  for (const selector of ['[data-directory-fetch]', '[data-directory-toggle]', '.advanced summary', '[data-save-only]', '[data-cancel]'])
+    await checkButton(selector);
+  const advancedAligned = `(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const button = rect('.advanced summary'), form = rect('.connection-form');
+    return Math.abs(button.left - form.left) < 1 && button.width < form.width;
+  })()`;
+  assert.ok(await read(advancedAligned), '收起的高级按钮靠左且不占满整行');
+  await click('.advanced summary');
+  assert.ok(await read(advancedAligned), '展开后高级按钮保持靠左');
+  await shot('02-model-editor-1600');
+  await tab('ext', '[data-res]');
+  await shot('03-resources-1600');
+  await tab('miku', '[data-edit-persona]');
+  await shot('04-miku-1600');
+  await tab('me', '.activity-grid');
+  await checkButton('.activity-metric');
+  assert.ok(await read(`getComputedStyle(document.querySelector('.activity-metric')).backgroundColor ===
+    getComputedStyle(document.querySelector('.activity-modes')).backgroundColor`), '统计下拉按钮与分段控件使用相同底色');
+  const zoom = page.getZoomFactor();
+  try {
+    page.setZoomFactor(1.25);
+    await wait(300);
+    assert.ok(await read(`['.set .pg', '.activity-overview', '.activity-controls'].every(selector => {
+      const el = document.querySelector(selector);
+      return el.scrollWidth <= el.clientWidth + 1;
+    })`), '125% 缩放下设置页无横向溢出');
+    await shot('activity-zoom-125');
+  } finally { page.setZoomFactor(zoom); }
+  await click('.activity-metric');
+  await visible('[data-metric=both]');
+  await click('[data-metric=both]');
+  assert.equal(await read('document.querySelectorAll(".activity-calendar [data-help]:not([hidden])").length'), 2);
+  await shot('05-activity-1600');
+  await tab('general', '[data-folder]');
+  await checkButton('[data-tour]');
+  await checkButton('[data-result-tour]');
+  await shot('06-general-1600');
+
+  const help = '[aria-label="音乐文件夹说明"]';
+  const tip = '#settings-help-tip:popover-open';
+  const count = n => until(`mikuCheck.music().tracks.length === ${n} && ${query(help)}.dataset.help.includes('共有 ${n} 首')`);
+  await count(10);
+  await move('[data-open-data]');
+  await visible('.control-tip');
+  await shot('08-icon-hover-1600');
+  for (const [width, height] of [[960, 540], [2560, 1440]]) {
+    window.setContentSize(width, height);
+    await wait(300);
+    if (width > 1600 && window.getContentSize().join() !== [width, height].join()) {
+      console.log('2560×1440 不可用，实际内容区为 ' + window.getContentSize().join('×'));
+      continue;
+    }
+    assert.deepEqual(window.getContentSize(), [width, height]);
+    const pathFits = `Array.from(document.querySelectorAll('.settings-path')).every(row => {
+      const input = row.firstElementChild.getBoundingClientRect(), button = row.lastElementChild.getBoundingClientRect();
+      return Math.abs(input.height - button.height) < 1 && input.right < button.left && button.right <= row.getBoundingClientRect().right + 1;
+    })`;
+    assert.ok(await read(pathFits));
+    await move(help);
+    await visible(tip);
+    assert.ok(await read(`(() => { const r = ${query(tip)}.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`));
+    await shot(width === 960 ? '10-general-narrow-960' : '11-general-2560');
+    press('Escape');
+  }
+  window.setContentSize(1600, 900);
+  await wait(300);
+  await move(help);
+  await visible(tip);
+  assert.equal(await read(`${query(help)}.getAttribute('aria-describedby')`), 'settings-help-tip');
+  assert.equal(await read(`${query(help)}.hasAttribute('title')`), false);
+  await shot('07-music-help-1600');
+  await move(tip);
+  await wait(260);
+  await visible(tip);
+  await until('mikuCheck.music().playing && fixturePlayer.currentTime > 1');
+  const progress = await read('fixturePlayer.currentTime');
+  await writeFile(join(folder, file(11)), wav);
+  await count(11);
+  assert.match(await read(`${query(tip)}.textContent`), /11 首/);
+  assert.ok(await read(`mikuCheck.music().playing && mikuCheck.music().index === 0 && fixturePlayer.currentTime >= ${progress}`));
+  assert.equal(await read('fixturePlayer.volume'), .37);
+  press('Escape');
+  await until(`!${query(tip)} && !document.querySelector('#ws').hidden`);
+  await click(help);
+  await visible(tip);
+  await tab('miku', '[data-edit-persona]');
+  await until(`!${query(tip)}`);
+  await tab('general', '[data-folder]');
+  await read(`${query(help)}.focus({focusVisible:true})`);
+  await visible(tip);
+  press('Escape');
+  await until(`!${query(tip)}`);
+
+  await click('#music [data-m=pp]');
+  await until('!mikuCheck.music().playing');
+  const pausedAt = await read('fixturePlayer.currentTime');
+  await rm(join(folder, file(11)));
+  await count(10);
+  assert.equal(await read('fixturePlayer.currentTime'), pausedAt);
+  assert.equal(await read('mikuCheck.music().playing'), false);
+  const renamed = '02 - Renamed fixture.wav';
+  await rename(join(folder, file(2)), join(folder, renamed));
+  await until(`mikuCheck.music().tracks.some(track => track.file === ${JSON.stringify(renamed)})`);
+  await read(`(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (String(text).includes('Renamed fixture')) window.observedCrtTrack = true;
+      return fillText.call(this, text, ...args);
+    };
+    mikuCheck.openCrt();
+  })()`);
+  await until('window.observedCrtTrack === true');
+  await read('mikuCheck.leaveCrt()');
+  await visible('[data-open=settings]');
+  if (!await read(`!!${query(help)}?.checkVisibility()`)) {
+    if (!await read(`!!${query('[data-page=general]')}?.checkVisibility()`)) await click('[data-open=settings]');
+    await tab('general', '[data-folder]');
+  }
+  await read('window.musicNotifications = 0; void (window.stopMusicFixture = miku.music.onChanged(() => window.musicNotifications++))');
+  await Promise.all([11, 12, 13].map(n => writeFile(join(folder, file(n)), wav)));
+  await count(13);
+  await wait(550);
+  assert.equal(await read('window.musicNotifications'), 1, '批量事件只通知一次');
+  await rm(join(folder, file(1)));
+  await count(12);
+  assert.equal(await read('mikuCheck.music().tracks[mikuCheck.music().index].file'), renamed);
+  assert.equal(await read('mikuCheck.music().playing'), false);
+  await click('#music [data-m=pp]');
+  await until('mikuCheck.music().playing');
+  await rm(join(folder, renamed));
+  await count(11);
+  assert.equal(await read('mikuCheck.music().tracks[mikuCheck.music().index].file'), file(3));
+  assert.equal(await read('mikuCheck.music().playing'), true);
+
+  const outside = folder + '-moved';
+  await rename(folder, outside);
+  await visible('[data-music-error]');
+  await count(11);
+  await rename(outside, folder);
+  await until(`${query('[data-music-error]')}.hidden`);
+  await count(11);
+
+  const alternate = join(profile, 'other-music');
+  await mkdir(alternate);
+  await writeFile(join(alternate, 'New folder.wav'), wav);
+  const choose = dialog.showOpenDialog;
+  try {
+    const before = await read('fixturePlayer.currentTime');
+    dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+    await click('[data-folder]');
+    await until(`!${query('[data-folder]')}.disabled`);
+    assert.ok(await read(`fixturePlayer.currentTime >= ${before}`));
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [alternate] });
+    await click('[data-folder]');
+    await count(1);
+    assert.equal(await read('mikuCheck.music().folder'), alternate);
+  } finally { dialog.showOpenDialog = choose; }
+  const notices = await read('window.musicNotifications');
+  await writeFile(join(folder, 'Old folder.wav'), wav);
+  await wait(700);
+  assert.equal(await read('window.musicNotifications'), notices);
+  await rm(join(alternate, 'New folder.wav'));
+  await count(0);
+  assert.ok(await read('mikuCheck.music().index === -1 && !mikuCheck.music().playing && document.getElementById("music").hidden'));
+  await read('window.stopMusicFixture()');
+
+  const notifications = new EventEmitter();
+  const builtIn = musicDirectory(folder, () => notifications.emit('change'));
+  try {
+    await writeFile(join(folder, 'playlist.m3u8'), `${file(5)}\n${file(3)}\n`);
+    assert.deepEqual((await builtIn.list(folder)).files.slice(0, 2), [file(5), file(3)]);
+    const reordered = once(notifications, 'change', { signal: AbortSignal.timeout(6000) });
+    await writeFile(join(folder, 'playlist.m3u8'), `${file(6)}\n${file(4)}\n`);
+    await reordered;
+    assert.deepEqual((await builtIn.list(folder)).files.slice(0, 2), [file(6), file(4)]);
+  } finally { builtIn.stop(); }
+  console.log('设置五页、说明及按钮状态、实时歌单和播放状态通过');
+}

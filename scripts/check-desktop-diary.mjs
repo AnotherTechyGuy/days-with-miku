@@ -3,10 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { request } from '../dist/client.js';
+import { DatabaseSync } from 'node:sqlite';
 
 export async function checkDiary(window, shot) {
   const data = process.env.MIKU_HOME;
-  const read = js => window.webContents.executeJavaScript(js);
+  const read = js => window.webContents.executeJavaScript(js)
+    .catch(cause => { throw new Error('Electron expression failed: ' + js, { cause }); });
   const query = css => 'document.querySelector('+JSON.stringify(css)+')';
   async function until(code) {
     const deadline = Date.now()+30000;
@@ -154,5 +156,195 @@ export async function checkDiary(window, shot) {
   window.setContentSize(width,height);
   await click('[data-nav=close]');
   await arrive('main');
+  await checkActivity(window, shot, { read, until, click, query });
   console.log('日记、留言、草稿、冲突、日期、头像、面板与聊天通过。');
+}
+
+async function checkActivity(window, shot, { read, until, click, query }) {
+  const today = new Date();
+  const local = date => new Intl.DateTimeFormat('sv-SE').format(date);
+  const sample = new Date(today); sample.setDate(today.getDate() - 1);
+  const yesterday = local(sample), year = today.getFullYear();
+  const longYear = year - 2, longTotal = 8_765_432_109_876_543;
+  const data = process.env.MIKU_HOME;
+  const db = new DatabaseSync(join(data, 'focus.sqlite'));
+  try {
+    const focus = db.prepare("INSERT INTO focus VALUES (?, 'pomodoro', ?, ?)");
+    const tokens = db.prepare('INSERT INTO token_response VALUES (?, ?, ?)');
+    for (let i = 1; i <= 365; i++) {
+      const day = new Date(today); day.setDate(day.getDate() - i);
+      const date = local(day);
+      if (i % 5 !== 0) focus.run('calendar-fixture-' + i, date, i === 1 ? 9_300_000 : (i * 59 % 270) * 60_000);
+      if (i % 9 !== 0) tokens.run('calendar-fixture-' + i, date, i * 15869 % 133700);
+    }
+    tokens.run('calendar-long-total', longYear + '-07-01', longTotal);
+    db.prepare('UPDATE token_coverage SET day = (SELECT min(day) FROM token_response)').run();
+  } finally { db.close(); }
+  window.setContentSize(1600, 900);
+  await click('[data-open=settings]');
+  await click('[data-page=me]');
+  await until("document.querySelectorAll('.activity-chart').length===1 && !!document.querySelector('.activity-chart.focus')");
+  await until("mikuCheck.scene().camera.target==='portrait' && mikuCheck.scene().camera.arrived && Number(getComputedStyle(document.querySelector('#ws')).opacity)===1");
+  assert.deepEqual(await read('[innerWidth,innerHeight]'), [1600, 900]);
+  const selectMetric = '.activity-metric', menu = '.activity-metric-menu';
+  const menuOpen = `Boolean(document.querySelector('${menu}:popover-open'))`;
+  const inViewport = selector => `(() => {
+    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+    return !!r && r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  })()`;
+  const selectView = view => '[data-view="' + view + '"]';
+  const pressed = view => read(query(selectView(view)) + '.getAttribute("aria-pressed")');
+  const press = keyCode => {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  const closeMenu = () => until('!(' + menuOpen + ')');
+  const choose = async metric => {
+    await click(selectMetric);
+    await until(menuOpen);
+    await click('[data-metric="' + metric + '"]');
+    await closeMenu();
+  };
+  const capture = async name => { await wait(220); await shot('activity-layout-' + name); };
+  assert.equal(await read(query(selectMetric) + '.textContent.trim()'), '专注时间');
+  assert.equal(await pressed('day'), 'true');
+  assert.equal(await read(query('[data-year="1"]') + '.disabled'), true);
+  await read(`window.activityNeighbors = [
+    document.querySelector('.activity-calendar').previousElementSibling,
+    document.querySelector('.activity-calendar').nextElementSibling,
+  ]`);
+  await capture('focus-1600');
+  const gridY = query('.activity-grid') + '.getBoundingClientRect().top';
+  const beforeMenu = await read(gridY);
+  await click(selectMetric);
+  await until(menuOpen);
+  assert.equal(await read(gridY), beforeMenu);
+  assert.ok(await read(inViewport(menu + ':popover-open')));
+  assert.equal(await read(query('[data-metric=focus]') + '.getAttribute("aria-checked")'), 'true');
+  await until("document.activeElement.dataset.metric === 'focus'");
+  await capture('menu-1600');
+  window.webContents.focus();
+  press('Down');
+  await until("document.activeElement.dataset.metric === 'token'");
+  press('Enter');
+  await closeMenu();
+  assert.equal(await read(query(selectMetric) + '.textContent.trim()'), 'Token 用量');
+  assert.equal(await read(query(selectMetric + ' use') + '.getAttribute("href")'), '#box');
+  await capture('token-1600');
+  await click(selectMetric);
+  await until(menuOpen + " && document.activeElement.dataset.metric === 'token'");
+  press('Escape');
+  await closeMenu();
+  assert.ok(await read("document.activeElement.classList.contains('activity-metric') && !document.querySelector('#ws').hidden"));
+  await click(selectMetric);
+  await until(menuOpen);
+  const outside = await read(`(() => {
+    const r = document.querySelector('.set .pg label').getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+  for (const type of ['mouseDown', 'mouseUp']) window.webContents.sendInputEvent({ type, ...outside, button: 'left', clickCount: 1 });
+  await closeMenu();
+
+  const labels = { focus: '专注时间', token: 'Token 用量', both: '同时显示' };
+  for (const metric of Object.keys(labels)) {
+    await choose(metric);
+    assert.equal(await read(query(selectMetric) + '.textContent.trim()'), labels[metric]);
+    for (const view of ['day', 'week', 'total']) {
+      await click(selectView(view));
+      assert.equal(await pressed(view), 'true');
+      assert.equal(await read("document.querySelectorAll('.activity-chart').length"), metric === 'both' ? 2 : 1);
+      assert.equal(await read("document.querySelectorAll('.activity-summary-name').length"), metric === 'both' ? 2 : 0);
+      assert.ok(await read('Boolean(' + query('.activity-cell[data-level="4"]') + ')'));
+      if (metric === 'both') {
+        assert.ok(await read(`(() => {
+          const [first, second] = document.querySelectorAll('.activity-grid');
+          const columns = grid => [...grid.querySelectorAll('.activity-month')].map(el => el.getBoundingClientRect().x);
+          return first.getBoundingClientRect().left === second.getBoundingClientRect().left &&
+            JSON.stringify(columns(first)) === JSON.stringify(columns(second));
+        })()`));
+        await capture(({ day: 'both', week: 'week', total: 'total' })[view] + '-1600');
+      }
+    }
+  }
+  assert.ok(await read(`(() => {
+    const root = document.querySelector('.activity-calendar'), [avatar, memory] = window.activityNeighbors;
+    return root.previousElementSibling === avatar && root.nextElementSibling === memory &&
+      !!avatar.querySelector('[data-pick-avatar]') && memory.textContent.includes('她记得的关于你');
+  })()`));
+
+  window.setContentSize(2560, 1440);
+  await wait(250);
+  const large = await read('[innerWidth,innerHeight]');
+  if (large[0] === 2560 && large[1] === 1440) {
+    assert.ok(await read(inViewport('.activity-overview')));
+    await capture('large-2560');
+  } else console.log('未获得 2560 × 1440 内容区，实际为', large);
+
+  window.setContentSize(960, 540);
+  await until('innerWidth===960 && innerHeight===540');
+  for (const target of [year - 1, longYear]) {
+    await click('[data-year="-1"]');
+    await until(query('.activity-year span') + '.textContent===' + JSON.stringify(target + ' 年') + ' && !!document.querySelector(".activity-grid")');
+  }
+  await choose('token');
+  assert.equal(await pressed('total'), 'true');
+  assert.equal(await read(query('.activity-year span') + '.textContent'), longYear + ' 年');
+  assert.equal(await read(query('.activity-total strong') + '.textContent'), longTotal.toLocaleString('zh-CN'));
+  assert.ok(await read(`(() => {
+    const row = document.querySelector('.activity-overview');
+    const total = row.querySelector('.activity-total').getBoundingClientRect();
+    const year = row.querySelector('.activity-year').getBoundingClientRect();
+    return total.right <= year.left && row.scrollWidth <= row.clientWidth + 1;
+  })()`));
+  await click('[data-year="-1"]');
+  await until(query('.activity-total') + '?.textContent==="暂无记录"');
+  assert.ok(await read("!!document.querySelector('.activity-cell[data-level=missing]')"));
+  for (const target of [longYear, year - 1, year]) {
+    await click('[data-year="1"]');
+    await until(query('.activity-year span') + '.textContent===' + JSON.stringify(target + ' 年') + ' && !!document.querySelector(".activity-grid")');
+  }
+  await choose('focus');
+  await click(selectView('day'));
+  assert.ok(await read(`(() => {
+    const quantities = [...document.querySelectorAll('.activity-overview .activity-quantity')];
+    return quantities.length === 2 && quantities[0].getBoundingClientRect().top === quantities[1].getBoundingClientRect().top;
+  })()`), '最小窗口的小时和分钟应在同一行');
+  await capture('minimum-960');
+  await read(query('.activity-grid') + '.focus()');
+  await until(inViewport('.activity-tooltip:popover-open'));
+  const focusedPoint = await read(query('.activity-tooltip') + '.textContent');
+  press('Left');
+  await until(inViewport('.activity-tooltip:popover-open') + ' && ' + query('.activity-tooltip') + '.textContent!==' + JSON.stringify(focusedPoint));
+  const selection = `[document.activeElement.classList.contains('activity-grid'),
+    document.querySelector('.activity-grid-scroll').scrollLeft, document.querySelector('.activity-grid .current')?.style.gridArea]`;
+  const selected = await read(selection);
+  await read(`window.lastCalendarGrid = document.querySelector('.activity-grid');
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await until("window.lastCalendarGrid !== document.querySelector('.activity-grid')");
+  assert.deepEqual(await read(selection), selected, '刷新后保留选中的日期、滚动位置和键盘焦点');
+  press('Escape');
+  await until('!document.querySelector(".activity-tooltip:popover-open")');
+  const cellCenter = await read(`(() => {
+    const rect = document.querySelector('.activity-grid-scroll').getBoundingClientRect();
+    const cell = [...document.querySelectorAll('.activity-cell[data-level="4"]')].map(el => el.getBoundingClientRect())
+      .find(r => r.left >= rect.left && r.right <= rect.right && r.top >= rect.top && r.bottom <= rect.bottom);
+    return cell && { x: Math.round((cell.left + cell.right) / 2), y: Math.round((cell.top + cell.bottom) / 2) };
+  })()`);
+  assert.ok(cellCenter);
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...cellCenter });
+  await until(inViewport('.activity-tooltip:popover-open'));
+  console.log('活动日历已验证九种组合、年份保留、菜单与图表键盘操作、悬停提示、长数值和双图对齐。');
+  await click('[data-open=diary]');
+  await click('[data-author=user]');
+  assert.equal(await read("!!document.querySelector('.diary-focus')"), false);
+  await click('[data-prev]');
+  await until(query('.diary-focus') + '?.textContent.includes("2 小时 35 分钟")');
+  assert.equal(await read(query('.diary-focus') + '.isContentEditable'), false);
+  assert.equal((await request(data, '/diary?date=' + yesterday + '&diary=user')).focusMs, 9_300_000);
+  await shot('diary-focus-footer-960');
+  await click('[data-write]');
+  await until("!!document.querySelector('.diary-page>textarea')");
+  assert.doesNotMatch(await read(query('.diary-page>textarea') + '.value'), /专注了/);
+  await click('[data-author=miku]');
+  assert.equal(await read("!!document.querySelector('.diary-focus')"), false);
 }

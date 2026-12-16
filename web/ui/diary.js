@@ -1,14 +1,15 @@
 import { escapeHtml as esc } from './markdown.js';
 import { turnPage } from './motion.js';
 import { header, icon } from './panel.js';
+import { atMidnight, focusDuration, localDay } from './activity.js';
 
 function day(offset = 0, date = new Date()) {
   date.setDate(date.getDate() + offset);
-  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+  return localDay(date);
 }
 
 // Drafts live with the window, across author changes, calendar navigation and panel closes.
-export function diaryPanel({ api, store }) {
+export function diaryPanel({ api, store, focus }) {
   const drafts = new Map(), replies = new Map();
   return { render(el) {
     let date = day(), author = 'miku', editing = false, page;
@@ -55,8 +56,11 @@ export function diaryPanel({ api, store }) {
       try {
         const result = await api('/diary?date='+date+'&diary='+author);
         if (closed || id !== ticket) return;
-        if (editing && $('textarea')) return;
-        if (page && page.text===result.text && JSON.stringify(page.comments)===JSON.stringify(result.comments)) return;
+        drawFocus(result.focusMs);
+        if (editing && $('textarea') || page && page.text===result.text && JSON.stringify(page.comments)===JSON.stringify(result.comments)) {
+          if (page) page.focusMs = result.focusMs;
+          return;
+        }
         const input = $('.diary-reply textarea');
         const focused = input && input === document.activeElement;
         page = result;
@@ -68,6 +72,14 @@ export function diaryPanel({ api, store }) {
           restored.setSelectionRange(input.selectionStart,input.selectionEnd);
         }
       } catch (e) { if (!closed && id===ticket) problem(e.message); }
+    }
+    function drawFocus(ms) {
+      const current = $('.diary-focus');
+      if (ms === undefined || author !== 'user') { current?.remove(); return; }
+      const footer = current ?? document.createElement('footer');
+      footer.className = 'diary-focus';
+      footer.textContent = ms ? '这一天，你专注了 ' + focusDuration(ms) + '。' : '这一天没有记录到专注时间。';
+      if (!current) body.append(footer);
     }
     function draw() {
       if (!page) return;
@@ -123,6 +135,7 @@ export function diaryPanel({ api, store }) {
           form.onsubmit = e => { e.preventDefault(); if (input.value.trim()) save(false,{text:input.value}); };
         }
       }
+      drawFocus(page.focusMs);
       body.scrollTop = top;
     }
     async function loadConflict() {
@@ -170,10 +183,11 @@ export function diaryPanel({ api, store }) {
     picker.onclick = () => { syncCalendar(); picker.showPicker(); };
     picker.onchange = () => { if (picker.value && picker.validity.valid) navigate(picker.value,author); };
     const unsubscribe = store.subscribe((_,events) => {
-      if (editing && $('textarea')) return;
       if (events.some(e=>e.type==='snapshot'||e.type==='diary')) load();
     });
+    const offMidnight = atMidnight(() => { syncCalendar(); void load(); });
+    const offFocus = focus.subscribe(() => { if (author === 'user' && date < localDay()) void load(); });
     navigate(date, author);
-    return () => { closed = true; unsubscribe(); window.removeEventListener('focus',syncCalendar); };
+    return () => { closed = true; unsubscribe(); offMidnight(); offFocus(); window.removeEventListener('focus',syncCalendar); };
   }};
 }

@@ -3,14 +3,15 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { loadConfig } from '../dist/config.js';
 import { closePreview, openPreview, resultOpenPath, servePreview } from './preview.js';
 import { desktopPomodoro } from './pomodoro.js';
 import { desktopPresence } from './presence.js';
+import { isMusicFile, musicDirectory } from './music-folder.js';
 import { events, request, sendRoomAction, sendTyping } from '../dist/client.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -28,7 +29,6 @@ app.on('second-instance', () => {
 });
 const config = loadConfig();
 const prefsPath = () => join(app.getPath('userData'), 'desktop.json');
-const audio = new Set(['.mp3', '.ogg', '.flac', '.wav', '.m4a', '.aac', '.opus']);
 const desktopUrl = 'miku://app/web/index.html';
 let pomodoro, presence, mainWindow, composerId;
 
@@ -42,6 +42,11 @@ function savePrefs(value) {
 }
 const bundledMusic = join(root, 'music');
 const musicFolder = () => prefs().musicFolder || bundledMusic;
+let playableFolder;
+function musicChanged() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('music:changed');
+}
+const music = musicDirectory(bundledMusic, musicChanged);
 
 // The backend outlives the window. Join a running one, otherwise start it detached.
 async function ensureBackend() {
@@ -86,15 +91,16 @@ function serve() {
     const [mount, ...rest] = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     const dir = ['/dist/preview.js', '/dist/model-limits.js'].includes(url.pathname) ? join(root, 'dist') :
       url.pathname === '/shared/stickers.json' ? join(root, 'shared') :
-      mount === 'music' ? musicFolder() : Object.hasOwn(base, mount) && base[mount];
+      mount === 'music' ? playableFolder || musicFolder() : Object.hasOwn(base, mount) && base[mount];
     if (!dir) return new Response('not found', { status: 404 });
     const file = resolve(dir, rest.join('/') || 'index.html');
     if (!file.startsWith(resolve(dir) + sep)) return new Response('forbidden', { status: 403 });
-    if (mount === 'music' && !audio.has(extname(file).toLowerCase())) return new Response('forbidden', { status: 403 });
+    if (mount === 'music' && !isMusicFile(file)) return new Response('forbidden', { status: 403 });
     const response = await net.fetch(pathToFileURL(file).href, { headers: requestInfo.headers });
     const headers = new Headers(response.headers);
     headers.set('Content-Security-Policy', "frame-ancestors 'none'");
     headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+    if (mount === 'music') headers.set('Cache-Control', 'no-store');
     return new Response(response.body, { status: response.status, headers });
   });
 }
@@ -130,22 +136,18 @@ handle('api:request', async (_event, path, body) => {
 });
 handle('music:list', async () => {
   const folder = musicFolder();
-  try {
-    const names = (await readdir(folder, { withFileTypes: true }))
-      .filter(entry => entry.isFile() && audio.has(extname(entry.name).toLowerCase())).map(entry => entry.name).sort();
-    if (relative(bundledMusic, folder) === '') {
-      const playlist = await readFile(join(bundledMusic, 'playlist.m3u8'), 'utf8').catch(() => '');
-      const remaining = new Set(names);
-      const ordered = playlist.split(/\r?\n/).filter(name => remaining.delete(name));
-      return { folder, files: [...ordered, ...remaining] };
-    }
-    return { folder, files: names };
-  } catch { return { folder, files: [] }; }
+  const listing = await music.list(folder);
+  if (folder === musicFolder() && !listing.unavailable) playableFolder = folder;
+  return listing;
 });
 handle('music:choose', async event => {
-  const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'], defaultPath: musicFolder() });
-  if (!result.canceled && result.filePaths[0]) savePrefs({ musicFolder: result.filePaths[0] });
-  return musicFolder();
+  const current = musicFolder();
+  const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'], defaultPath: current });
+  const folder = result.filePaths[0];
+  if (result.canceled || !folder || folder === current) return;
+  savePrefs({ musicFolder: folder });
+  music.select(folder);
+  musicChanged();
 });
 handle('files:pick', async event => {
   const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openFile', 'multiSelections'] });
@@ -289,7 +291,8 @@ async function open() {
   window.webContents.on('did-finish-load', () => {
     release(); stream = new AbortController(); relay(window, stream);
   });
-  window.on('closed', () => { mainWindow = undefined; release(); });
+  window.on('focus', () => music.recover());
+  window.on('closed', () => { mainWindow = undefined; music.stop(); release(); });
   await window.loadURL(desktopUrl);
 }
 

@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AppConfig } from '../config.js';
 import { readApiKey, redactError } from '../config.js';
-import type { ExecutionFactory, ExecutionSession, HarnessEvent, InteractionAnswer, SessionDetails, SkillResource } from './index.js';
+import type { ExecutionFactory, ExecutionSession, HarnessEvent, InteractionAnswer, ModelSelection, ModelUsage, SessionDetails, SkillResource } from './index.js';
 import { PiSessionFactory } from './pi.js';
+import { backfillUsage } from './usage.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 export type ProcessRequest = { id: number; method: 'open' | 'run' | 'steer' | 'abort' | 'dispose' | 'inspect' | 'compact' | 'fork' | 'answer' | 'title' | 'tidy' | 'cancelMaintenance' | 'reviewSkills'; args: unknown[] };
@@ -29,7 +30,7 @@ class SessionProcess {
   private apiKey?: string;
   private options: OpenOptions;
 
-  constructor(private config: AppConfig, options: OpenOptions) {
+  constructor(private config: AppConfig, options: OpenOptions, private readonly recordUsage: (usage: ModelUsage) => void) {
     this.options = options;
     const source = import.meta.url.endsWith('.ts');
     this.child = fork(fileURLToPath(new URL(source ? './worker-entry.ts' : './worker-entry.js', import.meta.url)), [], {
@@ -59,7 +60,10 @@ class SessionProcess {
     if (message.type === 'response') {
       const pending = this.pending.get(message.id); this.pending.delete(message.id);
       if (message.error) pending?.reject(new Error(message.error)); else pending?.resolve(message.value);
-    } else if (message.type === 'event') this.options.onEvent(message.event);
+    } else if (message.type === 'event') {
+      if (message.event.type === 'model-usage') this.recordUsage(message.event);
+      else this.options.onEvent(message.event);
+    }
     else {
       let value: unknown, error: string | undefined;
       try {
@@ -159,6 +163,7 @@ export class PiFactory implements ExecutionFactory {
   private readonly sessions = new Map<string, SessionProcess>();
   private readonly catalog: PiSessionFactory;
   private readonly apiKey: string | undefined;
+  private recordUsage?: (usage: ModelUsage) => void;
   readonly webAccess: boolean;
   constructor(private readonly config: AppConfig, { webAccess = false } = {}) {
     this.webAccess = webAccess;
@@ -166,14 +171,22 @@ export class PiFactory implements ExecutionFactory {
     this.catalog = new PiSessionFactory(config, this.apiKey);
   }
   getModels(currentThinking?: string) { return this.catalog.getModels(currentThinking); }
+  setUsageRecorder(record: (usage: ModelUsage) => void) {
+    this.recordUsage = record;
+    this.catalog.setUsageRecorder(record);
+  }
+  backfillUsage(before: number, emit: (batch: readonly ModelUsage[]) => void, signal: AbortSignal) {
+    return backfillUsage(join(this.config.dataDir, 'sessions'), before, emit, signal);
+  }
   testModel(...args: Parameters<PiSessionFactory['testModel']>) { return this.catalog.testModel(...args); }
+  modelEndpoint(model: ModelSelection) { return this.catalog.modelEndpoint(model); }
   getLoginProviders() { return this.catalog.getLoginProviders(); }
   login(...args: Parameters<PiSessionFactory['login']>) { return this.catalog.login(...args); }
   logout(provider: string) { return this.catalog.logout(provider); }
   async open(options: OpenOptions) {
     let child = this.sessions.get(options.id);
     if (!child) {
-      child = new SessionProcess(this.config, options); this.sessions.set(options.id, child);
+      child = new SessionProcess(this.config, options, usage => this.recordUsage?.(usage)); this.sessions.set(options.id, child);
       const created = child;
       void child.exited.then(() => { if (this.sessions.get(options.id) === created) this.sessions.delete(options.id); });
     }
@@ -195,4 +208,5 @@ export class PiFactory implements ExecutionFactory {
   readEntries(ref: string, displayWorkUpdates?: boolean) { return this.catalog.readEntries(ref, displayWorkUpdates); }
   readSteps(...args: Parameters<NonNullable<ExecutionFactory['readSteps']>>) { return this.catalog.readSteps(...args); }
   getModelPresets() { return this.catalog.getModelPresets(); }
+  presetDirectoryKey(provider: string) { return this.catalog.presetDirectoryKey(provider); }
 }

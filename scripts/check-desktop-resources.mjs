@@ -58,7 +58,8 @@ export async function checkResourcesFlow(window, profile, capture = async () => 
   await click('[data-page=ext]');
   await until("!!document.querySelector('.res-head [data-add]') && !!document.querySelector('[data-res]')");
   assert.equal(await read("!!document.querySelector('#res-source')"), false, '列表页不再常驻输入框');
-  assert.equal(await read("!!document.querySelector('.res-head span, .res-head .ib')"), false, '标题行只有标题和添加');
+  assert.deepEqual(await read("[...document.querySelectorAll('.res-head button')].map(b=>b.ariaLabel || b.textContent.trim())"),
+    ['打开工具配置文件夹', '添加']);
   await until("!document.querySelector('[data-config-folder]').hidden");
   await shot('resources-list');
 

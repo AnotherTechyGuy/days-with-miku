@@ -4,6 +4,7 @@
 // actions back.
 import { escapeHtml as esc, markdown } from './markdown.js';
 import { header, icon, rerender } from './panel.js';
+import { helpIcon } from './tooltips.js';
 
 const groups = [['skill', 'Skill'], ['package', '扩展包'], ['mcp', 'MCP 服务器']];
 const kindName = Object.fromEntries(groups);
@@ -29,12 +30,12 @@ function toggle(item) {
 function row(item, fresh) {
   const bad = item.status === 'failed' || item.status === 'missing';
   const detail = bad ? [importing(item) ? '没有添加成功' : statusText[item.status], item.error].filter(Boolean).join(' · ')
-    : item.status === 'installing' ? (importing(item) ? '正在添加…' : statusText.installing) : item.summary || item.source;
+    : item.status === 'installing' ? (importing(item) ? '正在添加…' : statusText.installing) : item.summary;
   const control = item.status === 'installing' ? '<span class="spin" aria-hidden="true"></span>' : switchable(item) ? toggle(item) : '';
   const tags = (item.builtin ? '<em>内置</em>' : '') + (item.duplicate ? '<em class="dup" title="有另一个同名 Skill，只会加载其中一个">重名</em>' : '');
   return `<div class="rs ${esc(item.status)}${fresh ? ' fresh' : ''}"><button class="rs-open" data-res="${esc(item.id)}">
       <span class="rs-ic" aria-hidden="true">${icon(iconFor(item))}</span>
-      <span class="tx"><b>${esc(item.name)}${tags}</b><span>${esc(detail || '')}</span></span></button>${control}</div>`;
+      <span class="tx"><b>${esc(item.name)}${tags}</b>${detail ? `<span>${esc(detail)}</span>` : ''}</span></button>${control}</div>`;
 }
 
 async function setEnabled(api, input) {
@@ -46,10 +47,10 @@ async function setEnabled(api, input) {
 
 /** The 「工具与扩展」 page inside settings. */
 export function mountResources(pg, { api, desktop, store, nav, signal }) {
-  pg.innerHTML = `<div class="res-head"><b>工具与扩展</b><button class="b1" data-add>${icon('plus')}添加</button></div>
+  pg.innerHTML = `<div class="res-head"><b>工具与扩展</b><div class="settings-actions">
+    <button class="ib" data-config-folder hidden aria-label="打开工具配置文件夹">${icon('folder')}</button><button class="b1" data-add>${icon('plus')}添加</button></div></div>
     <small class="res-note" data-note role="status"></small>
-    <div data-list><p class="from">正在读取…</p></div>
-    <button class="res-folder" data-config-folder hidden>${icon('folder')}打开配置文件夹</button>`;
+    <div data-list><p class="from">正在读取…</p></div>`;
   const list = pg.querySelector('[data-list]'), note = pg.querySelector('[data-note]'), folder = pg.querySelector('[data-config-folder]');
   let directory = '';
   const say = (text, bad = false) => { note.textContent = text; note.classList.toggle('bad', bad); };
@@ -111,8 +112,8 @@ export function mountResources(pg, { api, desktop, store, nav, signal }) {
 }
 
 const pickRow = skill => `<label class="res-pick"><input type="checkbox" value="${esc(skill.path)}" ${skill.exists ? '' : 'checked'}>
-      <span class="tx"><b>${esc(skill.name)}${skill.exists ? '<em>已有同名</em>' : ''}</b><span>${esc(skill.description || skill.path)}</span></span></label>`;
-const pickActions = '<div class="row"><button class="b2" data-pick-all>全选</button><button class="b1" data-add-picked></button></div>';
+      <span class="tx"><b>${esc(skill.name)}${skill.exists ? '<em>已有同名</em>' : ''}</b>${skill.description ? `<span>${esc(skill.description)}</span>` : ''}</span></label>`;
+const pickActions = `<div class="row settings-actions"><button class="b2" data-pick-all>${icon('check')}全选</button><button class="b1" data-add-picked></button></div>`;
 function pickHtml(choose) {
   return `<div class="res-choose" data-choose><div class="gh"><span>这个链接下有 ${choose.skills.length} 个 Skill，选要添加的</span></div>${choose.skills.map(pickRow).join('')}
       ${pickActions}</div>`;
@@ -122,7 +123,7 @@ function importHtml(sources) {
   // Only what Miku does not have yet.
   const groups = sources.map(source => ({ ...source, skills: source.skills.filter(skill => !skill.exists) })).filter(source => source.skills.length);
   if (!groups.length) return '<p class="from">Codex 和 Claude Code 的 Skill 目录里没有 Miku 还没有的 Skill。</p>';
-  return `<div class="res-choose" data-choose>${groups.map(group => `<div class="gh"><span>${esc(group.app)}</span><small title="${esc(group.dir)}">${esc(group.dir)}</small></div>${group.skills.map(pickRow).join('')}`).join('')}
+  return `<div class="res-choose" data-choose>${groups.map(group => `<div class="gh"><span class="help-label">${esc(group.app)}${helpIcon(group.app + ' 的 Skill 来源', group.dir)}</span></div>${group.skills.map(pickRow).join('')}`).join('')}
       ${pickActions}</div>`;
 }
 
@@ -131,15 +132,15 @@ export function resourceAddPanel({ api, desktop }) {
   return {
     child: true,
     render(el, _params, nav) {
-      el.innerHTML = header({ title: '添加', back: true }) + `<div class="wb"><div class="pad">
+      el.innerHTML = header({ title: '添加', back: true, settings: true }) + `<div class="wb"><div class="pad">
           <textarea id="res-source" class="res-source" rows="3" aria-label="来源"
             placeholder="粘贴 GitHub 链接、npm 包名或 MCP 配置，也可以把 Skill 文件夹拖进来&#10;例如 https://github.com/anthropics/skills"></textarea>
-          <div class="res-actions"><button class="b2 res-pick-folder" data-pick-folder>${icon('folder')}选择文件夹</button><button class="b2 res-pick-folder" data-import-apps>${icon('book')}从其他应用导入</button><button class="b1" data-add>添加</button></div>
+          <div class="res-actions"><button class="b2" data-pick-folder>${icon('folder')}选择文件夹</button><button class="b2" data-import-apps>${icon('reply')}从其他应用导入</button><button class="b1" data-add>${icon('plus')}添加</button></div>
           <small class="res-add-note warn" data-note role="status">扩展包和 MCP 会以你的权限运行程序，只添加你信任的来源。</small>
           <div data-below><ul class="res-kinds">
-            <li>${icon('book')}<b>Skill</b><span>本地文件夹，或 GitHub 仓库、目录、SKILL.md 的链接</span></li>
-            <li>${icon('box')}<b>扩展包</b><span>npm 包名、Git 地址或本地 Pi 包</span></li>
-            <li>${icon('plug')}<b>MCP</b><span>粘贴 mcpServers 配置 JSON</span></li>
+            <li>${icon('book')}<b>Skill</b>${helpIcon('Skill 来源格式', '支持本地文件夹、GitHub 仓库或目录，以及 SKILL.md 的链接。')}</li>
+            <li>${icon('box')}<b>扩展包</b>${helpIcon('扩展包来源格式', '支持 npm 包名、Git 地址和本地 Pi 包。')}</li>
+            <li>${icon('plug')}<b>MCP</b>${helpIcon('MCP 配置格式', '可粘贴含 mcpServers 字段的 JSON 配置。')}</li>
           </ul></div></div></div>`;
       const source = el.querySelector('#res-source'), below = el.querySelector('[data-below]');
       const addButton = el.querySelector('[data-add]'), note = el.querySelector('[data-note]');
@@ -214,7 +215,11 @@ export function resourceAddPanel({ api, desktop }) {
           const boxes = [...el.querySelectorAll('[data-choose] input')], all = boxes.every(box => box.checked);
           boxes.forEach(box => { box.checked = !all; }); return count();
         }
-        if (button.hasAttribute('data-pick-folder')) desktop.files.pickFolder().then(fill, error => say(error.message, true));
+        if (button.hasAttribute('data-pick-folder')) {
+          button.disabled = true;
+          void desktop.files.pickFolder().then(path => { if (!closed) fill(path); }, error => { if (!closed) say(error.message, true); })
+            .finally(() => { button.disabled = false; });
+        }
       };
       el.onchange = event => { if (event.target.closest('[data-choose]')) count(); };
       source.addEventListener('keydown', event => {
@@ -260,7 +265,6 @@ function detailHtml(item) {
       <button class="b2" data-check-now>${icon('refresh')}检查连接</button></div><p class="res-tools" data-tools hidden></p>`);
   }
   if (item.kind === 'skill') {
-    if (!item.editable && !importing(item)) lines.push('<p class="from">这个 Skill 在 Miku 的目录之外，只能停用，Miku 不会改动它的文件。</p>');
     // The frontmatter's name and description are already the title and the line above.
     let body = item.body?.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').trim();
     // The description is the subtitle; a body that opens with the same paragraph does not repeat it.
@@ -280,11 +284,12 @@ function removeNote(item) {
 }
 
 function footHtml(item) {
-  const edit = (item.kind === 'skill' && item.editable && item.path ? '<button class="b2" data-edit>用编辑器打开</button>' : '')
-    + (item.kind === 'skill' && item.path ? '<button class="b2" data-reveal>在文件夹中显示</button>' : '');
+  const edit = (item.kind === 'skill' && item.editable && item.path ? `<button class="ib" data-edit aria-label="用编辑器打开此 Skill">${icon('edit')}</button>` : '')
+    + (item.kind === 'skill' && item.path ? `<button class="ib" data-reveal aria-label="在文件夹中显示此 Skill">${icon('folder')}</button>` : '');
   // Built-in extensions ship with the app: they can be switched off, not removed.
   // Skills outside Miku's folder are not hers to delete; they can only be switched off.
-  const remove = item.builtin || (item.kind === 'skill' && !item.editable && !importing(item)) ? '' : '<button class="b2 danger" data-remove>移除</button>';
+  const remove = item.builtin || (item.kind === 'skill' && !item.editable && !importing(item)) ? '' :
+    `<button class="ib danger" data-remove aria-label="移除 ${esc(item.name)}">${icon('trash')}<span></span></button>`;
   return edit || remove || switchable(item) ? `<div class="wf">${edit}<small class="res-note" data-note role="status"></small>${remove}</div>` : '';
 }
 
@@ -294,7 +299,7 @@ export function resourcePanel({ api, desktop, store }) {
     child: true,
     render(el, { id }, nav) {
       const controller = new AbortController(), { signal } = controller;
-      el.innerHTML = header({ title: '工具与扩展', back: true }) + '<div class="wb"><div class="pad"><p class="from">正在读取…</p></div></div>';
+      el.innerHTML = header({ title: '工具与扩展', back: true, settings: true }) + '<div class="wb"><div class="pad"><p class="from">正在读取…</p></div></div>';
       // The footer note survives the refreshes a change triggers; the next action replaces it.
       let item, shown = ['', false];
       const say = (text, bad = false) => {
@@ -310,10 +315,11 @@ export function resourcePanel({ api, desktop, store }) {
           const source = item.builtin ? '随应用自带' : item.source;
           rerender(el, () => {
             // A Skill is introduced by its description; its folder is one click away instead of a cut-off path.
-            const sub = item.kind === 'skill' && item.summary ? `<span class="res-sub" title="${esc(item.summary)}">${esc(item.summary)}</span>`
-              : `<span class="res-sub" title="${esc(source)}">${esc(kindName[item.kind] + ' · ')}<bdi>${esc(source)}</bdi></span>`;
-            el.innerHTML = header({ title: item.name, back: true, sub,
-              right: switchable(item) ? toggle(item) : '' })
+            const sub = item.kind === 'skill' && item.summary ? `<span class="res-sub" title="${esc(item.summary)}">${esc(item.summary)}</span>` : esc(kindName[item.kind]);
+            const external = item.kind === 'skill' && !item.editable && !importing(item);
+            const description = external ? source + '\n此 Skill 位于外部目录，只能停用，Miku 不会改动它的文件。' : source;
+            el.innerHTML = header({ title: item.name, back: true, sub, settings: true,
+              right: helpIcon('查看资源来源', description) + (switchable(item) ? toggle(item) : '') })
               + `<div class="wb"><div class="pad res-detail">${detailHtml(item)}</div></div>${footHtml(item)}`;
           });
           if (shown[0]) say(...shown);
@@ -337,7 +343,7 @@ export function resourcePanel({ api, desktop, store }) {
       };
       el.onclick = event => {
         const button = event.target.closest('button');
-        if (!button || !item) return;
+        if (!button || button.disabled || !item) return;
         if (button.hasAttribute('data-edit')) return void desktop.shell.open(item.path).catch(error => say(error.message, true));
         if (button.hasAttribute('data-reveal')) return void desktop.shell.show(item.path).catch(error => say(error.message, true));
         if (button.hasAttribute('data-check-now')) return void act(async () => {
@@ -355,17 +361,33 @@ export function resourcePanel({ api, desktop, store }) {
           }
         });
         if (button.hasAttribute('data-remove')) {
+          const label = button.querySelector('span');
+          const disarm = () => {
+            delete button.dataset.armed;
+            button.setAttribute('aria-label', '移除 ' + item.name);
+            button.classList.remove('txt');
+            label.textContent = '';
+          };
           // Two clicks: the first states what will happen, the second does it.
           if (!button.dataset.armed) {
             button.dataset.armed = '1';
-            button.textContent = '确认移除';
+            button.removeAttribute('aria-label');
+            button.classList.add('txt');
+            label.textContent = '确认移除';
             say(removeNote(item));
             clearTimeout(confirmTimer);
-            confirmTimer = setTimeout(() => { if (button.isConnected) { delete button.dataset.armed; button.textContent = '移除'; say(''); } }, 4000);
+            confirmTimer = setTimeout(() => {
+              if (!button.isConnected || button.disabled) return;
+              disarm();
+              say('');
+            }, 4000);
             return;
           }
+          clearTimeout(confirmTimer);
           return void act(async () => {
-            await api('/resources', { action: 'remove', id });
+            say('正在移除…');
+            try { await api('/resources', { action: 'remove', id }); }
+            catch (error) { disarm(); throw error; }
             if (!signal.aborted) nav.back();
           });
         }

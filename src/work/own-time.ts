@@ -80,6 +80,7 @@ function firstSentence(summary: string) {
 }
 
 const thresholds = { normal: [[1, 2], [3, 4], [14, 16]], low: [[3, 4], [10, 12]] } as const;
+const focusMinutes = 5;
 interface Saved { level: OwnTimeLevel; day: number; draws: number[]; latest?: string; errors?: string[] }
 export class OwnTime {
   readonly studio: string;
@@ -116,7 +117,9 @@ export class OwnTime {
     this.save();
   }
 
-  settings(): OwnTimeSettings { return { level: this.saved.level }; }
+  settings(): OwnTimeSettings {
+    return { level: this.saved.level, dailyLimits: { normal: thresholds.normal.length, low: thresholds.low.length }, focusMinutes };
+  }
   setLevel(level: unknown) {
     if (level !== 'off' && level !== 'low' && level !== 'normal') throw new Error('无效的自己的时间档位');
     this.saved.level = level;
@@ -141,7 +144,7 @@ export class OwnTime {
     const range = thresholds[level][count];
     if (!range) return false;
     // A run in progress at focus start also counts for this entire set.
-    if (group) return group.workedMs >= 5 * minute && this.lastEnd < group.startedAt;
+    if (group) return group.workedMs >= focusMinutes * minute && this.lastEnd < group.startedAt;
     const [lo, hi] = range;
     return togetherMs >= (lo + (hi - lo) * this.saved.draws[count]!) * 60 * minute;
   }

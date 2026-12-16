@@ -7,9 +7,11 @@ import { loadConfig, readApiKey, redactError, type AppConfig } from './config.js
 import { companionTools, contextMessage, loadCompanionPrompt, parseRoomAction, type MessageContext } from './companion/index.js';
 import { configuredModel, PiAccounts, PiFactory, PiResources, type ExecutionFactory } from './harness/index.js';
 import { WorkService } from './work/index.js';
-import { deleteConnection, desktopProviders, discoverDraft, recordModelTest, requireActiveModel, saveConnection, visibleConnections, savePresetKey } from './model-connections.js';
+import { deleteConnection, desktopProviders, discoverDraft, providerAuthChanged, requireActiveModel, saveConnection, visibleConnections, savePresetKey } from './model-connections.js';
+import { ConnectionChecks } from './connection-checks.js';
 import { Pomodoro } from './pomodoro.js';
-import type { AboutYou, ConnectionInfo, DesktopModelRequest, DiscoverRequest, IntroductionResult, PresetSaveRequest, RelaySaveRequest, SkillsOverview, SkillsSettings, TypingReceipt } from './protocol.js';
+import { Activity } from './activity.js';
+import type { AboutYou, ConnectionInfo, ConnectionRemoval, DesktopModelRequest, DiscoverRequest, IntroductionResult, ModelCheck, NetworkCheck, PresetSaveRequest, RelaySaveRequest, SkillsOverview, SkillsSettings, TypingReceipt } from './protocol.js';
 
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -53,12 +55,20 @@ function acquireLock(path: string): void {
 export async function startServer(config: AppConfig, factory: ExecutionFactory = new PiFactory(config), now?: () => number) {
   const activeKey = readApiKey(config);
   const formatError = (error: unknown) => redactError(error, config, activeKey);
-  const accounts = new PiAccounts(factory, formatError);
+  const checks = new ConnectionChecks(config, factory);
+  const accounts = new PiAccounts(factory, formatError, provider => changeModels(() => {
+    providerAuthChanged(config, provider, true);
+    checks.clear(provider);
+    work.connectionsChanged();
+  }));
   const lockPath = resolve(config.dataDir, 'server.lock');
   const connectionPath = resolve(config.dataDir, 'server.json');
   acquireLock(lockPath);
   let work: WorkService;
   let pomodoro: Pomodoro;
+  let activity: Activity;
+  const historySignal = new AbortController();
+  let activityHistory: Promise<void> | undefined;
   const resources = new PiResources(config, skillsChanged => work.resourcesChanged(skillsChanged), factory instanceof PiFactory && factory.webAccess);
   try {
     work = new WorkService({
@@ -74,6 +84,11 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     });
     work.setCompanionTools(companionTools(work));
     pomodoro = new Pomodoro(config.dataDir, now, undefined, ({ state, node }) => work.focusChanged(state, node));
+    activity = new Activity(config.dataDir, pomodoro, now);
+    factory.setUsageRecorder?.(record => {
+      try { activity.record(record); }
+      catch { console.error('无法保存模型用量统计'); }
+    });
     work.focusChanged(pomodoro.snapshot());
   } catch (error) { unlinkSync(lockPath); throw error; }
   const token = randomBytes(32).toString('hex');
@@ -81,6 +96,22 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   let composerId: string | undefined;
   let closed = false;
   let modelSave = Promise.resolve();
+  const pendingChecks = new Map<string, { id?: string; path: string; result: Promise<ModelCheck | NetworkCheck> }>();
+  function changeModels<T>(operation: () => T | Promise<T>) {
+    const result = modelSave.then(operation);
+    modelSave = result.then(() => {}, () => {});
+    return result;
+  }
+  async function removal(provider: string): Promise<ConnectionRemoval> {
+    const providers = await desktopProviders(config, factory);
+    const relay = providers.relays.find(p => p.id === provider);
+    const preset = providers.native.find(p => p.id === provider && p.configured);
+    const name = relay?.name ?? preset?.name;
+    if (!name) throw Error('连接不存在');
+    const external = preset?.external ?? (relay && config.model.provider === provider
+      ? config.model.apiKeyEnv ? 'environment' : config.model.apiKeyFile ? 'file' : undefined : undefined);
+    return { name, relay: !!relay, external, sharedAuth: preset?.sharedAuth, ...work.connectionUsage(provider) };
+  }
   const server = createServer((request, response) => {
     void handle(request, response).catch(error => {
       if (!response.headersSent) json(response, 400, { error: formatError(error) });
@@ -105,6 +136,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (parts[0] === 'skills' && parts[1] && parts[2] === 'diff') return json(response, 200, work.skills.diff(parts[1]));
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
       if (url.pathname === '/pomodoro') return json(response, 200, pomodoro.snapshot());
+      if (url.pathname === '/activity') {
+        await activityHistory;
+        return json(response, 200, activity.year(Number(url.searchParams.get('year'))));
+      }
       if (url.pathname === '/own-time') return json(response, 200, work.ownTimeSettings());
       if (url.pathname === '/arcade') return json(response, 200, work.arcadeBoard());
       if (url.pathname === '/snapshot') return json(response, 200, work.snapshot());
@@ -125,13 +160,15 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/diary') {
         const author = url.searchParams.get('diary');
         if (author !== 'miku' && author !== 'user') throw new Error('日记作者无效。');
-        return json(response,200,work.diaryPage(url.searchParams.get('date') ?? '',author));
+        return json(response,200,activity.diary(work.diaryPage(url.searchParams.get('date') ?? '',author)));
       }
       if (url.pathname === '/about-you') return json(response, 200, work.aboutYou() satisfies AboutYou);
       if (url.pathname === '/connections') return json(response, 200, visibleConnections(config));
       if (url.pathname === '/desktop-providers' || url.pathname === '/desktop-models') {
         const providers = await desktopProviders(config, factory);
-        return json(response, 200, url.pathname === '/desktop-providers' ? providers : await work.desktopModels(providers));
+        if (url.pathname === '/desktop-models') return json(response, 200, await work.desktopModels(providers));
+        for (const p of [...providers.native, ...providers.relays]) Object.assign(p, checks.get(p.id));
+        return json(response, 200, providers);
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'history') {
         const offset = Number(url.searchParams.get('offset') ?? 0);
@@ -180,12 +217,12 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         if (typeof date !== 'string' || typeof text !== 'string') throw new Error('需要日期和正文。');
         if (url.pathname === '/diary/comment') {
           if (diary !== 'miku' && diary !== 'user') throw new Error('日记作者无效。');
-          return json(response,200,work.commentDiary({date,diary,text}));
+          return json(response,200,activity.diary(work.commentDiary({date,diary,text})));
         }
         if (typeof expected !== 'string' || diary !== undefined) throw new Error('只能编辑自己的日记，需提供读取时的原文。');
         const saved = work.saveDiary(date,text,expected);
         if (!saved) return json(response,409,{error:'日记已有改动，请核对最新正文。'});
-        return json(response,200,saved);
+        return json(response,200,activity.diary(saved));
       }
       if (url.pathname === '/about-you') {
         if (typeof input.text !== 'string') throw new Error('text 必须为文本');
@@ -217,47 +254,82 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/own-time') return json(response, 200, work.setOwnTimeLevel(input.level));
       if (url.pathname === '/arcade') return json(response, 200, work.playArcade(input));
       if (url.pathname === '/connections/discover') {
-        return json(response, 200, await discoverDraft(config, input as unknown as DiscoverRequest));
+        return json(response, 200, await discoverDraft(config, input as unknown as DiscoverRequest, factory));
       }
+      if (url.pathname === '/connections/removal') return json(response, 200, await removal(text(input, 'provider')));
       if (url.pathname === '/connections/delete') {
-        const save = modelSave.then(() => deleteConnection(config, text(input, 'provider')));
-        modelSave = save.catch(() => {});
-        await save;
+        const provider = text(input, 'provider');
+        const plan = await changeModels(async () => {
+          const plan = await removal(provider);
+          if (accounts.snapshot().status === 'running' && accounts.snapshot().provider === provider) throw Error('请先完成或取消正在进行的登录');
+          if (!plan.relay && plan.active) throw Error('此服务商仍有运行中或排队中的工作，请等待结束或先停止相关工作。');
+          if (plan.sharedAuth && input.sharedAuth !== plan.sharedAuth) throw Error('Pi 的共享认证已变化，请重新确认删除。');
+          await deleteConnection(config, provider, plan.relay ? undefined : {
+            logout: plan.sharedAuth ? () => accounts.logout(provider) : undefined,
+          });
+          checks.clear(provider);
+          return plan;
+        });
         work.connectionsChanged();
-        return json(response, 200, { ok: true });
+        const external = plan.external ?? (!plan.relay
+          ? (await desktopProviders(config, factory).catch(() => undefined))?.native.find(p => p.id === provider)?.external
+          : undefined);
+        return json(response, 200, { ok: true, external });
       }
       // Older backends must reject a checked save, never treat it as an unconditional key rotation.
       const checked = url.pathname === '/connections/test-and-save';
       if (checked || url.pathname === '/connections' || url.pathname === '/connections/preset') {
         if (checked) text(input, 'testModel');
         const preset = checked ? 'provider' in input : url.pathname === '/connections/preset';
-        const save = modelSave.then(async () => {
-          if (!preset) return saveConnection(config, input as unknown as RelaySaveRequest, factory);
+        const saved = await changeModels(async () => {
+          if (!preset) {
+            const saved = await saveConnection(config, input as unknown as RelaySaveRequest, factory);
+            checks.clear(saved.id);
+            return saved;
+          }
+          const provider = text(input, 'provider');
+          if (accounts.snapshot().status === 'running' && accounts.snapshot().provider === provider) throw Error('请先完成或取消正在进行的登录');
           await savePresetKey(config, factory, input as unknown as PresetSaveRequest);
+          checks.clear(provider);
           return { ok: true };
         });
-        modelSave = save.then(() => {}, () => {});
-        const saved = await save;
         work.connectionsChanged();
         return json(response, 200, saved);
       }
       if (url.pathname === '/desktop-model') {
-        const select = modelSave.then(async () => work.selectDesktopModel(input as unknown as DesktopModelRequest, await desktopProviders(config, factory)));
-        modelSave = select.then(() => {}, () => {});
-        return json(response, 200, await select);
+        return json(response, 200, await changeModels(async () => work.selectDesktopModel(input as unknown as DesktopModelRequest, await desktopProviders(config, factory))));
       }
-      if (url.pathname === '/desktop-model/test') {
-        const model = { provider: text(input, 'provider'), id: text(input, 'id') };
-        if (!factory.testModel) throw Error('当前执行器不支持连接测试');
-        const test = factory.testModel.bind(factory);
-        const save = modelSave.then(async () => {
+      if (url.pathname === '/desktop-model/test' || url.pathname === '/connections/check') {
+        const path = url.pathname, network = path === '/connections/check';
+        const provider = text(input, 'provider'), id = network && input.id === undefined ? undefined : text(input, 'id');
+        const reply = async (pending: Promise<ModelCheck | NetworkCheck>) => {
+          const result = await pending;
+          if ('ok' in result && input.detailed !== true) {
+            if (!result.ok) throw Error(result.detail ?? result.message);
+            return json(response, 200, { ok: true });
+          }
+          return json(response, 200, result);
+        };
+        const pending = pendingChecks.get(provider);
+        if (pending) {
+          if (pending.id !== id || pending.path !== path) throw Error('该服务商正在检测，请稍候。');
+          return reply(pending.result);
+        }
+        const result = changeModels(async () => {
+          const providers = await desktopProviders(config, factory);
+          const relay = providers.relays.find(p => p.id === provider);
+          const preset = providers.native.find(p => p.id === provider && p.configured);
+          const models = relay?.models ?? preset?.models.map(m => m.id) ?? [];
+          const model = { provider, id: id ?? relay?.tested ?? preset?.tested ?? models[0] ?? '' };
           requireActiveModel(config.dataDir, model);
-          await test(model);
-          recordModelTest(config, model.provider, model.id);
+          if (!models.includes(model.id)) throw Error('模型不存在，请检查模型 ID 或重新选择模型');
+          if (accounts.snapshot().status === 'running' && accounts.snapshot().provider === provider) throw Error('请先完成或取消正在进行的登录');
+          return network ? checks.network(model, relay) : checks.model(model);
+        }).finally(() => {
+          pendingChecks.delete(provider);
         });
-        modelSave = save.catch(() => {});
-        await save;
-        return json(response, 200, { ok: true });
+        pendingChecks.set(provider, { id, path, result });
+        return reply(result);
       }
       if (url.pathname === '/skills/review') return json(response, 202, work.skills.request(text(input, 'sessionId'), true, input.focus === undefined ? '' : text(input, 'focus')));
       if (url.pathname === '/skills/settings') {
@@ -277,10 +349,20 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       }
       if (url.pathname === '/auth/login') {
         if (input.method !== 'oauth' && input.method !== 'api_key') throw new Error('无效的登录方式');
-        return json(response, 202, accounts.start(text(input, 'provider'), input.method));
+        const method = input.method;
+        return json(response, 202, await changeModels(() => accounts.start(text(input, 'provider'), method)));
       }
       if (url.pathname === '/auth/cancel') return json(response, 200, accounts.cancel(text(input, 'flowId')));
-      if (url.pathname === '/auth/logout') { await accounts.logout(text(input, 'provider')); return json(response, 200, { ok: true }); }
+      if (url.pathname === '/auth/logout') {
+        const provider = text(input, 'provider');
+        await changeModels(async () => {
+          await accounts.logout(provider);
+          providerAuthChanged(config, provider, false);
+          checks.clear(provider);
+        });
+        work.connectionsChanged();
+        return json(response, 200, { ok: true });
+      }
       if (url.pathname === '/auth/answer' || (parts[0] === 'sessions' && parts[2] === 'answer')) {
         if (input.value !== undefined && typeof input.value !== 'string' && typeof input.value !== 'boolean') throw new Error('交互答复必须为文字、布尔值或取消');
         if (parts[0] === 'auth') return json(response, 200, accounts.answer(text(input, 'id'), input.value));
@@ -385,11 +467,14 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
   async function close(): Promise<void> {
     if (closed) return;
     closed = true;
+    historySignal.abort();
     for (const response of streams) response.end();
     const stopped = new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
     await accounts.close();
     await work.close();
     await stopped;
+    await activityHistory;
+    activity.close();
     pomodoro.close();
     if (existsSync(connectionPath)) unlinkSync(connectionPath);
     if (existsSync(lockPath)) unlinkSync(lockPath);
@@ -401,9 +486,15 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     if (!address || typeof address === 'string') throw new Error('无法取得本机监听端口');
     const connection: ConnectionInfo = { port: address.port, token, pid: process.pid };
     writeFileSync(connectionPath, JSON.stringify(connection), { mode: 0o600 });
+    const before = activity.historyBefore();
+    if (before !== undefined && factory.backfillUsage) {
+      activityHistory = factory.backfillUsage(before, batch => activity.recordBatch(batch), historySignal.signal)
+        .then(() => { if (!historySignal.signal.aborted) activity.finishHistory(); })
+        .catch(() => { if (!historySignal.signal.aborted) console.error('部分历史模型用量暂时无法读取'); });
+    }
     work.startBackground();
     return { connection, work, close };
-  } catch (error) { pomodoro.close(); await work.close(); server.close(); if (existsSync(lockPath)) unlinkSync(lockPath); throw error; }
+  } catch (error) { await work.close(); activity.close(); pomodoro.close(); server.close(); if (existsSync(lockPath)) unlinkSync(lockPath); throw error; }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

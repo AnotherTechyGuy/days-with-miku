@@ -11,6 +11,8 @@ import { checkCompanionFlow } from './check-desktop-companion.mjs';
 import { checkDesktopWrite } from './check-desktop-write.mjs';
 import { checkWelcome, checkResume } from './check-desktop-welcome.mjs';
 import { checkResourcesFlow, prepareResourcesFixture } from './check-desktop-resources.mjs';
+import { checkProviderFlow, prepareProviderFixture } from './check-desktop-providers.mjs';
+import { checkSettings, prepareSettingsMusic } from './check-desktop-settings.mjs';
 
 const profile = mkdtempSync(join(tmpdir(), 'miku-desktop-check-'));
 app.setPath('userData', profile);
@@ -30,6 +32,9 @@ function removeAfterExit(dir) {
 const deadline = Date.now() + 90000;
 let stage = 'startup';
 const timeout = setTimeout(() => { console.error('Desktop check timed out during ' + stage); app.exit(1); }, process.argv.includes('--companion') ? 900000 : 300000);
+const settings = process.argv.includes('--settings');
+const providerFixture = settings || process.argv.includes('--providers') ? await prepareProviderFixture(process.env.MIKU_HOME) : undefined;
+const settingsMusic = settings ? await prepareSettingsMusic(profile) : undefined;
 app.once('browser-window-created', async (_event, window) => {
   let code = 1;
   try {
@@ -41,7 +46,11 @@ app.once('browser-window-created', async (_event, window) => {
     }
     const shots = process.env.MIKU_CHECK_SHOTS;
     if (shots) mkdirSync(shots,{recursive:true});
-    const capture = async name => { if (shots) writeFileSync(join(shots,name+'.png'),(await page.capturePage()).resize({width:1152}).toPNG()); };
+    const capture = async name => {
+      if (!shots) return;
+      const image = await page.capturePage();
+      writeFileSync(join(shots, name + '.png'), settings || /^(activity-|focus-controls-|diary-focus-footer)/.test(name) ? image.toPNG() : image.resize({ width: 1152 }).toPNG());
+    };
     stage = '初见与无模型启动';
     if (await page.executeJavaScript("!document.querySelector('#ws').hidden")) throw Error('启动时不应打开设置');
     if (!window.isVisible()) window.showInactive();
@@ -99,6 +108,13 @@ app.once('browser-window-created', async (_event, window) => {
     } else if (process.argv.includes('--resources')) {
       stage = '工具与扩展：添加、开关、详情和移除';
       await checkResourcesFlow(window, profile, shots ? async name => writeFileSync(join(shots, name + '.png'), (await page.capturePage()).toPNG()) : undefined);
+    } else if (settings) {
+      stage = '设置按钮、说明和音乐实时同步';
+      await checkSettings(window, profile, settingsMusic, providerFixture, capture);
+    } else if (providerFixture) {
+      stage = '模型服务商检测、错误提示和删除';
+      await checkProviderFlow(window, process.env.MIKU_HOME, providerFixture,
+        shots ? async name => writeFileSync(join(shots, name + '.png'), (await page.capturePage()).toPNG()) : undefined);
     } else if (process.argv.includes('--companion')) {
       stage = '陪伴：专注、在场、CRT 游戏、她自己的时间、回复等待';
       await checkCompanionFlow(window, process.env.MIKU_CHECK_SHOTS || join(tmpdir(), 'miku-check-shots'));
@@ -110,6 +126,7 @@ app.once('browser-window-created', async (_event, window) => {
   } catch (error) { console.error(stage, error); console.error('检查目录保留在 ' + profile); }
   finally {
     await request(process.env.MIKU_HOME, '/shutdown', {}).catch(() => {});
+    providerFixture?.close();
     clearTimeout(timeout);
     if (code === 0) removeAfterExit(profile);
     app.exit(code);

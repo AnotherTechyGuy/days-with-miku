@@ -12,7 +12,8 @@ export class PiAccounts {
   private abort?: AbortController;
   private reply?: (answer: InteractionAnswer) => void;
   private pending?: Promise<void>;
-  constructor(private factory: ExecutionFactory, private formatError: (error: unknown) => string) {}
+  constructor(private factory: ExecutionFactory, private formatError: (error: unknown) => string,
+    private onLogin?: (provider: string) => Promise<void>) {}
   snapshot(): LoginState { return { ...this.state, messages: [...this.state.messages] }; }
   async providers() { return await this.factory.getLoginProviders?.() ?? []; }
   start(provider: string, method: 'api_key' | 'oauth') {
@@ -33,7 +34,8 @@ export class PiAccounts {
         signal?.addEventListener('abort', cancelled, { once: true }); this.abort?.signal.addEventListener('abort', cancelled, { once: true });
         this.state.request = { ...request, id }; this.reply = finish;
       }),
-    }).then(() => { this.state.status = 'done'; }, error => { this.state.status = 'failed'; this.state.error = this.formatError(error); })
+    }).then(async () => { await this.onLogin?.(provider); this.state.status = 'done'; })
+      .catch(error => { this.state.status = 'failed'; this.state.error = this.formatError(error); })
       .finally(() => { this.state.request = undefined; this.reply = undefined; });
     return this.snapshot();
   }

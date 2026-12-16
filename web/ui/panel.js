@@ -7,10 +7,10 @@ import { escapeHtml as esc } from './markdown.js';
 
 export const icon = id => `<svg class="i" aria-hidden="true"><use href="#${id}"/></svg>`;
 
-export function header({ title, back, sub, right = '', spin }) {
-  return `<div class="wh">${back ? `<button class="ib" data-nav="back" aria-label="返回">${icon('back')}</button>` : ''}
+export function header({ title, back, sub, right = '', spin, settings = false }) {
+  return `<div class="wh">${back ? `<button class="ib" data-nav="back" aria-label="${settings ? '返回设置' : '返回'}">${icon('back')}</button>` : ''}
     <div class="tb"><b>${esc(title)}${spin ? '<span class="spin"></span>' : ''}</b>${sub ? `<span>${sub}</span>` : ''}</div>
-    <div class="ibs">${right}<button class="ib" data-nav="close" aria-label="关闭">${icon('x')}</button></div></div>`;
+    <div class="ibs">${right}<button class="ib" data-nav="close" aria-label="${settings ? '关闭设置' : '关闭'}">${icon('x')}</button></div></div>`;
 }
 
 // The attribute that identifies the row a child was opened from, so back can find it again

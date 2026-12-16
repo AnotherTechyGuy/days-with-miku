@@ -85,6 +85,50 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
   assert.ok(frames.length>=2 && frames.every(t=>/^\d{2}:\d{2}$/.test(t)),'CRT 应当只画倒计时数字');
   assert.equal(frames.at(-1),await a.read(time));
   await shot('pomodoro-clock-running');
+  if (!realInput) {
+    window.setContentSize(1600, 900);
+    await a.until('innerWidth===1600 && innerHeight===900');
+    const dimmed = "document.body.hasAttribute('data-focus-idle')";
+    const page = window.webContents;
+    const pointer = async (type, selector) => {
+      const at = await a.read(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      page.sendInputEvent({ type, ...at, button:'left', clickCount:1 });
+    };
+    await pointer('mouseMove', '#stage');
+    await a.read('document.activeElement.blur()');
+    await shot('focus-controls-visible');
+    await a.until(dimmed);
+    await wait(350);
+    assert.equal(await a.read("getComputedStyle(document.querySelector('#rail-top')).opacity"), '0.2');
+    assert.equal(await a.read("getComputedStyle(document.querySelector('.focus-dial')).opacity"), '1');
+    await shot('focus-controls-dimmed');
+    await pointer('mouseMove', '.focus-dial');
+    await a.until('!(' + dimmed + ')');
+    await pointer('mouseMove', '#stage');
+    await a.until(dimmed);
+    page.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    page.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await a.until('!(' + dimmed + ')');
+    assert.ok(await a.read("document.activeElement.matches(':focus-visible')"));
+    await a.read('document.activeElement.blur()');
+    await a.until(dimmed);
+    await a.read(`(() => {const p=document.querySelector('#chat-peek');p.innerHTML='<div class="sys">模拟待确认</div>';p.hidden=false})()`);
+    await a.until('!(' + dimmed + ')');
+    await a.read("document.querySelector('#chat-peek').hidden=true");
+    await a.until(dimmed);
+    await pointer('mouseDown', '[data-focus=pause]');
+    await pointer('mouseUp', '[data-focus=pause]');
+    await a.until("document.querySelector('[data-focus=resume]')?.checkVisibility()");
+    assert.equal(await a.read(dimmed), false, '第一次点击就暂停');
+    await a.click('[data-focus=resume]');
+    await a.until("document.querySelector('[data-focus=pause]')?.checkVisibility()");
+    await a.read('mikuCheck.openCrt()');
+    await a.until("document.body.dataset.shot==='crt'");
+    assert.equal(await a.read(dimmed), false);
+    await a.read('mikuCheck.leaveCrt()');
+    await a.until("document.body.dataset.shot==='main'");
+    assert.equal(await a.read(dimmed), false);
+  }
   // She types through the focus phase even with nothing of her own running.
   await a.until("window.mikuCheck?.scene()?.action === 'typing'", 30_000);
   assert.equal(await a.read("window.mikuCheck.scene().monitor"), 'replay', '打字时显示器是 PowerShell');
@@ -127,8 +171,10 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
   await a.click('[data-focus=skip]');
   await a.until("document.querySelector('.focus-stage').textContent.includes('短休息') && !document.querySelector('#focus-clock').inert");
   assert.equal((await status()).phase.kind,'rest');
+  assert.equal(await a.read("document.body.hasAttribute('data-focus-idle')"), false);
   await a.click('[data-focus=end]');
   await a.until(idle);
   assert.equal((await status()).phase, undefined);
+  assert.equal(await a.read("document.body.hasAttribute('data-focus-idle')"), false);
   console.log('番茄钟：桌面时钟、开始、常驻控制和倒计时、专注时打字、暂停、继续、提醒、CRT 倒计时和结束通过。');
 }

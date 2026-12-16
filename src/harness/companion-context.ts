@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { contextSources, contextSummaryFallback, contextSummaryInput, contextSummaryLimit,
   contextSummaryNote, contextSummaryPrompt, contextSummaryShorten } from '../companion/index.js';
 import { matchQuoteInput, type piNative } from './native.js';
+import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { AgentSession, ExtensionContext, ExtensionFactory, ModelRuntime,
   SessionBeforeCompactEvent, SettingsManager } from '@earendil-works/pi-coding-agent';
 
@@ -231,13 +232,14 @@ function summaryMaterial(messages: Message[]) {
 }
 
 // Never sends a synthetic turn or tools through the live agent.
-export function companionSummarizer(runtime: ModelRuntime) {
+export function companionSummarizer(runtime: ModelRuntime, recordResponse: (reply: AssistantMessage) => void) {
   async function reflect(model: Model | undefined, prompt: string, material: string, signal: AbortSignal) {
     signal.throwIfAborted();
     if (!model) throw new Error('主对话还没有模型');
     const answer = await runtime.completeSimple(model, { systemPrompt: prompt, messages: [
       { role: 'user', content: material, timestamp: Date.now() },
     ] }, { signal });
+    recordResponse(answer);
     signal.throwIfAborted();
     if (answer.stopReason !== 'stop') throw new Error(answer.errorMessage ?? '整理未完成');
     return contentText(answer.content);
