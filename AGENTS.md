@@ -1,35 +1,52 @@
-# Development instructions
+# Days with Miku 开发指南
 
-Before changing behavior, read the [implementation guide](docs/开发实施指南.md) and the relevant section of the [product design](<docs/Days with Miku 产品设计文档.md>). The guide's [module table](docs/开发实施指南.md#2-模块与数据归属) maps changes to their owner and focused checks. For Blender assets and baking, use the [art README](animation/README.md) and the art repository’s own `AGENTS.md` on the branch you are editing.
+Days with Miku 是面向 Windows 的本地桌面应用。Miku 负责与用户交流和跟进工作，子 Agent（worker）在后台执行任务。应用使用 TypeScript、Pi SDK、Electron 和 Three.js。桌面和终端共用独立运行的本地后台。
 
-- Keep one small TypeScript application. Solve a reproducible problem or an explicit product need with the smallest change that meets its acceptance criteria. Avoid speculative abstractions, classifiers and mandatory workflows.
-- During development, retire obsolete compatibility paths, tests and documentation together after checking current callers and persisted data. Preserve current configuration, credentials, files and history. Removing support for an old feature does not authorize deleting user data.
-- This is an open-source project that users install locally and connect to their own model service. Commit only code and assets that may be publicly redistributed.
-- The product has one conversation: the user talks only to the companion. The desktop client does not create, open or message user sessions or workers directly. Input and annotations from the task panel go to the companion with the task reference, the user's original words and attachments; she forwards them to the original worker. Delegations and follow-ups carry the user's original words.
-- Only src/harness/ imports Pi execution packages. Only src/terminal/ imports pi-tui for presentation; do not embed Pi InteractiveMode or expose execution SDK objects to the frontend. Product modules use the actual execution contract, not SDK internals.
-- Work state belongs to src/work/. Frontends and companion tools use its public entry point.
-- The companion talks, discusses, writes plans and reads results; every execution step, including research, code reading, checks and acceptance, runs in workers, and follow-up work continues the existing worker. Her main chat has read, ls, chat_search and the built-in web tools (the whole `builtin:web-access` extension, for quick lookups) plus write/edit limited by harness to Markdown files in her private directory, the task tools and skill review, without bash; nonblocking delegation without a task classifier or mandatory workflow. Keep this role guidance in src/companion/ alongside the editable persona.
-- The companion has an automatic private cwd and no project selection. Creating a worker requires an explicit directory; never fall back to a global workspace or the backend cwd. Her private directory holds plans/, research/ (workers for research without a project, chosen explicitly), projects/<English name>/ (things made for the user with no place given) and studio/; a missing worker cwd is created only when it is exactly one level under projects/. Resolve user-entered relative paths in the client before sending absolute paths. Personal data has a stable user-level location registration; preserve existing configuration and history in place and retain MIKU_HOME as an explicit absolute override.
-- Sessions and workers use their explicit cwd directly and may run concurrently in the same directory. Preserve others' edits. Do not automatically create copies, lock project directories, take whole-directory snapshots or restore the retired copy/apply workflow. Only create a worktree when explicitly requested. Leave existing files and recorded paths in place.
-- Route ordinary input, steering, follow-up messages and continuation through work's single message entry. Allow one execution per session. Persist a message and its related state together before acknowledging it. Do not automatically retry uncertain submissions or replay queued messages after stop or restart. Do not add requirement versions or semantic stale-result states.
-- Ordinary user messages queue: while the companion is replying they wait for her next turn instead of steering it, and a non-empty draft waits with no timeout. Wait 2 seconds after the last message, manual draft clear or picker dismissal. Opening the sticker picker or actually changing pages holds pending replies for 5 seconds from that action. Sending a sticker uses the ordinary message wait. Retries and automatic clears never restart the clock. They also queue in work sessions. Explicit steering may promote a queued message without resending it later. Keep delegation, delivery receipts and worker results out of the main conversation. Show worker details on demand in the task list. The main agent chooses the delivery mode for workers. Pi resources install once under the shared data directory; keep SDK resource loading and lifecycle in harness.
-- Full execution capacity queues work using the same persisted run records, in arrival order among runnable sessions; the companion stays outside worker capacity. Do not open a Pi runtime for queued work or autoplay interrupted messages on restart.
-- New work starts through the companion. Keep explicit session history and diagnostics available by ID. The terminal task list shows results and can stop work. Check task ownership and session roles. Do not infer permissions from message text or restore per-session visibility flags.
-- Completion notifications carry each delegated or scheduled worker’s task ID, status, final reply and available error. Match search results and follow-ups to that task, even in a batch. Keep detailed history available on demand, without requiring another tool call just to obtain the reply.
-- Frontend keeps attention on what matters: keep the scene, avatar button (unread count, a one-line peek that fades) and unobtrusive controls visible; the conversation and input expand on demand. Her reply is one text that the frontend shows as bubbles, at most one card and stickers by its own markers; never auto-convert content into cards. Anything shown or expandable is one surface, not nested pills or cards. Task list rows are a state icon, a name and one line of detail; running tasks show their steps and a stop control; finished tasks show only the result. Task and result panels have no input of their own: the chat composer carries an explicitly referenced file, quoted step or saved annotations to the companion. Browsing alone does not attach a task. Decisions, blocks and errors that need the user are raised by her in the chat. List changed files from the worker's write and edit records, not the directory's Git diff. Show system failures in plain system text, not in her voice.
-- Her own time is a hidden session from work (own-time.ts) with her persona and memory, base tools plus the web tools and no work, schedule or skill-management tools; harness limits write/edit to companion-workspace/studio/ with English names and blocks bash after web content in that session; no execution limits. Proactive messages, greetings and focus lines are read-only. The main chat has the same web tools for quick lookups; broad research runs in workers. The main conversation reads personal notes and follows corrections immediately. Only the regular background memory review can update them on her behalf. Do not keep parallel notes or delegate memory updates. Record durable user facts and preferences in about-you.md, honoring explicit requests to remember, correct or forget. Users can edit it directly in settings. Memory review has read, edit, write, journal_append and diary_comment without bash. Harness limits direct writes to memory/self.md and memory/about-you.md and permits local corrections to existing memory/journal/<month>.md via edit. Work owns the daily headings, user Markdown and per-author/day comment logs. Only user diary edits and new user comments count as new review material. Use the same memory criteria as conversation. Her published comments are only context for later user comments. Sync them once in first person on the next ordinary user chat and acknowledge only after the hidden environment has been saved. Never trigger a chat, badge or reading receipt for diary activity. Limit self.md and about-you.md writes to 1,500 Unicode code points each. Keep both and the recent journal excerpt on the same main-session prompt snapshot until successful compaction, explicit reload or reopen. Main chat and review share a 4,000-code-point excerpt of the latest month, preferring whole days. In review, include the full day behind new comments exactly once. Keep original files and new material intact. pi-web-access is an exact-pinned app dependency loaded by harness as the Pi built-in extension `builtin:web-access`, only in the real app entry; the user can disable it (`-builtin:web-access` in Pi settings) but not remove it, and nothing downloads it at runtime. Presence comes only from window and system events; the environment line goes only into her turn's input, never the system prompt, the chat view or forwarded words. New file and folder names are English.
-- Scheduled work belongs to work and uses Croner only for time calculation. Each occurrence creates a normal worker through the existing queue; do not overlap occurrences or replay interrupted side effects. Keep schedule prompts and management tools in companion; clients only use HTTP/SSE.
-- Retain each Pi session runtime and its tool connections across ordinary turns. Keep at most maxWorkers idle worker runtimes, closing the least recently used; close all on backend shutdown or explicit resource reload/configuration changes. Model switches must preserve the session. Do not turn conversation history restoration into a claim of process-state restoration.
-- Run upstream Pi through its SDK in one child process per live session, owned only by harness. Do not fork, patch, monkey-patch or reimplement Pi. Use supported extension points for explicit product needs. Leave the execution loop, tool execution, retries, history and compaction machinery to Pi. Do not add run, token, step or retry limits.
-- Reproduce suspected Pi defects with the unmodified SDK or CLI and record upstream limitations separately. Prefer upstream fixes or upgrades. Do not rewrite transcripts, filter model inputs or depend on private runtime state to compensate for Pi defects. Prefer public APIs. Isolate required same-version CLI helpers in harness/native.ts and verify parity on upgrade.
-- Authentication is global through Pi's shared credential store. Session thinking, attachments, history branches, manual compaction and extension dialogs use the existing transport; the companion keeps automatic compaction and a continuous personal conversation. Do not automatically accept extension or project-trust prompts.
-- Custom endpoints preserve model capabilities and native compatibility metadata. Reuse Pi project instruction inheritance for work sessions without importing the companion identity. Tool feedback and extension diagnostics cross the existing transport; presentation truncation must not alter model inputs. The one intended exception is images: harness stores tool-result and attached images as JPEG 85 when that is smaller, and each request carries at most 50 images or 15 MB, keeping only the newest batch with a note in place of older images; saved history keeps every image.
-- The desktop is three layers: desktop/ (Electron shell; the only place holding the backend token, relaying requests and SSE through src/client.ts), web/ (the page; reaches the backend only through the preload bridge) and scene/ (Three.js engine driven by commands; no product knowledge). web/director/ alone decides which actions and shots play from product facts. Shots, lighting, characters and actions run live in Three.js from the main scene, actions/ and the shared transition data; never play rendered video or render frames in Blender for the product.
-- Use one right-side portrait shot across panels. Keep phone choreography independent. The compact focus clock hides when chat expands. The CRT countdown and the clock share the existing timer state and the CRT displays digits only during countdown.
-- Terminal and desktop clients use HTTP/SSE through src/client.ts and the transport types in src/protocol.ts. Display caches and drafts are frontend state; task/session facts remain in the backend. No frontend imports of backend implementation or database access.
-- Workers and ordinary diagnostic sessions use native Pi history without the companion persona, global memory or delegation tools.
-- Keep the local backend independent of CLI/window lifetime. Persist important state before notifying clients.
-- Preserve user changes. Do not silently reset repositories, replay interrupted side effects, or claim a returned result is verified.
-- Never commit API keys, .miku state, transcripts or user workspaces. Do not print credentials in diagnostics.
-- Define affected behavior, boundaries and acceptance checks before changing code. Verify user-visible behavior, actual side effects and module boundaries. Measure performance changes before and after. Report scripted protocol checks separately from real-model task quality.
-- Keep README commands and the implementation guide's current status accurate. Record dated results, conditions and remaining gaps in the [verification history](docs/开发与验收记录.md). Do not mark unrun verification complete.
+## 从源码启动
+
+安装 Git 和 Node.js 24 或更高版本，在仓库根目录运行以下命令。Skill 扫描与补丁还需要 Python 3.11+（Windows 用 `python`，其他平台用 `python3`）。
+
+```powershell
+npm ci
+npm run desktop
+```
+
+桌面命令会先编译后台。模型连接、终端用法和数据目录见[使用手册](docs/usage.md)。只看房间可运行 `npm run scene`，无需模型或 Blender。调试时可将 `MIKU_HOME` 指向独立的绝对路径，避免写入日常使用的数据。关窗后后台仍在运行，停服前先确认任务已结束。
+
+## 从哪里改
+
+先明确要改变的行为、不能破坏的边界和验收方法。下表的测试文件都在 [tests/](tests/) 下。
+
+| 关注点 | 主要入口 | 优先验证 |
+| --- | --- | --- |
+| 配置、数据位置与模型 | [config.ts](src/config.ts)、[model-connections.ts](src/model-connections.ts) | `config.test.ts`、`model-connections.test.ts` |
+| Pi 会话、模型请求、工具与资源 | [harness/](src/harness/) | `harness.test.ts`、`pi.test.ts`、`resources.test.ts` |
+| 消息、队列、任务、定时与持久化 | [work/](src/work/) | `work.test.ts`、`notifications.test.ts`、`scheduling.test.ts` |
+| 人格、委托、记忆和日记 | [companion/](src/companion/)、[人格预设](personas/miku.md)、[work/diary.ts](src/work/diary.ts) | `memory.test.ts`、`diary.test.ts`、`companion-life.test.ts` |
+| Skill 复盘与修改 | [skills/](src/skills/)、[work/skill-reviews.ts](src/work/skill-reviews.ts) | `skills.test.ts`、`skill-curator.test.ts` |
+| 服务、通信与终端 | [server.ts](src/server.ts)、[client.ts](src/client.ts)、[protocol.ts](src/protocol.ts)、[terminal/](src/terminal/) | `server.test.ts`、`terminal.test.ts`、`boundaries.test.ts` |
+| 桌面外壳、界面、镜头与动作 | [desktop/](desktop/)、[web/](web/)、[web/director/](web/director/)、[scene/](scene/) | `desktop-api.test.ts`、`director.test.ts`、场景和桌面检查 |
+
+## 开发约定
+
+- 保持一个小型应用。优先解决可复现的问题，沿用已有模块与公开接口。移除旧路径前检查调用方和持久化数据，一起更新测试与文档。
+- 用户始终和 Miku 对话。任务引用、批注、原话和附件经她传给原 worker。客户端不直接创建或指挥 worker。角色与权限由会话身份和任务归属决定。
+- Miku 可以讨论、写方案、快速查询和核对结果。调研、读取项目代码、修改文件和验收交给 worker。工作会话不继承她的人格与私人记忆。主对话不执行 shell 命令，写入限于私人目录内的 Markdown。
+- 个人手记由用户和后台记忆回顾维护。日记留言不触发聊天或未读通知。Miku 自己的活动与工作任务隔离，创作文件仅写入她的 `studio/`。
+- 所有工作状态通过 `src/work/index.ts` 访问。普通消息、引导和续做走统一入口，同一会话一次只执行一轮。先持久化，再通知。停止或重启后不重放任务，提交结果不明时先核对。
+- worker 必须使用明确的工作目录，允许并发共享目录。保留用户和其他协作者的修改、凭据、配置与历史。不要自动复制项目、整目录回滚或擅自创建工作树。
+- 仅 `src/harness/` 引用 Pi 执行包，独占每个活跃会话的 SDK 子进程。排队时不开运行时，普通轮次复用会话和连接。通过公开 SDK 扩展，保留 Pi 的执行、重试、历史和压缩机制。不要修改依赖、自动批准信任提示或擅加执行上限。仅 `src/terminal/` 使用 pi-tui。
+- 终端与 Electron 主进程通过 `src/client.ts` 使用 HTTP/SSE。桌面令牌只在主进程保存，页面只访问 preload 桥。前端不读数据库。产品状态到镜头和动作的映射归 `web/director/`，`scene/` 只负责实时呈现。
+
+## 界面与资源
+
+优先复用 [Design Tokens](web/design/tokens.css)、[公共控件](web/design/controls.css)和[滚动条](web/design/scrollbars.css)。页面布局放在 [style.css](web/style.css)。沿用柔和圆角、清晰文字和低干扰控件，保持房间与 Miku 为视觉中心。改动后检查窄窗口、缩放与键盘焦点。
+
+场景包由 [scene-assets.lock.json](scene-assets.lock.json) 固定。仅发布经过验证、允许公开分发的资源。新增第三方内容时保留原许可，更新[第三方使用声明](THIRD_PARTY_NOTICES.md)。
+
+## 验证与提交
+
+- `npm run check` 检查类型与模块边界。单项测试可用 `node --import tsx --test tests/work.test.ts`，按改动替换文件名。`npm test` 跑基础回归，`npm run test:all` 跑完整套件。升级 Pi 时重点核对 `parity.test.ts`。
+- `npm run scene:check` 校验运行资源和动作衔接。桌面验证先执行 `npm run build`，再运行 `npm run desktop:check`。可按需追加 `-- --diary`、`-- --pomodoro`、`-- --resources` 或 `-- --companion`。
+- 核对用户可见结果和文件副作用。性能改动记录前后测量。提交说明写清验证条件、实际结果与未测项目，分开报告模拟服务和真实模型验证。
+- 新文件和目录用英文命名。提交前检查暂存清单，不提交密钥、本机数据、对话记录、私人设计稿或验收输出。诊断信息不得包含凭据。

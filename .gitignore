@@ -5,6 +5,17 @@ Miku_V4.zip
 # Unpublished exports stay local. The approved bundle is explicitly added to Git.
 /scene-assets/*
 
+# Keep working notes, design drafts and acceptance evidence local.
+/docs/*
+!/docs/usage.md
+!/docs/images/
+/docs/images/*
+!/docs/images/cover.webp
+!/docs/images/moments.webp
+!/docs/images/goodnight.webp
+/tests/companion-round2-real.mjs
+/tests/image-limits-real.mjs
+
 # Dependencies and generated output
 node_modules/
 dist/
@@ -12,6 +23,7 @@ coverage/
 __pycache__/
 *.pyc
 /.claude/launch.json
+/.claude/settings.local.json
 *.tsbuildinfo
 
 # Local agent state, workspaces and transcripts

@@ -12,8 +12,7 @@ const seen = '[图片已省略：这张图之前看过，看完得出的结论�
 const notSent = '[图片已省略：这张图这次放不下，没有发出去。需要的话单独再读一次；还放不下就不用它，并照实说明。]';
 const png = (data: string) => ({ type: 'image' as const, mimeType: 'image/png', data });
 const flat = png('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/ABR4AP8CvAGMY/4w4QAAAABJRU5ErkJggg==');
-// Both crops come from docs/acceptance/skill-resources-impl/01-empty-1280.png.
-// They are RGBA, with either zero or exactly one non-opaque pixel.
+// Both fixtures are RGBA. Only alpha-screenshot.png has a non-opaque pixel.
 const screenshot = (name: 'opaque' | 'alpha') => png(readFileSync(new URL(`./fixtures/${name}-screenshot.png`, import.meta.url)).toString('base64'));
 const text = (value: string) => ({ type: 'text' as const, text: value });
 const user = (timestamp: number, ...content: ReturnType<typeof png>[]): Extract<Message, { role: 'user' }> =>
