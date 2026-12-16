@@ -42,10 +42,34 @@ export async function checkArcade(window, saveShot) {
   const mode = expected => until(async () => (await state())?.mode === expected, expected);
   const ids = ['leek-loop', 'beat-wing', 'echo-rush'];
   assert.deepEqual((await board()).map(g => g.id), ids);
-  await read("mikuCheck.openCrt('games')");
+  await until(() => read('mikuCheck.music().tracks.length > 1 && mikuCheck.music().playing'), '电台开始播放');
+  await read("document.fonts.ready.then(() => true)");
+  assert.ok(await read(`document.fonts.check('12px "Fusion Pixel"') && document.fonts.check('10px "Press Start 2P"')`));
+  await capture('main-cover');
+  await read("mikuCheck.openCrt()");
   await until(() => read('mikuCheck.shot()==="crt" && mikuCheck.scene().camera.arrived'), 'CRT 近景');
   await wait(350);
+  await capture('playlist');
+  await clickScreen('track', 1);
+  await until(() => read('mikuCheck.music().index===1'), '歌单切歌');
+  await clickScreen('action','toggle');
+  await until(() => read('!mikuCheck.music().playing'), '点击封套暂停');
+  key('Space');
+  await until(() => read('mikuCheck.music().playing'), '键盘恢复');
+  await clickScreen('tab','games');
   await capture('games');
+  key('Right'); key('r');
+  await wait(200);
+  await capture('ranking');
+  await clickScreen('action','next');
+  key('Escape'); key('Enter');
+  await mode('home');
+  assert.equal((await state()).id,'echo-rush','键盘选中第二款，排行榜切到第三款，返回后选中项不变');
+  await clickScreen('action','quit');
+  await until(() => read('!mikuCheck.playing()'), '点击上缘退出');
+  await clickScreen('tab','radio');
+  key('2');
+  await wait(200);
   for (const [i, id] of ids.entries()) {
     if (i === 2) {
       window.setContentSize(960, 640);
@@ -70,6 +94,9 @@ export async function checkArcade(window, saveShot) {
       assert.equal((await state()).goal, 45);
       page.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
       await until(async () => (await state()).player.x > 170, '横向移动');
+      const stopped = await read("window.dispatchEvent(new Event('blur')); mikuCheck.gameState().player.x");
+      await wait(250);
+      assert.equal((await state()).player.x, stopped, '窗口失焦时清除按住的方向键');
       page.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
       await capture(id + '-play');
       await until(async () => (await state())?.mode === 'pick', '升级', 75000);
@@ -112,5 +139,15 @@ export async function checkArcade(window, saveShot) {
     console.log(id, '通过');
   }
   await capture('games-narrow');
+  key('r');
+  await wait(200);
+  await capture('ranking-saved');
+  key('Escape');
+  key('1');
+  await clickScreen('track', 3);
+  await until(() => read('mikuCheck.music().index===3'), '窄窗口点选长歌名');
+  await capture('playlist-narrow');
   await read('mikuCheck.leaveCrt()');
+  await until(() => read('mikuCheck.shot()==="main" && mikuCheck.scene().camera.arrived'), '返回唱片封面');
+  await capture('cover-long');
 }
