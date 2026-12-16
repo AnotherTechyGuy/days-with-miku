@@ -3,9 +3,14 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { request } from '../dist/client.js';
 
 // An isolated profile, no model. Exercise actual renderer input and the persistent score API.
-export async function checkArcade(window, capture) {
+export async function checkArcade(window, saveShot) {
   const page = window.webContents;
   const read = code => page.executeJavaScript(code);
+  // The game state can change one frame before the CRT texture is presented.
+  async function capture(name) {
+    await read('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))');
+    await saveShot(name);
+  }
   const board = async () => (await request(process.env.MIKU_HOME, '/arcade')).games;
   const state = () => read('mikuCheck.gameState()');
   const key = keyCode => {
@@ -81,6 +86,7 @@ export async function checkArcade(window, capture) {
       await clickScreen('key', 'Enter');
       await until(() => read('!mikuCheck.playing()'), '主动结算');
       await until(async () => (await board())[i].you[0]?.score === earned, '成绩入榜');
+      assert.equal((await board())[i].you[0].floor, 1, '结算保存实际层数');
       await capture('echo-rush-result');
       await wait(3600);
       await clickScreen('game', i);

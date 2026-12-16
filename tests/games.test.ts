@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { games } from '../web/games/index.js';
+import { arcadeSync } from '../web/app/arcade.js';
 import { Arcade } from '../src/arcade.js';
 import type { PendingItem } from '../src/companion/index.js';
 import { temporary } from './helpers.js';
@@ -149,7 +150,7 @@ test('echo-rush carries its score across the boss and settles once into the pers
   const backend = () => new Arcade(tmp.root, event => events.push(event));
   let arcade = backend();
   const def = games[2]!;
-  const onScore = (score: number) => arcade.play({ game: def.id, score });
+  const onScore = (score: number, floor: number) => arcade.play({ game: def.id, score, floor });
   const echo = def.create(seeded(3), {onScore, bestScore: 30, herScore: 390});
   const prefer = ['多重和声','高音爆发','加快节拍','穿透音阶','电音连锁','护盾','活力应援','环绕唱片','低音震荡'];
   try {
@@ -195,8 +196,76 @@ test('echo-rush carries its score across the boss and settles once into the pers
     abandoned.dispose();
     arcade.close();
     arcade = backend();
-    assert.deepEqual(arcade.board().games[2]!.you.map(entry => entry.score), [score]);
+    assert.deepEqual(arcade.board().games[2]!.you.map(entry => [entry.score, entry.floor]), [[score, 2]]);
   } finally {
     echo.dispose(); arcade.close(); tmp.cleanup();
   }
+});
+
+test('old score rows migrate in place; duplicate round IDs cannot alter the recorded result', () => {
+  const tmp = temporary();
+  const db = new DatabaseSync(join(tmp.root, 'arcade.sqlite'));
+  db.exec(`CREATE TABLE scores(id INTEGER PRIMARY KEY,game TEXT NOT NULL,who TEXT NOT NULL,score INTEGER NOT NULL,at TEXT NOT NULL);
+    INSERT INTO scores VALUES(1,'echo-rush','user',610,'2026-12-01T01:00:00.000Z')`);
+  db.close();
+  const arcade = new Arcade(tmp.root, () => {}, () => 1000, seeded());
+  try {
+    const round = {game:'echo-rush', roundId:'echo-1', score:620, floor:1};
+    const first = arcade.play(round);
+    assert.deepEqual(arcade.play(round),first);
+    assert.deepEqual(first.board.games[2]!.you.map(row=>[row.score,row.floor]), [[620,1],[610,undefined]]);
+    for (const override of [{score:300},{game:'beat-wing',floor:undefined},{floor:2},{herPlay:true}]) {
+      assert.throws(()=>arcade.play({...round,...override}), /同一对局/);
+    }
+    for (const floor of [0,1.5,'1']) assert.throws(()=>arcade.play({...round,floor}), /层数/);
+    assert.throws(()=>arcade.play({game:'leek-loop',score:10,roundId:''}), /对局编号/);
+    const id = {herPlay:true,roundId:'handheld-1'};
+    assert.deepEqual(arcade.play(id),arcade.play(id));
+  } finally {arcade.close();tmp.cleanup();}
+});
+
+test('lost desktop acknowledgements retry in order after reconnect without rerolling Miku', async () => {
+  const tmp = temporary();
+  const arcade = new Arcade(tmp.root, () => {}, () => 1000, seeded());
+  const local = new Map<string,string>();
+  const storage: Storage = {
+    get length() { return local.size; },
+    clear: () => local.clear(),
+    key: index => [...local.keys()][index] ?? null,
+    setItem: (key: string, value: string) => local.set(key, value),
+    removeItem: (key: string) => local.delete(key),
+    getItem: (key: string) => local.get(key) ?? null,
+  };
+  const ids: string[] = [];
+  const warnings: string[] = [];
+  let online = false;
+  function desktop() {
+    return arcadeSync({
+      storage, companionId:'test', receive:()=>{}, warn:(warning: string)=>warnings.push(warning),
+      async api(path: string, body?: {roundId:string}) {
+        assert.equal(path,'/arcade');
+        if (!body) return arcade.board();
+        ids.push(body.roundId);
+        const result = arcade.play(body);
+        if (!online) throw Error('response dropped after commit');
+        return result;
+      },
+    });
+  }
+  try {
+    const client = desktop();
+    await client.submit({herPlay:true});
+    await client.submit({game:'leek-loop',score:130});
+    assert.equal(local.size,1);
+    assert.equal(warnings.length,1);
+    const before=arcade.board().games[0]!.her;
+    online=true;
+    await desktop().refresh();
+    assert.equal(local.size,0);
+    assert.deepEqual(arcade.board().games[0]!.her,before);
+    assert.equal(before.length,1);
+    assert.deepEqual(arcade.board().games[0]!.you.map(item=>item.score),[130]);
+    assert.equal(new Set(ids).size,2);
+    assert.equal(ids[0],ids[2]);
+  } finally {arcade.close();tmp.cleanup();}
 });

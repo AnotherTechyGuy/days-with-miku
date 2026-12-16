@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 import { Arcade } from '../src/arcade.js';
 import { loadConfig } from '../src/config.js';
 import { request } from '../src/client.js';
-import { environmentLine, type PendingItem } from '../src/companion/index.js';
+import { companionTools, environmentLine, type PendingItem } from '../src/companion/index.js';
 import { Pomodoro } from '../src/pomodoro.js';
 import { startServer } from '../src/server.js';
 import { WorkService, type WorkEvent } from '../src/work/index.js';
@@ -1024,6 +1024,9 @@ test('a lead waits 15s, takes the highest score without restarting, and leaves u
     play(103); f.tick(20_000);
     assert.equal(f.work.snapshot().runs.length, 3);
     await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /音浪飞行.*对方最高 103 分/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /对方超过了我/);
+    await f.say();
     assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
   } finally { store.close(); await f.close(); }
 });
@@ -1135,6 +1138,80 @@ test('focus blocks arcade speech, and stopping an attempt never replays it', asy
   } finally { timer.close(); await f.close(); }
 });
 
+test('ordinary rounds and new records refresh only the next chat, and Miku can recheck the live board', async () => {
+  const f = life();
+  try {
+    await f.here();
+    const play = (score: number, floor: number) => f.work.playArcade({game:'echo-rush', score, floor});
+    play(10, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*我领先.*最近一局 10 分（第 1 层）/);
+    play(450, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方超过了我/);
+    play(8220, 2);
+    play(250, 1);
+    f.tick(16_000);
+    assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'arcade').length, 0);
+    await f.restart();
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方领先.*对方最高 8220 分（第 2 层）.*对方最近一局 250 分（第 1 层）/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /回声突围/);
+    const lookup = companionTools(f.work).find(tool => tool.name === 'arcade_scores')!;
+    assert.match(String(await lookup.execute({})), /回声突围.*8220 分.*250 分/);
+  } finally { await f.close(); }
+});
+
+test('an arcade delivery failure is recoverable without a duplicate or a lost lead', async () => {
+  const f = life();
+  const db = new DatabaseSync(join(f.dataDir,'work.sqlite'));
+  const round = {game:'leek-loop', score:120, roundId:'retry-snake'};
+  try {
+    await f.here();
+    db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON pending_items BEGIN SELECT RAISE(ABORT,'event failure'); END");
+    assert.throws(() => f.work.playArcade(round), /event failure/);
+    assert.equal(f.work.arcadeBoard().games[0]!.you.length, 1);
+    db.exec('DROP TRIGGER fail_event');
+    await f.restart();
+    f.work.playArcade(round);
+    assert.equal(f.work.arcadeBoard().games[0]!.you.length, 1);
+    assert.equal(db.prepare("SELECT count(*) n FROM pending_items WHERE json_extract(body,'$.kind')='arcade'").get()?.n, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /葱葱蛇.*对方超过了我.*120 分/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /葱葱蛇/);
+  } finally { db.close(); await f.close(); }
+});
+
+test('a delayed lead cannot reopen a score already seen in chat, even after a lost acknowledgement', async () => {
+  const f = life();
+  const db = new DatabaseSync(join(f.dataDir, 'work.sqlite'));
+  const scores = new DatabaseSync(join(f.dataDir, 'arcade.sqlite'));
+  try {
+    await f.here();
+    const first = {game:'leek-loop', score:120, roundId:'late'};
+    db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON pending_items BEGIN SELECT RAISE(ABORT,'event failure'); END");
+    assert.throws(() => f.work.playArcade(first), /event failure/);
+    db.exec('DROP TRIGGER fail_event');
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /葱葱蛇.*120 分/);
+    f.work.playArcade(first);
+
+    const next = {game:'echo-rush', score:8220, floor:2, roundId:'lost-ack'};
+    scores.exec("CREATE TRIGGER fail_ack BEFORE UPDATE OF pending ON scores BEGIN SELECT RAISE(ABORT,'ack failure'); END");
+    assert.throws(() => f.work.playArcade(next), /ack failure/);
+    scores.exec('DROP TRIGGER fail_ack');
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方超过了我.*8220 分/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /葱葱蛇/);
+    await f.restart();
+    f.work.playArcade(next);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /回声突围/);
+  } finally { scores.close(); db.close(); await f.close(); }
+});
+
 test('arcade best five, earlier tie first, all game score ranges, and record changes survive reboot', () => {
   const tmp = temporary(), changes: Extract<PendingItem, { kind: 'arcade' }>[] = [], randoms: number[] = [];
   let time = 0;
@@ -1142,15 +1219,22 @@ test('arcade best five, earlier tie first, all game score ranges, and record cha
   let arcade = start();
   try {
     for (const game of ['leek-loop', 'beat-wing', 'echo-rush'] as const) {
-      const [lo, hi, step, r] = game === 'leek-loop' ? [80, 250, 5, 0] : game === 'beat-wing' ? [80, 250, 5, 0.5] : [490, 2510, 25, 0.9];
+      const [lo, benchmark, r] = game === 'leek-loop' ? [80, 770, 0] : game === 'beat-wing' ? [80, 1280, 0.5] : [490, 8220, 0.9];
       randoms.push(r, 0);
-      assert.deepEqual(arcade.play({ herPlay: true }).her, { game, score: lo });
+      const first = arcade.play({ herPlay: true }).her!;
+      assert.deepEqual([first.game, first.score], [game, lo]);
       arcade.play({ game, score: lo }); // tie does not count
       for (let i = 0; i < 2; i++) arcade.play({ game, score: lo + 1 });
+      let best = lo;
       for (let i = 0; i < 62; i++) {
         randoms.push(r, .999);
-        assert.equal(arcade.play({ herPlay: true }).her?.score, Math.floor((hi + step * Math.min(60, i + 1)) / 10) * 10);
+        const result = arcade.play({ herPlay: true }).her!;
+        assert.equal(result.score % 10, 0);
+        best = Math.max(best, result.score);
       }
+      assert.ok(best > benchmark, game + ' can beat a high-scoring simulated player');
+      randoms.push(r, .05);
+      assert.ok(arcade.play({ herPlay: true }).her!.score < best, 'a practised player can still miss');
       const recordChange = changes.find(x => x.game === game && x.who === 'user');
       assert.deepEqual(recordChange?.beaten, { holder: 'her', score: lo });
       assert.ok(!Object.hasOwn(recordChange!, 'link'));

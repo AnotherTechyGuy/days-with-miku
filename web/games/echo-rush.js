@@ -170,7 +170,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   function finish(win,reason){
     const s=game;if(scene!=='run'&&scene!=='paused')return;
     s.win=win;s.ending=win ? .55 : .72;
-    record(s.score);resetInputs();
+    record(s.score,s.floor);resetInputs();
     set('cause','第 '+s.floor+' 层 · '+(s.score>s.best?'新纪录！':reason));set('total',pad(s.score));
     set('cleared',s.kills);set('duration',fmtTime(s.t));set('finalLevel',s.level);
     scene='ending';s.messageTime=0;

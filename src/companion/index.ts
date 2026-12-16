@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute, sep } from 'node:path';
 import type { AppTool } from '../harness/index.js';
 import type { RunStatus, ScheduleRecord, WorkService } from '../work/index.js';
-import { duration, localTime } from './life.js';
+import { arcadeStanding, duration, localTime } from './life.js';
 export { companionRole, loadCompanionPrompt } from './prompt.js';
 export { firstHello, environmentLine, parseRoomAction, ownTimeRole, ownTimeInput, outreachInput, outreachOpening, arcadeInput, greetingInput, focusInput, stepText, localTime, duration,
   type EnvironmentFacts, type OwnTimeMood, type PendingItem, type ItemProject, type FocusNode } from './life.js';
@@ -201,6 +201,12 @@ export function companionTools(work: WorkService): AppTool[] {
         work.controlSchedule(id, args.action);
         return ({ pause: '已暂停', resume: '已恢复', remove: '已移除' })[args.action] + `定时安排（id: ${id}）。`;
       },
+    },
+    {
+      name: 'arcade_scores',
+      description: '查询 CRT 小游戏里双方最近一局、最高分、领先关系和已记录的层数。聊到游戏时以这里的最新成绩为准。',
+      parameters: schema({}),
+      execute: async () => work.arcadeStandings().map(arcadeStanding).join('\n') || '还没有已结算的游戏。',
     },
     {
       name: 'chat_search',

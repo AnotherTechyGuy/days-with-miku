@@ -1,6 +1,7 @@
 // Her life outside work: her own time, the turns where she speaks first, and the
 // environment line attached to each of her turns. Text only; work decides when.
 
+import type { ArcadeStanding } from '../arcade.js';
 import type { ArcadeScore, DiaryReply, RoomAction } from '../protocol.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -66,7 +67,7 @@ export interface EnvironmentFacts {
   /** The user is answering her last proactive message after this long. */
   replyAfterMs?: number;
   diaryReplies?: DiaryReply[];
-  arcadeScores?: ArcadeFacts[];
+  arcadeScores?: (ArcadeStanding | ArcadeFacts)[];
   introduction?: string;
   /** Skill changes she has not been told about yet; main chat only. */
   skills?: { title: string; status: 'pending' | 'applied' }[];
@@ -91,14 +92,7 @@ export function environmentLine(f: EnvironmentFacts) {
   }
   if (f.ownTime) parts.push('我自己的时间：' + stepText(f.ownTime));
   if (f.replyAfterMs !== undefined) parts.push(`对方隔了 ${duration(f.replyAfterMs)}才回我上次主动发的消息`);
-  for (const item of f.arcadeScores ?? []) {
-    const event = item.who === item.beaten.holder ? '我刷新了自己的纪录'
-      : item.who === 'user' ? '对方超过了我' : '我超过了对方';
-    const best = (s: ArcadeScore) => s.score + ' 分' + (Date.parse(s.at) ? '（' + localTime(new Date(s.at)) + '）' : '');
-    const standing = item.you?.score === item.her.score ? `现在打平了，都是 ${item.her.score} 分`
-      : '目前我最高 ' + best(item.her) + (item.you ? '，对方最高 ' + best(item.you) : '');
-    parts.push(`${localTime(item.at)}，小游戏「${item.gameName}」里${event}。${standing}。和这次聊天有关时再接着聊`);
-  }
+  if (f.arcadeScores?.length) parts.push(f.arcadeScores.map(arcadeStanding).join('。') + '。和这次聊天有关时再接着聊');
   for (const reply of f.diaryReplies ?? []) {
     const [year,month,day] = reply.date.split('-').map(Number);
     const date = (year === f.now.getFullYear() ? '' : year + ' 年 ') + month + ' 月 ' + day + ' 日';
@@ -178,13 +172,36 @@ export type PendingItem =
   /** who set the new score; beaten is the record it passed (the other player's best, or her own). */
   | { kind: 'arcade'; at: Date; game: string; gameName: string; who: 'user' | 'her'; score: number; beaten: { holder: 'user' | 'her'; score: number } };
 
-type ArcadeFacts = Extract<PendingItem, { kind: 'arcade' }> & { you?: ArcadeScore; her: ArcadeScore };
+type ArcadeFacts = Extract<PendingItem, { kind: 'arcade' }> & ArcadeStanding;
+
+function points(s: ArcadeScore, simulated = false) {
+  const floor = s.floor ? (simulated ? '（估计第 ' : '（第 ') + s.floor + ' 层）' : '';
+  return s.score + ' 分' + floor;
+}
+function datedScore(s: ArcadeScore, simulated = false) {
+  return points(s, simulated) + (Date.parse(s.at) ? '（' + localTime(new Date(s.at)) + '）' : '（起始分）');
+}
+
+function latest(item: ArcadeStanding) {
+  return [item.lastYou && '对方最近一局 ' + datedScore(item.lastYou), item.lastHer && '我最近一局 ' + datedScore(item.lastHer, true)]
+    .filter(Boolean).join('，');
+}
+
+export function arcadeStanding(item: ArcadeStanding | ArcadeFacts) {
+  const title = '小游戏「' + item.gameName + '」';
+  const event = 'beaten' in item ? localTime(item.at) + '，' + title + '里' +
+    (item.who === item.beaten.holder ? '我刷新了自己的纪录' : item.who === 'user' ? '对方超过了我' : '我超过了对方') + '。' : title;
+  const leader = !item.you ? '对方还没玩过' : item.you.score === item.her.score ? '现在打平了'
+    : item.you.score > item.her.score ? '对方领先' : '我领先';
+  const records = '目前我最高 ' + datedScore(item.her, true) + (item.you ? '，对方最高 ' + datedScore(item.you) : '');
+  return `${event}${leader}。${records}。${latest(item)}`;
+}
 type OwnTimeItem = Extract<PendingItem, { kind: 'own-time' }>;
 
 export function arcadeInput(environment: string, item: ArcadeFacts) {
-  const score = item.who === 'user' ? `对方打了 ${item.you!.score} 分，超过了我的最高 ${item.her.score} 分`
-    : `我打了 ${item.her.score} 分，超过了对方的最高 ${item.you!.score} 分`;
-  return `${environment}\n\n刚才玩小游戏「${item.gameName}」，${score}。这回我先开口跟对方说说这件事。`;
+  const score = item.who === 'user' ? `对方打了 ${points(item.you!)}，超过了我的最高 ${points(item.her, true)}`
+    : `我打了 ${points(item.her, true)}，超过了对方的最高 ${points(item.you!)}`;
+  return `${environment}\n\n刚才玩小游戏「${item.gameName}」，${score}。${latest(item)}。这回我先开口跟对方说说这件事。`;
 }
 
 const casual = '这回是我先开口，就是闲聊，不是汇报。像平时给熟人发消息那样说，语气随意，想发表情就发。';

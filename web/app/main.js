@@ -19,6 +19,7 @@ import { installTooltips } from '../ui/tooltips.js';
 import { roomPointer } from '../ui/room-pointer.js';
 import { createHerNow } from '../ui/her-now.js';
 import { games } from '../games/index.js';
+import { arcadeSync } from './arcade.js';
 import { applyAvatar } from '../ui/avatar.js';
 import { createCurtain } from '../ui/curtain.js';
 import { createTours } from '../ui/tour.js';
@@ -199,8 +200,10 @@ async function start() {
   const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help,
     ...(board.games.find(item => item.id === def.id) ?? { you: [], her: [] }) }));
   function receiveBoard(next) { if (next?.games) board = next; crt?.update({ games: boardRows() }); }
-  const refreshBoard = () => api('/arcade').then(receiveBoard, () => {});
-  const submitScore = (game, score) => api('/arcade', { game, score }).then(result => receiveBoard(result.board), error => chat.system(error.message));
+  const { submit, refresh: refreshBoard } = arcadeSync({
+    api, companionId: store.state.companionId, receive: receiveBoard, warn: message => chat.system(message),
+  });
+  const submitScore = (game, score, floor) => submit({ game, score, floor });
 
   // ---- shots ----
   let shot = 'main', choosingMusic = false;
@@ -306,7 +309,7 @@ async function start() {
     reportAction(currentAction());
     if (out.voice && sounds.play(out.voice)) heard = out.voice === 'startup';
     chat.holdReply(out.holdReply);
-    if (out.herPlay) void api('/arcade', { herPlay: true }).then(result => receiveBoard(result.board), () => {});
+    if (out.herPlay) void submit({ herPlay: true });
     syncShot();
     pointer?.update();
   }
@@ -399,6 +402,7 @@ async function start() {
       // Recovered history does not announce a first bubble.
       if (document.body.dataset.intro === 'waiting' && store.companionRuns().length) delete document.body.dataset.intro;
       music.reconnect();
+      void refreshBoard();
       reportedAction = null;
       reportAction(currentAction());
     }

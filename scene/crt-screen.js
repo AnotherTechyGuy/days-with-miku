@@ -244,7 +244,7 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
       const row = state.games[picked];
       const game = def.create(Math.random, {
         bestScore: row?.you[0]?.score, herScore: row?.her[0]?.score, volume,
-        onScore: score => onScore?.(def.id, score),
+        onScore: (score, floor) => onScore?.(def.id, score, floor),
       });
       play = { def, game, input: { down: new Set(), pressed: new Set() } };
       play.frame = requestAnimationFrame(frameLoop);

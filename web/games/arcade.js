@@ -215,11 +215,11 @@ globalThis.mikuArcade = (() => {
     // One desktop instance owns one round. Commit its score at the game's
     // own finish event, even if the user leaves during the result animation.
     let submitted = false;
-    function record(score) {
+    function record(score, floor) {
       if (!root) {
         if (submitted) return;
         submitted = true;
-        onScore?.(score);
+        onScore?.(score, floor);
         return;
       }
       profile.you=bestFive([...profile.you,score]); save(); records();
