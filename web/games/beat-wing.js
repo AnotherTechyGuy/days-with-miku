@@ -225,8 +225,8 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
   }
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,tile,stamp,portrait,performer}=pixels(screen,reduced);
+
     const big={
     B:['1111110','1111111','1100011','1111110','1111110','1100011','1111111','1111110'],
     A:['0111110','1111111','1100011','1100011','1111111','1111111','1100011','1100011'],
@@ -369,80 +369,40 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
     });
-    function largeJet(t,stunned){
-      const pulse=reduced?0:round(sin(t*23)*3);
-      // Exhaust points aft and down. Both nozzles have their own hot core.
-      if(!stunned){
-        for(const [x,y,len] of [[187,125,19+pulse],[197,136,26-pulse]]){
-          const part=(pts,col,outline=null)=>shape(pts.map(([u,v])=>[x+u,y+v]),col,outline);
-          part([[0,-7],[-10,-3],[-len,6],[-len+6,6],[-len-4,14],[-11,11],[-14,15],[-4,9],[5,0]],'#f45665','#8f315c');
-          part([[2,-6],[-9,-1],[-len+6,5],[-11,5],[-len+1,11],[-8,8],[4,0]],'#ffad38');
-          part([[1,-4],[-12,3],[-7,3],[-15,7],[-3,4],[4,-1]],'#fff6a3');
-          rect(x-len-5,y+6,3,2,butter);
-        }
-        dotStar(159,154+pulse,2,sun);
-        rect(167,140-pulse,3,2,'#ff793b');
-      }else{
-        for(let j=0;j<3;j++){
-          const f=(t*.7+j/3)%1,r=2+Math.floor(f*4);
-          g.globalAlpha=1-f;
-          oval(round(179-12*f),round(127-24*f),r+2,r,'#d8e6ff');
-        }
-        g.globalAlpha=1;
-      }
-      // Two compact thrusters bolted to a light grey pack.
-      shape([[181,122],[185,115],[197,117],[198,124],[188,130]],slate);
-      shape([[182,121],[185,119],[190,126],[187,128]],aqua,null);
-      shape([[190,108],[203,97],[219,100],[229,118],[217,134],[202,138],[191,128]],slate);
-      shape([[191,108],[201,100],[215,101],[219,118],[203,129],[194,125]],steel,null);
-      shape([[193,109],[201,102],[211,102],[208,107],[198,113]],white,null);
-      shape([[190,111],[199,120],[198,128],[186,120],[186,115]],charcoal);
-      shape([[202,123],[211,135],[198,144],[190,141],[186,133]],charcoal);
-      shape([[190,132],[202,126],[207,133],[197,139]],slate,null);
-      shape([[189,134],[192,133],[198,140],[195,142]],aqua,null);
-      shape([[201,115],[209,109],[213,115],[205,122]],charcoal);
-      line(g,204,116,209,112,2,aqua);
-      rect(197,115,2,2,red);
-    }
-    function suit(t){
-      const d=reduced?0:round(2*sin(3.15*t-.6));
-      // One knee is bent, the other foot trails the pack.
-      shape([[228,146],[211,147+d],[204,145+d],[194,155+d],[195,162+d],[203,164+d],[209,159+d],[225,161]],charcoal);
-      shape([[198,154+d],[204,148+d],[212,150+d],[207,156+d],[201,155+d]],slate,null);
-      line(g,195,157+d,202,161+d,2,aqua);
-      shape([[223,149],[241,151],[234,167-d],[237,173-d],[232,178-d],[222,177-d],[218,173-d]],charcoal);
-      shape([[225,151],[234,154],[230,166-d],[224,169-d]],slate,null);
-      line(g,221,172-d,233,170-d,2,hairMid);
-      shape([[221,144],[227,152],[218,157],[214,147]],warm);
-      shape([[230,144],[241,146],[238,157],[225,153]],warm);
-      // Leading sleeve and raised fist.
-      shape([[254,113],[263,117],[277,111],[282,123],[267,135],[251,129]],charcoal);
-      shape([[260,118],[273,115],[264,123],[256,124]],slate,null);
-      shape([[271,113],[276,110],[282,122],[278,125]],hairLight);
-      oval(283,113,8,8,ink);oval(283,113,6,6,rose);oval(284,111,5,4,warm);
-      // Pleated hem, light blouse, mint tie.
-      shape([[224,126],[245,137],[246,151],[241,155],[227,154],[211,147],[210,142]],charcoal);
-      shape([[211,142],[229,149],[245,150],[242,153],[226,152],[212,146]],hairLight,null);
-      shape([[224,132],[225,138],[219,145],[215,142]],slate,null);
-      shape([[234,137],[239,139],[235,148],[229,148]],slate,null);
-      shape([[230,108],[251,108],[260,118],[246,141],[229,139],[219,132]],steel);
-      shape([[238,113],[251,115],[256,119],[244,137],[232,135]],white,null);
-      shape([[242,115],[249,114],[247,121],[236,136],[230,134],[241,119]],hairMid,hairDeep);
-      line(g,242,119,246,121,1,glint);
-      // Forward strap and the near hand, in front of the pack.
-      shape([[223,108],[231,108],[232,115],[225,129],[219,126]],slate);
-      shape([[222,115],[232,119],[229,128],[227,140],[214,134]],charcoal);
-      shape([[218,124],[222,119],[226,121],[222,133],[217,130]],slate,null);
-      shape([[215,130],[228,135],[226,139],[213,134]],hairLight);
-      oval(219,140,8,7,ink);oval(219,140,6,5,rose);oval(218,139,5,4,warm);
-    }
+    const pilot=portrait();
+    const booster=tile([
+      '....kkk.....',
+      '...kiwtk....',
+      '..kitttbk...',
+      '..kttttbk...',
+      '.knnnnnnvk..',
+      '.ksswwwsvk..',
+      'kwvvvvvnvnk.',
+      'kwnnnnnnnnk.',
+      'kwnddddndnk.',
+      'kwnkttikdnk.',
+      'kwnktttkdnk.',
+      'kwnktttkdnk.',
+      'ksnddddndnk.',
+      '.knnnnnnnk..',
+      '..kvitttk...',
+      '..kkkkkkk...',
+      '.kdnnnnndk..',
+      '.kkkkkkkkk..',
+    ]);
+    const jet=[
+      tile(['oywwyo','oywwyo','oywwyo','.oyyo.','.oyyo.','..oo..','..oo..']),
+      tile(['oywwyo','oywwyo','oywwyo','oywwyo','.oyyo.','.oyyo.','..yo..','..oo..','..oo..','...o..']),
+    ];
     function hero(t,dizzy){
-      const bob=reduced?0:round(sin(3.15*t)*2);
-      g.save();g.translate(0,bob);
-      locks(t);
-      largeJet(t,dizzy);
-      suit(t);
-      plushFace(t,dizzy);
+      const rise=reduced?0:round(3*sin(2.9*t));
+      g.save();
+      g.translate(176,40+rise);g.scale(2,2);
+      for(const x of [13,39]){
+        stamp(booster,x,36);
+        if(!dizzy)stamp(jet[reduced?0:Math.floor(t*10+x/4)%2],x+3,54);
+      }
+      pilot(t,dizzy);
       g.restore();
     }
     function titleWorld(t,finish){
@@ -460,8 +420,8 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
         box(33,126,103,19,3,ink);box(35,128,99,15,2,'#4a3a8a');
         for(const x of [43,126])dotStar(x,135,3,sun);
         dotStar(33,42,3,'#fff');dotStar(135,89,3,butter);
-        item(g,'coin',154,39+round(2*sin(t*2)),2);
-        item(g,'coin',277,148+round(2*cos(t*3)));
+        item(g,'coin',157,45+round(2*sin(t*2)),2);
+        item(g,'coin',304,112+round(2*cos(t*3)));
       }else{
         banner('GAME',84,36,3,butter);banner('OVER',84,60,3,pink);
         box(24,87,121,59,2,'#211b50');span(28,87,113,'#7a549b');span(28,145,113,'#654488');
@@ -470,7 +430,7 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
       hero(t,finish);
       if(finish){
         for(let j=0;j<3;j++){
-          const a=t*3+j*2*pi/3;dotStar(213+26*cos(a),27+6*sin(a),4,ink);dotStar(213+26*cos(a),27+6*sin(a),3,sun);
+          const a=t*3+j*2*pi/3;dotStar(240+22*cos(a),32+6*sin(a),4,ink);dotStar(240+22*cos(a),32+6*sin(a),3,sun);
         }
       }
       rect(0,190,W,22,'#171535');span(0,190,W,'#8d80c0');
@@ -559,96 +519,23 @@ globalThis.mikuArcade.define('beat-wing', '音浪飞行', '空格、↑ 或 W �
         dotStar(x-7,y+5,round(1-sin(5*t)),butter);
       }
     }
-    // Small, separately drawn flight pose. The pack, hair and boots are decorative.
-    const suitPixels={k:ink,b:charcoal,g:slate,s:steel,w:white,m:hairMid,a:aqua,p:warm,c:hairBlue,r:red};
-    const boots=[
-      ['..kkk...kkk.','.kbabkk.kabk','kggbk..kgbk.','.kkk..kbgk..','......kak...','......kkk...'],
-      ['...kkk..kkk.','..kabkk.kabk','.kgbk..kgbk.','kbgk...kgbk.','.kk....kak..','.......kkk..'],
-      ['..kkkk..kkk.','.kgabkk.kabk','kbbkk..kgbk.','.kk...kbbk..','......kakk..','.......kk...']
-    ];
-    const vest=[
-      '.....kkwwkkk..',
-      '...kkbgwaawkbk',
-      '..kggbkswmwkbk',
-      '..kgbbksmcskk.',
-      '..kmakwwggbk..',
-      '..kppkbbbgk...',
-      '...kkkaammk...',
-      '......kkkkk...'
-    ];
-    const packPixels=[
-      '.....kkkk.',
-      '...kkwwsgk',
-      '..ksswsgbk',
-      '.kbgsbggk.',
-      'kaabgaabk.',
-      '.kkakbgk..',
-      '..kaabk...',
-      '...kkk....'
-    ];
     function jetSprite(y,t){
-      const s=game,hurt=scene==='crash',ready=scene==='ready'||(scene==='paused'&&frozen==='ready');
-      const tilt=ready||reduced?0:clamp(round(s.vy/70),-1,1);
-      const bob=reduced?0:round(sin(7*t)),wave=reduced?0:round(sin(t*8-2));
-      const pulse=ready ? .5 : s.jetTime/.32;
-      const hot=s.boost>0;
-      g.save();g.translate(birdX,round(y));
-      // The two locks follow different arcs and lag behind a tap.
-      const left=(v,col,border=null)=>shape(v.map(([x,h])=>[x,h+round(clamp((-x-6)/11,0,1)*(bob-tilt+pulse))]),col,border);
-      const right=(v,col,border=null)=>shape(v.map(([x,h])=>[x+round(clamp((h+5)/12,0,1)*(wave-tilt)),h]),col,border);
-      right([[7,-7],[11,-6],[13,-3],[13,4],[10,7],[8,7],[9,1]],hairDeep,ink);
-      right([[8,-6],[11,-5],[12,-3],[12,4],[10,5],[10,0]],hairMid);
-      left([[-5,-8],[-10,-8],[-13,-6],[-17,-3],[-20,-3],[-17,0],[-12,0],[-8,-3],[-6,-2]],hairDeep,ink);
-      left([[-6,-8],[-10,-8],[-14,-5],[-17,-3],[-19,-3],[-16,-1],[-13,-1],[-8,-5]],hairMid);
-      left([[-7,-8],[-11,-8],[-15,-4],[-12,-5]],hairLight);
-      sprite(g,boots[tilt+1],suitPixels,-11,6);
-      sprite(g,vest,suitPixels,-9,2);
-      if(!hurt){
-        const extra=reduced?0:round(sin(28*t)),n=3+round(6*pulse)+(hot?4:0)+extra;
-        for(const [x,h] of [[-13,3],[-10,5]]){
-          const k=round(n*.46);
-          poly(g,[[x+1,h-2],[x-n,h+k-1],[x-4,h+k],[x-n+2,h+k+2],[x+2,h+1]],hot?'#f94d45':'#ff8b38');
-          line(g,x,h,x-n+2,h+k-1,2,hot?sun:'#ffe49a');
-          rect(x-2,h,3,1,'#fff');
+      const s=game;
+      const flame=s.boost?7:3+round(3*s.jetTime/.32);
+      g.save();
+      g.translate(birdX,y);
+      if(scene!=='crash'){
+        for(const x of [-10,-6]){
+          line(g,x,4,x-flame,5+round(flame/2),2,s.boost?pink:'#ff8b38');
+          line(g,x,4,x-round(flame*.6),5+round(flame*.3),1,butter);
         }
       }
-      sprite(g,packPixels,suitPixels,-15,-1);
-      // A mitten out front, silver blouse and cyan tie.
-      box(2,4,6,4,1,ink);rect(3,4,3,2,slate);rect(5,4,1,3,aqua);
-      box(6,2,4,4,1,ink);rect(7,3,2,2,warm);
-      rect(-3,4,4,2,white);rect(-2,5,2,3,hairMid);rect(-6,7,2,2,warm);
-      oval(2,-3,8,7,ink);oval(2,-3,7,6,hairBlue);
-      oval(2,-4,7,5,hairMid);
-      oval(3,-1,6,5,rose);oval(4,-1,5,4,warm);span(1,3,6,warm);
-      for(const x of [-6,8]){
-        rect(x,-9,3,4,ink);rect(x+1,-9,1,3,red);
+      stamp(performer,-12,-12);
+      for(const x of [-4,1]){
+        rect(x,9,3,3,ink);
+        span(x,11,3,'#72c8df');
       }
-      sprite(g,[
-        '..mmmmm......',
-        'mmmmmmmmmm...',
-        'mmmmmmmmmmmcc',
-        'mmmmmmmcmmmmc',
-        'mmmccmmmccmmc',
-        'mcdppdcmmddcc',
-        'cdppppddpppdd'
-      ],{...suitPixels,d:hairDeep},-3,-9);
-      span(-2,-8,5,hairLight);span(-3,-7,2,glint);rect(5,-7,1,1,aqua);
-      span(1,-9,3,glint);rect(7,-6,2,1,hairLight);rect(4,-4,1,2,hairBlue);
-      rect(-5,-10,1,3,pink);rect(9,-9,1,2,pink);
-      box(-6,-5,4,7,1,ink);rect(-5,-4,2,5,slate);rect(-5,-3,1,3,red);rect(-4,-2,1,2,pink);
-      if(hurt){
-        for(const x of [1,6]){
-          oval(x,-1,2,2,ink);span(x-1,-2,3,white);rect(x+1,-1,1,2,white);rect(x-1,0,2,1,white);
-        }
-        dotStar(-5,-11,2,sun);dotStar(6,-13,2,sun);
-      }else{
-        for(const x of [1,6]){
-          if(ready&&t%3.7>3.53){span(x-1,0,3,ink);continue}
-          span(x-1,-2,3,ink);rect(x,-1,2,3,ink);
-          rect(x,-1,1,1,white);rect(x+1,1,1,1,hairMid);
-        }
-        span(-1,2,2,rose);span(7,2,2,rose);span(4,2,2,'#873151');
-      }
+      if(scene==='crash')dotStar(1,-12,2,sun);
       g.restore();
     }
     function gameFrame(){

@@ -162,8 +162,8 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
   const keys={ArrowRight:0,KeyD:0,ArrowDown:1,KeyS:1,ArrowLeft:2,KeyA:2,ArrowUp:3,KeyW:3};
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
-      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,tile,stamp,portrait}=pixels(screen,reduced);
+
     const big={
     L:['1100000','1100000','1100000','1100000','1100000','1100000','1111111','1111111'],
     E:['1111111','1111111','1100000','1111110','1111110','1100000','1111111','1111111'],
@@ -233,107 +233,17 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
     function musicNote(x,y,scale,color){
       sprite(g,['...xxxx','...x..x','...xxxx','...x..x','.xxx.xx','xxxxxxx','.xx..x.'],{x:color},x,y,scale);
     }
-    // Rounded bands are rasterized in small integer steps to keep the pixel silhouette.
-    function curve(p,offsetX,offsetY,loss,col,c=g){
-      const [a,b,d,e,r0,r1]=p;
-      for(let i=0;i<=48;i++){
-        const t=i/48,l=1-t;
-        const at=k=>round(l*l*l*a[k]+3*l*l*t*b[k]+3*l*t*t*d[k]+t*t*t*e[k]);
-        const r=round(r0*(1-t)+r1*t)-loss;
-        if(r>=0)oval(at(0)+offsetX,at(1)+offsetY,r,r,col,c);
-      }
-    }
-    const deepTeal='#126488',teal='#1eb6b0',mint='#57e6c2',foam='#a6ffd9',peach='#f9b36d';
-    const coil=makeLayer(c=>{
-      const tail=[[260,163],[312,182],[309,139],[300,131],14,3];
-      const back=[[220,156],[182,133],[149,167],[192,173],14,7];
-      const neck=[[231,104],[278,129],[249,178],[214,162],21,13];
-      for(const path of [tail,back]){
-        curve(path,0,0,0,ink,c);curve(path,0,0,2,deepTeal,c);curve(path,0,-2,4,teal,c);curve(path,-1,-3,6,mint,c);
-      }
-      oval(302,138,1,3,foam,c);oval(301,144,1,1,foam,c);
-      oval(184,155,7,2,foam,c);
-      for(let i=0;i<4;i++)oval(242,165-i,[47,47,45,40][i],[17,16,14,12][i],[ink,ink,deepTeal,teal][i],c);
-      curve(neck,0,0,0,ink,c);curve(neck,0,0,2,deepTeal,c);
-      curve(neck,0,-2,4,teal,c);curve(neck,0,-3,6,mint,c);
-      curve([[222,114],[244,134],[231,158],[216,159],10,7],0,0,0,'#187f8c',c);
-      curve([[222,114],[244,134],[231,158],[216,159],9,6],0,0,0,peach,c);
-      curve([[221,114],[240,131],[231,151],[216,158],8,5],0,0,0,butter,c);
-      for(let j=0;j<4;j++)for(let i=0;i<11;i++)rect(221+i-(j===3?5:0),130+j*7+(i>>2),2,1,'#e4926c',c);
-      for(const [x,y,r] of [[250,126,3],[253,133,2],[247,133,1],[250,142,3],[246,147,2],[174,161,2]])oval(x,y,r,r,'#1995a3',c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,0,0,ink,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,0,2,deepTeal,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],0,-1,3,teal,c);
-      curve([[269,156],[300,168],[241,182],[199,173],9,6],-1,-2,4,mint,c);
-      oval(257,168,8,1,foam,c);rect(267,166,4,2,foam,c);
-    });
-    const bean=makeLayer(c=>{
-      const o=(x,y,a,b,k)=>oval(x,y,a,b,k,c);
-      o(202,87,11,18,ink);o(202,87,9,15,'#6d477c');o(199,88,7,12,'#e4528a');
-      o(240,84,44,39,ink);o(227,96,36,29,ink);
-      o(240,84,42,37,deepTeal);o(227,96,34,27,deepTeal);
-      o(236,81,38,34,teal);o(224,94,31,26,teal);
-      o(232,78,34,29,mint);o(223,94,30,24,mint);
-      o(228,79,29,26,'#65f3ca');
-      o(221,104,25,18,peach);o(231,106,26,16,peach);
-      o(220,102,25,17,'#fff7d8');o(235,102,23,16,'#fff7d8');
-      o(231,75,23,20,'#65f3ca');
-      o(248,93,12,9,mint);
-      o(246,96,8,3,'#ff85a3');o(244,95,5,1,'#ffc0bf');
-      o(198,96,4,3,'#ff85a3');rect(196,95,4,1,'#ffd3c0',c);
-      o(221,67,4,2,foam);o(215,70,2,1,foam);
-      o(249,74,3,3,teal);o(255,78,2,2,teal);o(246,79,1,1,teal);
-      // Headphone arch and cable.
-      const band=[[199,73],[203,32],[269,27],[274,79],4,6];
-      curve(band,0,0,0,ink,c);curve(band,0,-1,2,'#6761b6',c);curve(band,0,-2,3,'#aaaaf9',c);
-      curve([[270,101],[263,119],[290,121],[276,143],1,1],0,0,0,ink,c);
-      curve([[277,142],[273,150],[278,155],[279,156],1,1],0,0,0,ink,c);
-      o(268,89,17,20,ink);o(268,89,15,18,'#373469');o(267,87,13,16,'#8066bd');
-      o(271,90,13,17,ink);o(271,90,11,15,'#c13877');o(271,88,11,13,'#ff74a6');
-      o(272,89,9,12,ink);o(272,89,8,11,'#433372');o(272,90,7,9,'#262048');
-      rect(267,86,2,6,pink,c);rect(271,83,2,12,aqua,c);rect(275,87,2,4,pink,c);
-      o(269,74,4,1,'#ffbbd6');rect(273,75,2,1,butter,c);
-      // Two folded leaves with a sunlit edge.
-      const leaf=(pts,col)=>poly(c,pts,col);
-      leaf([[230,55],[228,47],[216,43],[210,33],[223,33],[233,38],[236,42],[245,31],[261,29],[257,41],[246,48],[240,48],[239,56]],ink);
-      leaf([[232,54],[230,45],[218,42],[213,35],[223,35],[231,39],[236,46],[246,33],[258,31],[255,40],[245,46],[238,46],[237,54]],'#42c672');
-      leaf([[235,51],[244,37],[257,32],[246,41],[240,43]],'#c9fc60');
-      leaf([[214,35],[225,36],[233,43],[224,39],[221,40]],'#bdf568');
-      rect(248,34,5,1,'#faffc0',c);rect(236,45,1,6,'#d8fd98',c);
-    });
-    function puff(x,y,t){
-      const r=round(2+t*4);g.globalAlpha=1-t*t;
-      oval(x,y-r,r-1,r,'#cffaf4');oval(x-r,y,r,r-1,'#e0ebfa');oval(x+r,y,r,r-1,'#bbd6ef');
-      rect(x-r,y,2*r,r,'#bbd6ef');g.globalAlpha=1;
-    }
+    const holdingLeek=portrait(true);
     function hero(t,dazed,won){
-      const b=round(1.5*sin(t*3));
-      oval(236,180,68,4,'#22143e');g.drawImage(coil,0,0);
-      g.save();g.translate(0,b);g.drawImage(bean,0,0);
-      // The eyes track the floating leek on the title screen.
-      for(const x of [207,234]){
-        if(dazed)spiral(x,85,t);
-        else if(won)dotStar(x,85,6,'#472565');
-        else if(t%3.72>3.55){rect(x-5,86,11,2,ink);rect(x-3,85,6,1,ink)}
-        else{
-          const y=86+round(sin(t*2.4));
-          oval(x,86,6,8,ink);oval(x+1,87,5,6,'#304672');
-          oval(x-1,y-1,4,5,'#251939');oval(x,90,4,2,'#24969e');
-          span(x-2,91,5,aqua);rect(x-4,y-5,4,4,white);rect(x+2,y,2,2,white);
-          span(x-4,78,8,ink);span(x-5,79,10,ink);
-        }
-      }
-      for(const x of [198,244])for(let j=-1;j<=1;j++)line(g,x+3*j,95,x+3*j-1,97,1,'#ffcede');
-      if(dazed){
-        for(let i=0;i<15;i++)rect(213+i,102+round(1.4*sin(i*1.2)),2,2,ink);
-        for(let i=0;i<3;i++){const f=(t*.88+i/3)%1;puff(280+round(11*f+sin(f*7)*4),69-round(f*32),f)}
-        for(let i=0;i<3;i++){const a=t*3+i*2*pi/3;dotStar(234+30*cos(a),32+6*sin(a),3,sun)}
-      }else{
-        line(g,212,99,215,101,1,ink);rect(215,101,7,2,ink);line(g,222,101,226,98,1,ink);
-        if(t%3<.85){
-          const length=round(5*sin(t%3*pi/.85));
-          rect(217,102,3,1+length,'#ef5381');rect(216,103+length,2,2,'#ef5381');rect(219,103+length,2,2,'#ef5381');
-        }
+      const y=reduced?45:45+round(2*sin(t*2.6));
+      oval(243,174,61,4,'#17102e');
+      g.save();
+      g.translate(179,y);
+      g.scale(2,2);
+      holdingLeek(t,dazed);
+      if(won||dazed)for(let n=0;n<3;n++){
+        const a=t*2+n*2*pi/3;
+        dotStar(32+16*cos(a),-3+3*sin(a),2,won?butter:sun);
       }
       g.restore();
     }
@@ -350,8 +260,8 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
           dotStar(x,135,3,sun);span(x<70?28:132,135,9,'#ffc26f');
         }
         const lift=round(3*sin(t*2.4));
-        item(g,'leek',157,55+lift,2);dotStar(155,59+lift,3,butter);dotStar(187,78+lift,2,sun);
-        musicNote(286,53-lift,2,pink);musicNote(191,35+lift,1,aqua);
+        item(g,'leek',153,52+lift,2);dotStar(155,59+lift,3,butter);dotStar(182,75+lift,2,sun);
+        musicNote(300,54-lift,2,pink);musicNote(191,35+lift,1,aqua);
         dotStar(30,43,4,butter);dotStar(138,89,3,butter);
       }else{
         banner(won?'CLEAR!':timedOut?'TIME':'GAME',84,36,3,butter);
@@ -404,7 +314,7 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
         const p=snake[i],x=cx(p),y=cy(p),tail=i===snake.length-1;
         const glow=power>0&&((i+Math.floor(t*13))%6<2);
         const checks=[snake[i-1],snake[i+1]].filter(Boolean);
-        for(const [w,c] of [[14,ink],[12,glow?'#60c7f1':'#177a94'],[10,glow?'#cbffec':'#36ceba']]){
+        for(const [w,c] of [[14,ink],[12,glow?'#60c7f1':'#177a94'],[10,glow?'#cbffec':'#72c8df']]){
           if(tail)oval(x,y,(w-4)/2,(w-4)/2,c);
           else box(x-w/2,y-w/2,w,w,2,c);
           for(const v of checks)joint(x,y,v.x-p.x,v.y-p.y,c,tail?w-2:w);
@@ -412,50 +322,43 @@ globalThis.mikuArcade.define('leek-loop', '葱葱蛇', '方向键 / WASD 转向'
         if(i){
           if(tail){oval(x,y,3,3,aqua);dotStar(x,y,2,butter)}
           else{
-            rect(x-4,y-4,7,2,glow?'#fff9be':'#78f6cf');rect(x-4,y-2,2,3,'#67eac8');
+            rect(x-4,y-4,7,2,glow?'#fff9be':'#d4f9ff');rect(x-4,y-2,2,3,'#67eac8');
             rect(x+1,y+1,2,2,glow?'#ffc7ed':'#1da8aa');
             if(power&&i%3===0)dotStar(x,y,2,butter);
           }
         }
       }
     }
+    // A separate 16-cell face keeps the head within a single board cell.
+    const face=tile([
+      '....k.kkkk.k....',
+      '...krkittikrk...',
+      '..ktkttttttktk..',
+      '.ktkttttttttktk.',
+      '.ktkttftttftktk.',
+      'ktbktffftfftkbtk',
+      'ktbkkkfftfkkkbtk',
+      'ktbkfwkffkwfkbtk',
+      'ktbkfttffttfkbtk',
+      'ktbkphffffhpkbtk',
+      'ktb.kffppffk.btk',
+      'ktb..kkffkk..btk',
+      'kitk...kk...ktik',
+      'kttk..kttk..kttk',
+      '.kk..kittik..kk.',
+      '......kkkk......',
+    ]);
     function head(t){
-      const s=game,hd=s.body[0],x=cx(hd),y=cy(hd),[dx,dy]=dirs[s.dir];
-      const crash=scene==='crash'&&!s.won;
-      box(x-8,y-8,16,16,3,ink);box(x-7,y-7,14,14,3,'#249396');
-      box(x-6,y-6,12,12,2,s.power?'#95f8fd':'#61f1c2');
-      span(x-3,y-6,5,foam);box(x-5,y+1,10,5,2,butter);
-      rect(x-1,y-8,2,3,ink);span(x-3,y-8,6,ink);
-      span(x-2,y-8,2,'#bdf568');span(x+1,y-8,2,'#bdf568');rect(x,y-7,1,2,'#85d85d');
-      for(const j of [-1,1]){
-        const ear=x+(j===-1?-8:5);
-        rect(ear,y-3,3,6,ink);rect(ear+1,y-2,1,4,pink);
-        rect(x+(j===-1?-5:3),y+1,2,1,'#fb7797');
-        const ex=x+(j===-1?-3:2)+dx,ey=y-1+dy;
-        if(crash){
-          const a=x+j*3;
-          oval(a,y-1,3,3,butter);
-          for(let f=0;f<30;f++){
-            const angle=f*.36+t*9;
-            rect(a+cos(angle)*f*.087,y-1+sin(angle)*f*.087,1,1,ink);
-          }
-        }else if(s.star>0)dotStar(ex,ey,2,'#7f3979');
-        else if(s.happy>0){
-          rect(ex-1,ey,3,1,ink);rect(ex,ey-1,1,1,ink);
-        }else{
-          rect(ex-1,ey-2,2,4,ink);span(ex-1,ey-2,3,ink);rect(ex-1,ey-1,1,1,'#fff');
+      const s=game,hd=s.body[0],x=cx(hd),y=cy(hd);
+      stamp(face,x-8,y-8);
+      if(s.ate>0||scene==='crash'){
+        for(const j of [-1,1]){
+          rect(x+j*3-1,y-1,3,2,'#ffeee0');
+          span(x+j*3-1,y,3,ink);
         }
       }
-      if(s.ate>0&&!crash){rect(x-2,y+2,4,3,ink);rect(x-1,y+4,2,1,pink)}
-      else if(crash)span(x-1,y+3,3,ink);
-      else{rect(x-2,y+2,4,1,ink);span(x-1,y+3,2,ink)}
-      if(crash){
-        const d=hd.y<2?1:-1;
-        for(let i=0;i<3;i++){
-          const f=(t*1.6+i*.34)%1;
-          if(!reduced)puff(x+round(sin(5*f)*5),y+d*(11+round(15*f)),f);
-          dotStar(x+11*cos(6*t+i*2.1),y+10*sin(6*t+i*2.1),2,sun);
-        }
+      if(s.star>0||scene==='crash'){
+        for(let i=0;i<3;i++)dotStar(x+10*cos(6*t+i*2.1),y+10*sin(6*t+i*2.1),2,sun);
       }
     }
     function food(id,v,t,blink=false){
