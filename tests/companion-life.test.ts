@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 import { Arcade } from '../src/arcade.js';
 import { loadConfig } from '../src/config.js';
 import { request } from '../src/client.js';
-import { environmentLine, type PendingItem } from '../src/companion/index.js';
+import { companionTools, environmentLine, type PendingItem } from '../src/companion/index.js';
 import { Pomodoro } from '../src/pomodoro.js';
 import { startServer } from '../src/server.js';
 import { WorkService, type WorkEvent } from '../src/work/index.js';
@@ -28,7 +28,7 @@ test('headphone gesture describes listening to music only during actual playback
 });
 
 const model = { provider: 'fixture', id: 'fixture' };
-const arcadeItem = { kind: 'arcade', game: 'solder', gameName: '焊点', who: 'her', score: 50,
+const arcadeItem = { kind: 'arcade', game: 'beat-wing', gameName: '音浪飞行', who: 'her', score: 50,
   beaten: { holder: 'her', score: 40 } } as const;
 
 function life(start = new Date(2026, 11, 8, 12).getTime(), extra: {
@@ -544,7 +544,7 @@ test('pending items survive restart until told or expired, and new arcade record
     o.add('previously-told', { ...arcadeItem, at: new Date(1) });
     store.transaction(() => store.tellPendingItem('previously-told'));
     o.add('old-score', { ...arcadeItem, at: new Date(2) });
-    o.add('other-game', { ...arcadeItem, at: new Date(3), game: 'beat' });
+    o.add('other-game', { ...arcadeItem, at: new Date(3), game: 'leek-loop' });
     o.add('new-score', { ...arcadeItem, at: new Date(4), score: 60 });
     const reopened = new Outreach(store, 4, () => 0);
     assert.equal(reopened.next(4)?.id, 'one');
@@ -967,13 +967,13 @@ test('her personal records wait for one user chat, including when she was alread
     f.work.setOwnTimeLevel('off');
     await f.here();
     f.work.playArcade({herPlay:true});
-    f.work.playArcade({game:'beat', score:200});
+    f.work.playArcade({game:'leek-loop', score:60});
     f.work.playArcade({herPlay:true});
     f.tick(5*min);
     assert.equal(f.work.snapshot().runs.length,1);
     await f.restart(); await f.say();
     const input = f.factory.environments.at(-1)!.text;
-    assert.match(input,/节拍.*刷新了自己的纪录.*1560 分.*200 分/);
+    assert.match(input,/葱葱蛇.*刷新了自己的纪录.*90 分.*60 分/);
     assert.equal(input.match(/小游戏/g)?.length,1);
     await f.say(); assert.doesNotMatch(f.factory.environments.at(-1)!.text,/小游戏/);
   } finally { await f.close(); }
@@ -983,22 +983,22 @@ test('a live board updates the losing score, cancels a tied lead and dates later
   const f = life();
   try {
     await f.here();
-    f.work.playArcade({game:'beat', score:2000});
+    f.work.playArcade({game:'leek-loop', score:100});
     f.tick(5000); f.work.playArcade({herPlay:true});
     f.tick(10000); await f.finishMain();
-    assert.match(f.factory.inputs.at(-1)!.text,/对方打了 2000 分，超过了我的最高 1500 分/);
-    f.work.playArcade({game:'beat',score:2060});
+    assert.match(f.factory.inputs.at(-1)!.text,/对方打了 100 分，超过了我的最高 80 分/);
+    f.work.playArcade({game:'leek-loop',score:120});
     for (let n=1; n<=10; n++) f.work.playArcade({herPlay:true});
-    f.work.playArcade({game:'beat',score:2100});
+    f.work.playArcade({game:'leek-loop',score:130});
     f.tick(15000);
     assert.equal(f.work.snapshot().runs.filter(r=>r.trigger==='arcade').length,1);
     await f.say();
-    assert.match(f.factory.environments.at(-1)!.text,/节拍.*我超过了对方.*打平.*2100 分/);
-    f.work.playArcade({game:'solder', score:57});
+    assert.match(f.factory.environments.at(-1)!.text,/葱葱蛇.*我超过了对方.*打平.*130 分/);
+    f.work.playArcade({game:'beat-wing', score:57});
     f.work.reportPresence('away'); f.tick(24*hour);
-    f.work.playArcade({game:'solder',score:100});
+    f.work.playArcade({game:'beat-wing',score:100});
     await f.say();
-    assert.match(f.factory.environments.at(-1)!.text,/12 月 8 日.*焊点.*对方最高 100 分（12 月 9 日/);
+    assert.match(f.factory.environments.at(-1)!.text,/12 月 8 日.*音浪飞行.*对方最高 100 分（12 月 9 日/);
   } finally { await f.close(); }
 });
 
@@ -1010,7 +1010,7 @@ test('a lead waits 15s, takes the highest score without restarting, and leaves u
     f.share('画了鸟');
     f.tick(5 * min); await f.finishMain('我的新纪录');
     const timing = store.life('outreach');
-    const play = (score: number) => f.work.playArcade({ game: 'solder', score });
+    const play = (score: number) => f.work.playArcade({ game: 'beat-wing', score });
     play(57); f.tick(10_000); play(82); play(77);
     f.tick(4999);
     assert.equal(f.work.snapshot().runs.length, 2);
@@ -1018,13 +1018,16 @@ test('a lead waits 15s, takes the highest score without restarting, and leaves u
     assert.equal(f.work.snapshot().runs.at(-1)?.trigger, 'arcade');
     assert.equal(f.factory.opened.at(-1)?.speakingFirst, true);
     const input = f.factory.inputs.at(-1)!.text;
-    assert.match(input, /焊点.*对方打了 82 分，超过了我的最高 15 分/);
+    assert.match(input, /音浪飞行.*对方打了 82 分，超过了我的最高 50 分/);
     assert.doesNotMatch(input, /对方还没回|还在不在|不用报比分|只发个表情/);
     assert.deepEqual(store.life('outreach'), timing);
     play(103); f.tick(20_000);
     assert.equal(f.work.snapshot().runs.length, 3);
     await f.say();
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /焊点/);
+    assert.match(f.factory.environments.at(-1)!.text, /音浪飞行.*对方最高 103 分/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /对方超过了我/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
   } finally { store.close(); await f.close(); }
 });
 
@@ -1032,16 +1035,16 @@ test('a tie during model startup cancels the pending request and preserves the s
   const f = life();
   try {
     await f.here();
-    f.work.playArcade({game:'beat',score:1500});
+    f.work.playArcade({game:'leek-loop',score:80});
     f.tick(15_000);
     assert.equal(f.work.snapshot().runs.at(-1)?.status, 'running');
     f.work.playArcade({herPlay:true});
     await f.work.wait(f.main());
     assert.equal(f.factory.inputs.length,1, 'only the earlier greeting reached the model');
     await f.say();
-    assert.match(f.factory.environments.at(-1)!.text,/节拍.*打平.*1500/);
+    assert.match(f.factory.environments.at(-1)!.text,/葱葱蛇.*打平.*80/);
     await f.say();
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text,/节拍/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text,/葱葱蛇/);
   } finally { await f.close(); }
 });
 
@@ -1050,22 +1053,22 @@ test('a new leader resets the wait, can speak beside a worker and survives a dra
   try {
     await f.here();
     const worker = f.work.delegate('w', 'work', f.tmp.dir('project'));
-    f.work.playArcade({ game: 'beat', score: 57 }); f.tick(14_000);
-    f.work.playArcade({ herPlay: true }); // 1500
+    f.work.playArcade({ game: 'leek-loop', score: 57 }); f.tick(14_000);
+    f.work.playArcade({ herPlay: true }); // 80
     f.tick(14_999);
     assert.equal(f.factory.inputs.filter(x => x.id === f.main()).length, 1);
     assert.equal(f.work.snapshot().runs.some(r => r.trigger === 'arcade'), false);
     f.work.typing({ draft: true }); f.tick(58_000);
-    f.work.playArcade({ herPlay: true }); // 1560
+    f.work.playArcade({ herPlay: true }); // 90
     f.work.typing({ draft: false, clearedAt: f.now() }); f.tick(1999);
     assert.equal(f.work.snapshot().runs.some(r => r.trigger === 'arcade'), false);
     f.tick(1); await f.finishMain();
     assert.equal(f.work.getRun(worker.runId).status, 'running');
-    assert.match(f.factory.inputs.at(-1)!.text, /我打了 1560 分，超过了对方的最高 57 分/);
+    assert.match(f.factory.inputs.at(-1)!.text, /我打了 90 分，超过了对方的最高 57 分/);
     assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'arcade').length, 1);
     f.factory.finish(worker.sessionId); await f.work.wait(worker.sessionId); await f.work.wait(f.main());
     await f.say();
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /节拍/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /葱葱蛇/);
   } finally { await f.close(); }
 });
 
@@ -1073,7 +1076,7 @@ test('user chat wins the race at 15s and receives the lead only in its saved env
   const f = life();
   try {
     await f.here();
-    f.work.playArcade({ game: 'solder', score: 57 });
+    f.work.playArcade({ game: 'beat-wing', score: 57 });
     f.tick(14_999);
     const text = '你猜猜刚才发生了啥';
     const { runId } = await f.work.send(f.main(), text);
@@ -1082,11 +1085,11 @@ test('user chat wins the race at 15s and receives the lead only in its saved env
     f.tick(1999); await f.finishMain();
     assert.equal(f.work.getRun(runId).input, text);
     assert.equal(f.factory.inputs.at(-1)!.text, text);
-    assert.match(f.factory.environments.at(-1)!.text, /焊点.*对方超过了我.*我最高 15 分.*对方最高 57 分/);
+    assert.match(f.factory.environments.at(-1)!.text, /音浪飞行.*对方超过了我.*我最高 50 分.*对方最高 57 分/);
     f.tick(16_000);
     assert.equal(f.work.snapshot().runs.some(r => r.trigger === 'arcade'), false);
     await f.restart(); await f.say();
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /焊点/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
   } finally { await f.close(); }
 });
 
@@ -1095,7 +1098,7 @@ test('after 15s plus 60s the lead waits for one user turn even across restart an
   try {
     f.work.setOwnTimeLevel('off');
     await f.here();
-    f.work.playArcade({ game: 'solder', score: 57 });
+    f.work.playArcade({ game: 'beat-wing', score: 57 });
     f.work.typing({ draft: true }); f.tick(15_000); f.tick(59_999);
     f.work.typing({ draft: false }); f.tick(1);
     assert.equal(f.work.snapshot().runs.length, 1);
@@ -1104,13 +1107,13 @@ test('after 15s plus 60s the lead waits for one user turn even across restart an
     await f.restart();
     f.tick(4 * 24 * hour);
     await f.here();
-    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /焊点/);
+    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /音浪飞行/);
     f.tick(3 * min); await f.finishSpeechIfRunning();
-    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /焊点/);
+    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /音浪飞行/);
     await f.say();
-    assert.match(f.factory.environments.at(-1)!.text, /12 月 8 日.*焊点.*57 分/);
+    assert.match(f.factory.environments.at(-1)!.text, /12 月 8 日.*音浪飞行.*57 分/);
     await f.say();
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /焊点/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
   } finally { await f.close(); }
 });
 
@@ -1121,18 +1124,92 @@ test('focus blocks arcade speech, and stopping an attempt never replays it', asy
     f.work.setOwnTimeLevel('off'); await f.here();
     timer.command({ action: 'attach', owner: 'window' });
     timer.command({ action: 'start', owner: 'window', settings: {} }); f.tick(); await f.finishMain();
-    f.work.playArcade({ game: 'beat', score: 88 }); f.tick(15_000);
+    f.work.playArcade({ game: 'leek-loop', score: 88 }); f.tick(15_000);
     assert.equal(f.work.snapshot().runs.at(-1)?.trigger, 'focus-start');
     timer.command({ action: 'end', owner: 'window', phaseId: timer.snapshot().phase?.id });
     f.tick(); await f.finishMain();
-    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /节拍/);
+    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /葱葱蛇/);
     f.tick(9999); assert.equal(f.work.snapshot().runs.at(-1)?.trigger, 'focus-end');
     f.tick(1); await until(() => f.factory.pending.has(f.main()));
     await f.work.stop(f.main()); await f.work.wait(f.main()); f.tick(1000);
     assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'arcade').length, 1);
     await f.say();
-    assert.match(f.factory.environments.at(-1)!.text, /节拍.*88 分/);
+    assert.match(f.factory.environments.at(-1)!.text, /葱葱蛇.*88 分/);
   } finally { timer.close(); await f.close(); }
+});
+
+test('ordinary rounds and new records refresh only the next chat, and Miku can recheck the live board', async () => {
+  const f = life();
+  try {
+    await f.here();
+    const play = (score: number, floor: number) => f.work.playArcade({game:'echo-rush', score, floor});
+    play(10, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*我领先.*最近一局 10 分（第 1 层）/);
+    play(450, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方超过了我/);
+    play(8220, 2);
+    play(250, 1);
+    f.tick(16_000);
+    assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'arcade').length, 0);
+    await f.restart();
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方领先.*对方最高 8220 分（第 2 层）.*对方最近一局 250 分（第 1 层）/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /回声突围/);
+    const lookup = companionTools(f.work).find(tool => tool.name === 'arcade_scores')!;
+    assert.match(String(await lookup.execute({})), /回声突围.*8220 分.*250 分/);
+  } finally { await f.close(); }
+});
+
+test('an arcade delivery failure is recoverable without a duplicate or a lost lead', async () => {
+  const f = life();
+  const db = new DatabaseSync(join(f.dataDir,'work.sqlite'));
+  const round = {game:'leek-loop', score:120, roundId:'retry-snake'};
+  try {
+    await f.here();
+    db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON pending_items BEGIN SELECT RAISE(ABORT,'event failure'); END");
+    assert.throws(() => f.work.playArcade(round), /event failure/);
+    assert.equal(f.work.arcadeBoard().games[0]!.you.length, 1);
+    db.exec('DROP TRIGGER fail_event');
+    await f.restart();
+    f.work.playArcade(round);
+    assert.equal(f.work.arcadeBoard().games[0]!.you.length, 1);
+    assert.equal(db.prepare("SELECT count(*) n FROM pending_items WHERE json_extract(body,'$.kind')='arcade'").get()?.n, 1);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /葱葱蛇.*对方超过了我.*120 分/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /葱葱蛇/);
+  } finally { db.close(); await f.close(); }
+});
+
+test('a delayed lead cannot reopen a score already seen in chat, even after a lost acknowledgement', async () => {
+  const f = life();
+  const db = new DatabaseSync(join(f.dataDir, 'work.sqlite'));
+  const scores = new DatabaseSync(join(f.dataDir, 'arcade.sqlite'));
+  try {
+    await f.here();
+    const first = {game:'leek-loop', score:120, roundId:'late'};
+    db.exec("CREATE TRIGGER fail_event BEFORE INSERT ON pending_items BEGIN SELECT RAISE(ABORT,'event failure'); END");
+    assert.throws(() => f.work.playArcade(first), /event failure/);
+    db.exec('DROP TRIGGER fail_event');
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /葱葱蛇.*120 分/);
+    f.work.playArcade(first);
+
+    const next = {game:'echo-rush', score:8220, floor:2, roundId:'lost-ack'};
+    scores.exec("CREATE TRIGGER fail_ack BEFORE UPDATE OF pending ON scores BEGIN SELECT RAISE(ABORT,'ack failure'); END");
+    assert.throws(() => f.work.playArcade(next), /ack failure/);
+    scores.exec('DROP TRIGGER fail_ack');
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /回声突围.*对方超过了我.*8220 分/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /葱葱蛇/);
+    await f.restart();
+    f.work.playArcade(next);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /回声突围/);
+  } finally { scores.close(); db.close(); await f.close(); }
 });
 
 test('arcade best five, earlier tie first, all game score ranges, and record changes survive reboot', () => {
@@ -1141,16 +1218,23 @@ test('arcade best five, earlier tie first, all game score ranges, and record cha
   const start = () => new Arcade(tmp.root, item => changes.push(item), () => ++time, () => randoms.shift() ?? 0);
   let arcade = start();
   try {
-    for (const game of ['beat', 'solder', 'tape-run'] as const) {
-      const [lo, hi, step, r] = game === 'beat' ? [1500, 4500, 60, 0] : game === 'solder' ? [300, 1400, 25, 0.5] : [120, 600, 10, 0.9];
+    for (const game of ['leek-loop', 'beat-wing', 'echo-rush'] as const) {
+      const [lo, benchmark, r] = game === 'leek-loop' ? [80, 770, 0] : game === 'beat-wing' ? [80, 1280, 0.5] : [490, 8220, 0.9];
       randoms.push(r, 0);
-      assert.deepEqual(arcade.play({ herPlay: true }).her, { game, score: lo });
+      const first = arcade.play({ herPlay: true }).her!;
+      assert.deepEqual([first.game, first.score], [game, lo]);
       arcade.play({ game, score: lo }); // tie does not count
       for (let i = 0; i < 2; i++) arcade.play({ game, score: lo + 1 });
+      let best = lo;
       for (let i = 0; i < 62; i++) {
-        randoms.push(r, 1 - Number.EPSILON);
-        assert.equal(arcade.play({ herPlay: true }).her?.score, hi + step * Math.min(60, i + 1));
+        randoms.push(r, .999);
+        const result = arcade.play({ herPlay: true }).her!;
+        assert.equal(result.score % 10, 0);
+        best = Math.max(best, result.score);
       }
+      assert.ok(best > benchmark, game + ' can beat a high-scoring simulated player');
+      randoms.push(r, .05);
+      assert.ok(arcade.play({ herPlay: true }).her!.score < best, 'a practised player can still miss');
       const recordChange = changes.find(x => x.game === game && x.who === 'user');
       assert.deepEqual(recordChange?.beaten, { holder: 'her', score: lo });
       assert.ok(!Object.hasOwn(recordChange!, 'link'));
@@ -1160,8 +1244,8 @@ test('arcade best five, earlier tie first, all game score ranges, and record cha
     const board = arcade.board();
     assert.equal(board.games[0]!.her.length, 5);
     assert.ok(board.games[0]!.you[0]!.at < board.games[0]!.you[1]!.at);
-    assert.deepEqual(board.games[0]!.you.map(x => x.score), [1501, 1501, 1500]);
-    for (const score of [-1, 0.1, 1e8, '100']) assert.throws(() => arcade.play({ game: 'beat', score }), /分数/);
+    assert.deepEqual(board.games[0]!.you.map(x => x.score), [81, 81, 80]);
+    for (const score of [-1, 0.1, 1e8, '100']) assert.throws(() => arcade.play({ game: 'leek-loop', score }), /分数/);
     assert.throws(() => arcade.play({ game: 'constructor', score: 1 }), /小游戏/);
     arcade.close(); arcade = start();
     assert.deepEqual(arcade.board(), board);
@@ -1184,7 +1268,7 @@ test('corrupt arcade and own-time settings fall back to empty, and HTTP routes v
     await get('/listening', { file: 'a.mp3', title: 'Track', playing: true });
     await get('/listening', { file: '' });
     assert.equal((await get<{games: {you: unknown[]}[]}>('/arcade')).games[0]!.you.length, 0);
-    await get('/arcade', { game: 'beat', score: 900 });
+    await get('/arcade', { game: 'leek-loop', score: 900 });
     assert.equal((await get<{games: {you: unknown[]}[]}>('/arcade')).games[0]!.you.length, 1);
     await app.close();
     app = await startServer(config, factory);
@@ -1505,16 +1589,16 @@ test('a ten-second reply gap never extends the lifetime of an arcade lead', asyn
       timer.command({action:'attach', owner:'w'});
       timer.command({action:'start', owner:'w', settings:{}});
       f.tick(); await f.finishMain();
-      f.work.playArcade({game:'solder',score:57});
+      f.work.playArcade({game:'beat-wing',score:57});
       f.tick(69_000);
       timer.command({action:'end', owner:'w',phaseId:timer.snapshot().phase?.id});
       f.tick(); await f.finishMain('结束啦');
       f.tick(5999); f.tick(1); f.tick(4000);
       assert.equal(f.work.snapshot().runs.at(-1)?.trigger, 'focus-end');
       await f.say();
-      assert.match(f.factory.environments.at(-1)!.text, /焊点.*57 分/);
+      assert.match(f.factory.environments.at(-1)!.text, /音浪飞行.*57 分/);
       await f.say();
-      assert.doesNotMatch(f.factory.environments.at(-1)!.text, /焊点/);
+      assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
     } finally { timer.close(); }
   } finally { await f.close(); }
 });

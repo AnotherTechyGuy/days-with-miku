@@ -10,7 +10,7 @@ import { type SkillReview, foregroundSkillGuidance, skillReviewFocus, skillRevie
 import { WorkSkillReviews } from './skill-reviews.js';
 import { WorkStore } from './store.js';
 import { arcadeInput, companionRole, environmentLine, firstHello, focusInput, greetingInput, outreachInput, ownTimeRole, reflectionPrompt, taskEndPrefix, taskStatuses, workerBackground, scheduledUserWords, changedFilesLabel, type FocusNode } from '../companion/index.js';
-import { Arcade } from '../arcade.js';
+import { Arcade, type ArcadeStanding } from '../arcade.js';
 import { WorkMemory } from './personal-memory.js';
 import { batchNotice, noticeParts } from './notices.js';
 import { Outreach, type Share } from './outreach.js';
@@ -34,6 +34,7 @@ interface ActiveRun {
   accepting: boolean;
   privateInput?: (environment: string, active: ActiveRun) => string | undefined;
   share?: Share;
+  arcadeSeen?: ArcadeStanding;
   confirmEnvironment?: () => void;
   roomAction?: RoomAction;
   replyAfterMs?: number;
@@ -160,8 +161,11 @@ export class WorkService {
     this.chat = this.store.life('chat') ?? { userAt: activity.userAt };
     this.chat.replyAt = activity.replyAt ?? this.chat.replyAt;
     this.outreach = new Outreach(this.store, now, random, activity);
-    this.arcade = new Arcade(options.dataDir, item => this.store.transaction(() => this.outreach.add(randomUUID(), item)),
-      () => this.now(), random);
+    this.arcade = new Arcade(options.dataDir, (item, roundId) => this.store.transaction(() => {
+      // A retry may follow either a successful delivery or a chat that already saw this score.
+      const id = 'arcade:' + roundId;
+      if (!this.store.pendingItem(id) && this.store.life('arcade-seen:' + item.game) !== roundId) this.outreach.add(id, item);
+    }), () => this.now(), random);
     this.memory = new WorkMemory(options.dataDir,this.store,this.companionId,{
       now:()=>this.now(),
       modelRemoved:()=>modelRemoved(options.dataDir,this.getSession(this.companionId).model ?? options.defaultModel?.()),
@@ -290,6 +294,7 @@ export class WorkService {
   ownTimeSettings() { return this.ownTime.settings(); }
   setOwnTimeLevel(level: unknown) { return this.ownTime.setLevel(level); }
   arcadeBoard() { return this.arcade.board(); }
+  arcadeStandings() { return this.arcade.summaries(); }
   playArcade(input: Record<string, unknown>) { return this.arcade.play(input); }
 
   focusChanged(state: PomodoroState, node?: PomodoroTransition['node']) {
@@ -318,19 +323,26 @@ export class WorkService {
     const userChat = mainChat && active.record.source === 'user';
     const replies = userChat ? this.memory.diaryReplies() : undefined;
     const scores = userChat ? this.outreach.scores(this.arcade) : [];
+    // A new round can change the last score without changing the lead.
+    const updates = userChat ? this.arcadeStandings().flatMap(row => {
+      const event = scores.find(score => score.item.game === row.game);
+      if (event) return [event.item];
+      return this.store.life('arcade-seen:' + row.game) === row.version ? [] : [row];
+    }) : [];
     const intro = userChat && !this.store.life('introduction-saved')
       ? this.store.life<string>('introduction') : undefined;
-    if (userChat && (replies || intro || scores.length)) active.confirmEnvironment = () => this.store.transaction(() => {
+    if (userChat && (replies || intro || updates.length)) active.confirmEnvironment = () => this.store.transaction(() => {
       replies?.confirm();
       if (intro) this.store.saveLife('introduction-saved', true);
       for (const score of scores) this.store.tellPendingItem(score.id);
+      for (const row of updates) this.store.saveLife('arcade-seen:' + row.game, row.version);
     });
     const environment = environmentLine({
       now: new Date(now), here: this.presence.here, lastHere: lastHereAt === undefined ? undefined : new Date(lastHereAt),
       focus: phase && { ...phase, rounds: this.focusState!.settings.rounds },
       listening: song && { ...song, file: line(song.file), title: line(song.title), artist: song.artist && line(song.artist) },
       diaryReplies: replies?.notes,
-      arcadeScores: scores.map(({ item }) => item),
+      arcadeScores: updates,
       introduction: intro ? this.getRun(intro)?.result : undefined,
       roomAction: active ? active.roomAction : this.roomAction, beforeMessage: active?.record.source === 'user',
       ownTime: step && { ...step, detail: step.detail && line(step.detail) }, replyAfterMs: active?.replyAfterMs, skills,
@@ -418,9 +430,12 @@ export class WorkService {
       const lead = !phase && this.outreach.arcade(now, this.arcade);
       if (lead) {
         if (lead.ready && now - (this.chat.replyAt ?? -Infinity) >= 10_000 && configured()) {
-          this.speak(main, 'arcade', environment => {
+          this.speak(main, 'arcade', (environment, active) => {
             const current = this.outreach.arcade(this.now(), this.arcade, lead.id);
-            if (current?.ready && !this.focusState?.phase) return arcadeInput(environment, current.item);
+            if (current?.ready && !this.focusState?.phase) {
+              active.arcadeSeen = current.item;
+              return arcadeInput(environment, current.item);
+            }
           }, lead.id);
         }
         return;
@@ -1579,7 +1594,11 @@ export class WorkService {
           }
         }
         if (run.status === 'returned' && session.id === this.companionId) {
-          if (run.trigger === 'arcade' && run.pendingItemId && (run.result?.trim() || run.earlierReplies?.length)) this.store.tellPendingItem(run.pendingItemId);
+          if (run.trigger === 'arcade' && run.pendingItemId && (run.result?.trim() || run.earlierReplies?.length)) {
+            this.store.tellPendingItem(run.pendingItemId);
+            const seen = active.arcadeSeen;
+            if (seen) this.store.saveLife('arcade-seen:' + seen.game, seen.version);
+          }
           if (active.share) this.outreach.finishShare(active.share);
           const files = Object.values(run.reportedRuns ?? {}).flatMap(id => {
             const report = this.store.run(id);

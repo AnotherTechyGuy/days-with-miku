@@ -115,13 +115,13 @@ export interface ActivityState {
   /** First sentence of the latest finished summary. */
   latest?: string;
 }
-export type ArcadeGame = 'beat' | 'solder' | 'tape-run';
-export interface ArcadeScore { score: number; at: string }
+export type ArcadeGame = 'leek-loop' | 'beat-wing' | 'echo-rush';
+export interface ArcadeScore { score: number; at: string; floor?: number }
 /** GET /arcade: the best five of each player, per game, highest first. */
 export interface ArcadeBoard { games: { id: ArcadeGame; you: ArcadeScore[]; her: ArcadeScore[] }[] }
 /** POST /arcade: the user's finished round, or the director's report of one complete handheld session. */
-export type ArcadeRequest = { game: ArcadeGame; score: number } | { herPlay: true };
-export interface ArcadeResult { board: ArcadeBoard; her?: { game: ArcadeGame; score: number } }
+export type ArcadeRequest = { roundId?: string } & ({ game: ArcadeGame; score: number; floor?: number } | { herPlay: true });
+export interface ArcadeResult { board: ArcadeBoard; her?: { game: ArcadeGame; score: number; floor?: number } }
 // RunRecord.mergedDirectives counts the leading directives sent with input in the initial prompt.
 export type { MessageMode, MessageReceipt, RunPreview, RunRecord, RunStatus, SessionRecord, TaskRecord } from './work/index.js';
 export type DiaryAuthor = 'miku' | 'user';

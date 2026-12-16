@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="author" content="Zwdmw001">
+<!-- Game by @Zwdmw001 -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121335">
+<title>回声突围 · ECHO RUSH</title>
+<style>
+html{background:#0d0e21}
+body{min-height:100vh;min-height:100dvh;display:grid;place-items:center;margin:0;background:radial-gradient(ellipse at 50% 52%,#392052 0%,#161633 55%,#0c0c20 100%)}
+main{width:min(100%,1080px,148vh);width:min(100%,1080px,148dvh);box-shadow:0 0 0 2px #42376b,0 18px 95px #06061599}
+</style>
+</head>
+<body>
+<main>
+<div id="echo-rush">
+  <div class="ll-stage" role="group" aria-label="回声突围 · ECHO RUSH">
+    <canvas class="ll-art" width="328" height="212" aria-label="在演唱会舞台上移动，帮助小初音清除噪音怪"></canvas>
+    <div class="ll-ui">
+      <div class="ll-bar">
+        <button type="button" data-act="rank" aria-label="本地排行榜"></button>
+        <button type="button" data-act="help" aria-label="玩法说明"></button>
+        <button type="button" data-act="sound" aria-label="音效"></button>
+        <button type="button" data-act="pause" aria-label="暂停" hidden></button>
+      </div>
+      <section data-screen="home">
+        <h1>回声突围</h1>
+        <button type="button" class="ll-play" data-act="start"><i></i>开始游戏</button>
+        <div class="ll-foot">
+          <span class="ll-keys"><b>WASD</b> / 方向键移动　<b>P</b> 暂停</span>
+          <span class="ll-swipe">拖动走位　自动攻击</span>
+          <span class="ll-best"><canvas width="16" height="16" data-item="trophy"></canvas>最高分 <strong data-value="best"></strong></span>
+        </div>
+      </section>
+      <section data-screen="game" hidden>
+        <div class="er-hud">
+          <span class="hp"><canvas width="10" height="10" data-item="heart"></canvas><b data-value="hp"></b></span>
+          <span class="er-wave" data-value="wave"></span>
+          <span class="er-score">得分 <b data-value="score"></b></span>
+        </div>
+        <div class="er-bottom">
+          <span data-value="level"></span>
+          <div class="er-xp" aria-label="经验进度"><i></i></div>
+          <span class="er-count"><canvas width="16" height="16" data-item="ghost"></canvas><b data-value="kills"></b></span>
+        </div>
+        <div class="encore"><i></i><span data-value="encore"></span></div>
+        <div class="er-news" role="status" hidden></div>
+      </section>
+      <section class="ll-dim er-pick" data-screen="pick" hidden>
+        <h2>升级 <b data-value="newLevel"></b></h2>
+        <div class="er-options" role="group" aria-label="选择一项强化"></div>
+        <div class="er-prompt">点击或按 1 / 2 / 3 选择强化</div>
+      </section>
+      <section data-screen="finish" hidden>
+        <div class="ll-final">
+          <span data-value="cause"></span><strong data-value="total"></strong>
+          <div class="ll-record"><span>最高 <b data-value="best"></b></span><span>MIKU <b data-value="miku"></b></span></div>
+        </div>
+        <button type="button" class="ll-play" data-act="again"><i></i>再来一局</button>
+        <div class="ll-foot ll-summary">
+          <span><canvas data-item="ghost" width="16" height="16"></canvas>清除 <b data-value="cleared"></b></span>
+          <span>等级 <b data-value="finalLevel"></b></span>
+          <span data-value="duration"></span>
+          <button type="button" class="ll-back" data-act="home">返回标题</button>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="paused" hidden>
+        <div class="ll-panel ll-pause">
+          <h2>已暂停</h2>
+          <div data-value="stats"></div>
+          <div class="er-loadout" aria-label="本局强化"></div>
+          <button type="button" class="ll-play" data-act="resume"><i></i>继续游戏</button>
+          <button type="button" class="ll-back" data-act="exit">结算本局</button>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="help" hidden>
+        <div class="ll-panel ll-guide">
+          <h2>玩法说明</h2>
+          <button type="button" class="ll-close" data-act="close" aria-label="关闭说明"></button>
+          <div><canvas data-item="coin" width="16" height="16"></canvas><b>走位</b><span>拖动或用方向键移动，自动发出音符</span></div>
+          <div><canvas data-item="gem" width="16" height="16"></canvas><b>升级</b><span>拾取晶片，升级时选择一项强化</span></div>
+          <div><canvas data-item="star" width="16" height="16"></canvas><b>安可</b><span>4 秒内射速 +50%，移速 +25%</span></div>
+          <div><canvas data-item="ghost" width="16" height="16"></canvas><b>闯关</b><span>每层 3 波小怪和 1 场首领战</span></div>
+          <p>清空本波再前进，层数不限，敌人逐层变强。</p>
+          <p>按 P 或 Esc 暂停，可查看强化或结算积分。</p>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="rank" hidden>
+        <div class="ll-panel ll-rank">
+          <h2>本地排行榜</h2>
+          <button type="button" class="ll-close" data-act="close" aria-label="关闭排行"></button>
+          <table aria-label="双方前五名"><thead><tr><th>排名</th><th>你</th><th>MIKU</th></tr></thead><tbody></tbody></table>
+          <div class="ll-sim"><span data-value="draw"></span><button type="button" data-act="draw">模拟 Miku 一局</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="ll-live" role="status" aria-live="polite"></div>
+</div>
+<style>
+#echo-rush{--cream:#fff3cf;--pink:#ff81ad;--mint:#76ffdc;--sun:#ffdb60;--ink:#151537;--pixel-clip:polygon(0 10%,3% 10%,3% 0,97% 0,97% 10%,100% 10%,100% 90%,97% 90%,97% 100%,3% 100%,3% 90%,0 90%);color:var(--cream);width:100%;container-type:inline-size;line-height:1.25;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;color-scheme:dark;isolation:isolate}
+#echo-rush *{box-sizing:border-box}
+#echo-rush [hidden]{display:none!important}
+#echo-rush .ll-stage{position:relative;width:100%;aspect-ratio:328/212;overflow:hidden;background:#1c1941;touch-action:manipulation}
+#echo-rush .ll-stage[data-active]{touch-action:none}
+#echo-rush canvas{display:block;image-rendering:pixelated}
+#echo-rush .ll-art,#echo-rush .ll-ui,#echo-rush section{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0}
+#echo-rush .ll-ui{pointer-events:none;font-size:2.14cqw}
+#echo-rush button{pointer-events:auto;touch-action:manipulation;appearance:none;min-width:0;min-height:0;border:0;border-radius:0;padding:0;margin:0;font:inherit;color:inherit;display:flex;align-items:center;justify-content:center;cursor:var(--cursor-interaction,pointer);background:none;box-shadow:none}
+#echo-rush button:hover{filter:brightness(1.16)}
+#echo-rush button:focus-visible{outline:2px dashed var(--cream);outline-offset:2px;filter:brightness(1.17)}
+#echo-rush button:active{translate:0 .45cqw;filter:brightness(.94)}
+#echo-rush :is(.ll-bar,.ll-close){position:absolute;top:3.9%;right:2.9%;display:flex;gap:1.45cqw;z-index:2}
+#echo-rush :is(.ll-bar button,button.ll-close){width:6.6cqw;height:6.6cqw;clip-path:polygon(0 13%,13% 13%,13% 0,87% 0,87% 13%,100% 13%,100% 87%,87% 87%,87% 100%,13% 100%,13% 87%,0 87%);background:#211d4d;box-shadow:inset 0 0 0 .42cqw #756ab2,inset 0 -.96cqw #100f30}
+#echo-rush .ll-bar button:hover,#echo-rush .ll-close:hover{background:#453779}
+#echo-rush button canvas{width:73%;height:73%}
+#echo-rush .ll-stage[data-active] .ll-bar{top:1.18%;right:1.3%;gap:1.1cqw}
+#echo-rush h1{position:absolute;left:0;top:59.75%;width:51.6%;font:bold 4.25cqw/1.25 "Microsoft YaHei",sans-serif;letter-spacing:1.1cqw;padding-left:1.1cqw;text-align:center;color:#fff8de;text-shadow:0 .45cqw #332056;margin:0}
+#echo-rush button.ll-play{position:absolute;left:8.55%;top:73.5%;width:34.45%;height:13.1%;background:linear-gradient(#fff9b0 0 10%,#ffdc59 10% 75%,#ffb436 75% 86%,#d96142 86%);color:#281947;font-size:3.58cqw;font-weight:900;letter-spacing:.38cqw;gap:2.45cqw;padding:0 0 .95cqw .65cqw;clip-path:var(--pixel-clip)}
+#echo-rush .ll-play i{display:block;width:2.78cqw;height:3.15cqw;background:#2b1845;clip-path:polygon(0 0,28% 0,28% 13%,52% 13%,52% 27%,77% 27%,77% 40%,100% 40%,100% 60%,77% 60%,77% 73%,52% 73%,52% 87%,28% 87%,28% 100%,0 100%)}
+#echo-rush .ll-foot{position:absolute;width:100%;display:flex;align-items:center;justify-content:space-between;white-space:nowrap}
+#echo-rush .ll-foot{bottom:0;height:9.9%;font-size:1.97cqw;letter-spacing:.06cqw;color:#c2bde8;padding:0 4.4%}
+#echo-rush .ll-swipe{display:none}
+#echo-rush .ll-best{display:flex;gap:1.18cqw;align-items:center}
+#echo-rush .ll-best canvas{width:4cqw}
+#echo-rush .ll-best strong,#echo-rush .ll-final strong,#echo-rush .ll-record b,#echo-rush table td{font:bold 2.8cqw/1 Consolas,monospace;color:var(--sun);letter-spacing:.1cqw}
+#echo-rush .ll-keys b{font:bold 1.89cqw/1.2 Consolas,"Microsoft YaHei",monospace;color:#e5e7ff;background:#322f5e;box-shadow:0 .25cqw #71669f;padding:.18cqw .92cqw .31cqw}
+#echo-rush [data-value="score"]{color:var(--mint)}
+#echo-rush [data-value="miku"]{color:var(--pink)}
+#echo-rush .ll-final{position:absolute;top:43.2%;width:51.6%;text-align:center;font-size:2.6cqw;font-weight:bold}
+#echo-rush .ll-final strong{display:block;line-height:1.12;font-size:7.8cqw;letter-spacing:.46cqw}
+#echo-rush .ll-record{margin-top:.42cqw;display:flex;justify-content:center;gap:2.8cqw;font-size:2cqw;color:#cec4ec}
+#echo-rush .ll-record b{color:var(--cream);font-size:2.5cqw}
+#echo-rush .ll-record span+span b{color:var(--pink)}
+#echo-rush .ll-summary span{display:flex;align-items:center;gap:1.3cqw;font:bold 2.6cqw Consolas,monospace}
+#echo-rush .ll-summary canvas{width:4.4cqw}
+#echo-rush button.ll-back{font-size:2.4cqw;font-weight:700;color:#fff3db;padding:1cqw 2cqw;text-shadow:0 .27cqw #201536}
+#echo-rush [data-screen="finish"] .ll-back{margin-left:auto;color:var(--mint)}
+#echo-rush .ll-summary{justify-content:flex-start;gap:5.8cqw}
+#echo-rush .ll-dim{display:grid;place-items:center;z-index:3;background:#0c0828b8;pointer-events:auto}
+#echo-rush .ll-panel{position:relative;width:78%;padding:3.4cqw 4.1cqw 3cqw;background:#201e4b;box-shadow:0 0 0 .42cqw #8b80db,0 0 0 1.2cqw #100e32,0 2.4cqw #100e32;color:var(--cream)}
+#echo-rush .ll-panel h2{margin:0 0 2.9cqw;font-size:3.65cqw;letter-spacing:.4cqw;color:var(--mint);font-weight:800;text-align:center}
+#echo-rush .ll-panel .ll-close{right:1.9cqw;top:1.9cqw}
+#echo-rush .ll-guide div{display:flex;align-items:center;gap:1.6cqw;padding:.62cqw 0;font-size:2.5cqw}
+#echo-rush .ll-guide div b{min-width:3em}
+#echo-rush .ll-guide div b{color:var(--sun)}
+#echo-rush .ll-guide canvas{width:5.6cqw}
+#echo-rush .ll-guide p{font-size:2.35cqw;line-height:1.65;color:#cdc9ef;margin:0}
+#echo-rush .ll-guide p:first-of-type{border-top:.3cqw dashed #625b91;padding-top:1.75cqw;margin-top:1.75cqw}
+#echo-rush .ll-pause{width:50%;display:flex;flex-direction:column;align-items:center;gap:1.7cqw}
+#echo-rush .ll-pause .ll-play{position:static;width:34cqw;height:8.6cqw}
+#echo-rush .ll-rank table{border-collapse:collapse;width:100%;color:var(--cream);text-align:center;table-layout:fixed}
+#echo-rush .ll-rank :is(th,td){padding:.7cqw 0;line-height:1.1;border:0;text-align:center}
+#echo-rush .ll-rank th{color:var(--mint);font-size:2.33cqw}
+#echo-rush .ll-rank th:last-child{color:var(--pink)}
+#echo-rush .ll-rank tr:nth-child(odd){background:#302b5a}
+#echo-rush .ll-rank td{color:#e5e4ff}
+#echo-rush .ll-rank td:first-child,#echo-rush .ll-rank th:first-child{width:20%;color:#ada5d4}
+#echo-rush .ll-rank tbody tr:first-child td{color:var(--sun)}
+#echo-rush .ll-sim{margin-top:2cqw;display:flex;justify-content:space-between;align-items:center;font-size:2.13cqw;color:#c1bde6}
+#echo-rush .ll-sim button{background:#474177;clip-path:var(--pixel-clip);padding:1.3cqw 2.2cqw;font-weight:bold;color:#f3ecff}
+#echo-rush .ll-live{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+#echo-rush .er-hud,#echo-rush .er-bottom{display:flex;gap:1.7cqw;align-items:center;position:absolute;font-size:2.4cqw;font-weight:700;white-space:nowrap}
+#echo-rush .er-hud{height:12%;top:0;left:3.2%;right:19.3%;justify-content:space-between;color:#bcb8ed}
+#echo-rush .er-hud span,#echo-rush .er-count{display:flex;align-items:center;gap:1cqw}
+#echo-rush .er-hud b,#echo-rush .er-bottom b{font:700 3.2cqw/1 Consolas,monospace}
+#echo-rush .er-hud .hp{color:#ff96b8}
+#echo-rush .hp canvas{width:3.4cqw}
+#echo-rush .er-wave{color:#fff1c7;letter-spacing:.05cqw;font-variant-numeric:tabular-nums}
+#echo-rush .er-bottom{height:11.1%;left:3%;right:29%;bottom:0;color:var(--mint);font:700 2.7cqw/1 Consolas,monospace}
+#echo-rush .er-xp{flex:1;height:1.85cqw;background:#3b3567;box-shadow:0 .4cqw #0c0b2a}
+#echo-rush .er-xp i{display:block;height:100%;background:linear-gradient(#beffe9 0 23%,#32e2be 23% 80%,#109ba0 80%);transform-origin:left}
+#echo-rush .er-count{color:#ffd571}
+#echo-rush .er-count canvas{width:5cqw}
+#echo-rush div.encore{display:flex;align-items:center;justify-content:center;position:absolute;height:9%;bottom:1.2%;right:1.6%;width:24%;font-size:2.5cqw;font-weight:700;letter-spacing:.13cqw;background:#383162;color:#fff6de;clip-path:var(--pixel-clip);overflow:hidden;font-variant-numeric:tabular-nums}
+#echo-rush .encore i{position:absolute;inset:0;background:#ac3879;transform-origin:left}
+#echo-rush .encore span{position:relative}
+#echo-rush .encore[data-full] i{background:linear-gradient(#fff7aa 0 12%,#ffda59 12% 78%,#ff9441 78%)}
+#echo-rush .encore[data-full] span{color:var(--ink)}
+#echo-rush .er-news{position:absolute;top:18%;left:50%;transform:translateX(-50%);background:#130f38df;color:var(--cream);font-weight:700;font-size:2.7cqw;letter-spacing:.14cqw;padding:1cqw 2.1cqw;clip-path:var(--pixel-clip);white-space:nowrap}
+#echo-rush .er-pick{align-content:center;gap:2.9cqw;background:#0a0727db}
+#echo-rush .er-pick h2{font-size:4.1cqw;letter-spacing:.45cqw;color:var(--cream);line-height:1.2;margin:0}
+#echo-rush .er-pick h2 b{color:var(--sun);font:800 4.5cqw/1 Consolas,monospace}
+#echo-rush .er-options{width:92%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.75cqw}
+#echo-rush .er-options button{--tint:#71ffe0;display:flex;flex-direction:column;position:relative;gap:1.6cqw;height:36cqw;padding:2.2cqw 1cqw;background:linear-gradient(#332f6a,#1c193f);box-shadow:inset 0 0 0 .58cqw var(--tint),inset 0 -1.65cqw #0d0b23;clip-path:polygon(0 7%,7% 7%,7% 0,93% 0,93% 7%,100% 7%,100% 93%,93% 93%,93% 100%,7% 100%,7% 93%,0 93%)}
+#echo-rush .er-options button:is(:hover,:focus-visible){transform:translateY(-.7cqw);background:linear-gradient(#55417e,#2f275e)}
+#echo-rush .er-options button:disabled{cursor:default}
+#echo-rush .er-options button canvas{height:10.9cqw;width:10.9cqw;filter:drop-shadow(0 .68cqw 0 #171432)}
+#echo-rush .er-options strong{font-size:3.12cqw;letter-spacing:.18cqw;color:var(--tint)}
+#echo-rush .er-options small{font:700 2.05cqw/1.1 Consolas,monospace;letter-spacing:.08cqw;color:#d6d0ff}
+#echo-rush .er-options span{font-size:2.39cqw;color:#fff2df;min-height:6.6cqw;line-height:1.45;text-align:center;white-space:pre-line}
+#echo-rush .er-options em{position:absolute;left:1.8cqw;top:1.8cqw;font:bold 2.55cqw Consolas,monospace;color:#aca6ed}
+#echo-rush .er-prompt{color:#ded9ff;font-size:2.35cqw}
+#echo-rush .ll-pause{width:84%;gap:1.6cqw}
+#echo-rush .ll-panel.ll-pause:has(.er-loadout span:nth-child(9)){width:92%}
+#echo-rush .er-loadout:has(span:nth-child(9)){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:.7cqw;font-size:2.15cqw}
+#echo-rush .er-loadout:has(span:nth-child(9)) canvas{width:3.6cqw}
+#echo-rush .er-loadout:has(span:nth-child(9)) span{white-space:nowrap}
+#echo-rush .ll-pause h2{margin-bottom:.3cqw}
+#echo-rush .ll-pause [data-value="stats"]{font-size:2.4cqw}
+#echo-rush .er-loadout{display:flex;max-width:100%;gap:1.2cqw;flex-wrap:wrap;justify-content:center;font-size:2.2cqw;color:#cecbed}
+#echo-rush .er-loadout span{display:flex;align-items:center;gap:0.2cqw}
+#echo-rush .er-loadout canvas{width:5cqw}
+#echo-rush [data-screen="finish"] .ll-final strong{font-size:7.4cqw}
+#echo-rush .ll-summary{gap:3.2cqw}
+@container(max-width:510px){
+ #echo-rush .er-options{width:96%;gap:1.6cqw}
+ #echo-rush .er-options button{height:39cqw}
+ #echo-rush .er-options strong{font-size:3.55cqw}
+ #echo-rush .er-options small,#echo-rush .er-prompt{font-size:2.75cqw}
+ #echo-rush .er-options span{font-size:2.83cqw;min-height:8cqw}
+ #echo-rush .er-hud,#echo-rush div.encore{display:flex;align-items:center;justify-content:center;font-size:2.75cqw}
+ #echo-rush .er-hud b,#echo-rush .er-bottom b{font-size:3.45cqw}
+ #echo-rush .ll-keys{letter-spacing:0}
+}
+@media (pointer:coarse){
+ #echo-rush .ll-keys{display:none}
+ #echo-rush .ll-swipe{display:block}
+}
+@container (max-width:510px){
+ #echo-rush .ll-foot{font-size:2.65cqw}
+ #echo-rush .ll-keys b{font-size:2.38cqw}
+ #echo-rush .ll-panel{width:90%}
+ #echo-rush .ll-pause{width:62%}
+ #echo-rush .ll-guide div{font-size:2.85cqw}
+ #echo-rush .ll-guide p,#echo-rush .ll-sim{font-size:2.74cqw}
+ #echo-rush .ll-panel h2{font-size:4cqw}
+ #echo-rush .ll-bar{gap:1cqw;top:2%;right:2%}
+ #echo-rush :is(.ll-bar button,button.ll-close){width:8.4cqw;height:8.4cqw}
+ #echo-rush .ll-stage[data-active] .ll-bar{top:.1cqw}
+ #echo-rush .ll-stage[data-active] .ll-bar button{width:7.45cqw;height:7.45cqw}
+ #echo-rush button.ll-back{font-size:3cqw}
+}
+</style>
+<script src="../arcade.js"></script>
+<script src="../echo-rush.js"></script>
+<script>mikuArcade.standalone('echo-rush');</script>
+</main>
+</body>
+</html>

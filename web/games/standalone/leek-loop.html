@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="author" content="Zwdmw001">
+<!-- Game by @Zwdmw001 -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121335">
+<title>葱葱蛇 · LEEK LOOP</title>
+<style>
+html{background:#0d0e21}
+body{min-height:100vh;min-height:100dvh;display:grid;place-items:center;margin:0;background:radial-gradient(ellipse at 50% 52%,#38235f 0%,#161633 55%,#0c0c20 100%)}
+main{width:min(100%,1080px,148vh);width:min(100%,1080px,148dvh);box-shadow:0 0 0 2px #42376b,0 18px 95px #06061599}
+@media(pointer:coarse) and (orientation:landscape){main:has(.ll-stage[data-active]){width:min(100%,1080px,130dvh)}}
+</style>
+</head>
+<body>
+<main>
+<div id="leek-loop">
+  <div class="ll-stage" role="group" aria-label="葱葱蛇 · LEEK LOOP">
+    <canvas class="ll-art" width="328" height="212" aria-label="像素贪吃蛇游戏画面"></canvas>
+    <div class="ll-ui">
+      <div class="ll-bar">
+        <button type="button" data-act="rank" aria-label="本地排行榜"></button>
+        <button type="button" data-act="help" aria-label="玩法说明"></button>
+        <button type="button" data-act="sound" aria-label="音效"></button>
+        <button type="button" data-act="pause" aria-label="暂停" hidden></button>
+      </div>
+      <section data-screen="home">
+        <h1>葱葱蛇</h1>
+        <button type="button" class="ll-play" data-act="start"><i></i>开始游戏</button>
+        <div class="ll-foot">
+          <span class="ll-keys"><b>WASD</b> / 方向键移动　<b>空格</b> 暂停</span>
+          <span class="ll-swipe">滑动或轻点转向</span>
+          <span>限时 <b data-value="limit"></b></span>
+          <span class="ll-best"><canvas width="16" height="16" data-item="trophy"></canvas>最高分 <strong data-value="best"></strong></span>
+        </div>
+      </section>
+      <section data-screen="game" hidden>
+        <div class="ll-hud">
+          <span>得分 <strong data-value="score"></strong></span>
+          <span>最高 <strong data-value="best"></strong></span>
+          <span>MIKU <strong data-value="miku"></strong></span>
+          <span class="ll-clock" role="timer" aria-label="本局剩余时间"><canvas width="12" height="12" data-item="clock"></canvas><strong data-value="remaining"></strong></span>
+        </div>
+        <div class="ll-track"><span data-value="level"></span><span data-value="news"></span><span data-value="count"></span></div>
+        <div class="ll-power" hidden><span>MUSIC TIME</span><em>×2</em><div><i></i></div><strong data-value="time"></strong></div>
+      </section>
+      <section data-screen="finish" hidden>
+        <div class="ll-final">
+          <span data-value="cause"></span><strong data-value="total"></strong>
+          <div class="ll-record"><span>最高 <b data-value="best"></b></span><span>MIKU <b data-value="miku"></b></span></div>
+        </div>
+        <button type="button" class="ll-play" data-act="again"><i></i>再来一局</button>
+        <div class="ll-foot ll-summary">
+          <span><canvas data-item="leek" width="16" height="16"></canvas><b data-value="nLeek"></b></span>
+          <span><canvas data-item="cherry" width="16" height="16"></canvas><b data-value="nCherry"></b></span>
+          <span><canvas data-item="phones" width="16" height="16"></canvas><b data-value="nPhones"></b></span>
+          <button type="button" class="ll-back" data-act="home">返回标题</button>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="paused" hidden>
+        <div class="ll-panel ll-pause">
+          <h2>已暂停</h2>
+          <button type="button" class="ll-play" data-act="resume"><i></i>继续游戏</button>
+          <button type="button" class="ll-back" data-act="exit">结束本局并返回</button>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="help" hidden>
+        <div class="ll-panel ll-guide">
+          <h2>玩法说明</h2>
+          <button type="button" class="ll-close" data-act="close" aria-label="关闭说明"></button>
+          <div><canvas data-item="leek" width="16" height="16"></canvas><b>大葱</b><span>+10 分，身体长一节</span></div>
+          <div><canvas data-item="cherry" width="16" height="16"></canvas><b>樱桃</b><span>+30 分，每 5 根葱出现 6 秒</span></div>
+          <div><canvas data-item="phones" width="16" height="16"></canvas><b>耳机</b><span>每 10 根葱出现，得分翻倍 8 秒</span></div>
+          <p>限时 <b data-value="limit"></b>，时间到按当前得分结算。</p>
+          <p>避开墙壁和自己，每吃 5 根葱加速一次。</p>
+          <p>方向键或 WASD 转向，空格暂停，也可滑动。</p>
+        </div>
+      </section>
+      <section class="ll-dim" data-screen="rank" hidden>
+        <div class="ll-panel ll-rank">
+          <h2>本地排行榜</h2>
+          <button type="button" class="ll-close" data-act="close" aria-label="关闭排行"></button>
+          <table aria-label="双方前五名"><thead><tr><th>排名</th><th>你</th><th>MIKU</th></tr></thead><tbody></tbody></table>
+          <div class="ll-sim"><span data-value="draw"></span><button type="button" data-act="draw">模拟 Miku 一局</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="ll-pad" role="group" aria-label="转向" hidden>
+    <button type="button" data-dir="2" aria-label="向左">◀</button>
+    <button type="button" data-dir="3" aria-label="向上">▲</button>
+    <button type="button" data-dir="1" aria-label="向下">▼</button>
+    <button type="button" data-dir="0" aria-label="向右">▶</button>
+  </div>
+  <div class="ll-live" role="status" aria-live="polite"></div>
+</div>
+<style>
+#leek-loop{--cream:#fff3cf;--pink:#ff81ad;--mint:#76ffdc;--sun:#ffdb60;--ink:#151537;--pixel-clip:polygon(0 10%,3% 10%,3% 0,97% 0,97% 10%,100% 10%,100% 90%,97% 90%,97% 100%,3% 100%,3% 90%,0 90%);color:var(--cream);width:100%;container-type:inline-size;line-height:1.25;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;color-scheme:dark;isolation:isolate}
+#leek-loop *{box-sizing:border-box}
+#leek-loop [hidden]{display:none!important}
+#leek-loop .ll-stage{position:relative;width:100%;aspect-ratio:328/212;overflow:hidden;background:#1c1941;touch-action:manipulation}
+#leek-loop .ll-stage[data-active]{touch-action:none}
+#leek-loop canvas{display:block;image-rendering:pixelated}
+#leek-loop .ll-art,#leek-loop .ll-ui,#leek-loop section{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0}
+#leek-loop .ll-ui{pointer-events:none;font-size:2.14cqw}
+#leek-loop button{pointer-events:auto;touch-action:manipulation;appearance:none;min-width:0;min-height:0;border:0;border-radius:0;padding:0;margin:0;font:inherit;color:inherit;display:flex;align-items:center;justify-content:center;cursor:var(--cursor-interaction,pointer);background:none;box-shadow:none}
+#leek-loop button:hover{filter:brightness(1.16)}
+#leek-loop button:focus-visible{outline:2px dashed var(--cream);outline-offset:2px;filter:brightness(1.17)}
+#leek-loop button:active{translate:0 .45cqw;filter:brightness(.94)}
+#leek-loop :is(.ll-bar,.ll-close){position:absolute;top:3.9%;right:2.9%;display:flex;gap:1.45cqw;z-index:2}
+#leek-loop :is(.ll-bar button,button.ll-close){width:6.6cqw;height:6.6cqw;clip-path:polygon(0 13%,13% 13%,13% 0,87% 0,87% 13%,100% 13%,100% 87%,87% 87%,87% 100%,13% 100%,13% 87%,0 87%);background:#211d4d;box-shadow:inset 0 0 0 .42cqw #756ab2,inset 0 -.96cqw #100f30}
+#leek-loop .ll-bar button:hover,#leek-loop .ll-close:hover{background:#453779}
+#leek-loop button canvas{width:73%;height:73%}
+#leek-loop .ll-stage[data-active] .ll-bar{top:1.18%;right:1.3%;gap:1.1cqw}
+#leek-loop h1{position:absolute;left:0;top:59.2%;width:51.6%;font:bold 4.5cqw/1.25 "Microsoft YaHei",sans-serif;letter-spacing:1.4cqw;padding-left:1.4cqw;text-align:center;color:#fff4d9;text-shadow:0 .55cqw #44205a;margin:0}
+#leek-loop button.ll-play{position:absolute;left:8.55%;top:73.5%;width:34.45%;height:13.1%;background:linear-gradient(#fff9b0 0 10%,#ffdc59 10% 75%,#ffb436 75% 86%,#d96142 86%);color:#281947;font-size:3.58cqw;font-weight:900;letter-spacing:.38cqw;gap:2.45cqw;padding:0 0 .95cqw .65cqw;clip-path:var(--pixel-clip)}
+#leek-loop .ll-play i{display:block;width:2.78cqw;height:3.15cqw;background:#2b1845;clip-path:polygon(0 0,28% 0,28% 13%,52% 13%,52% 27%,77% 27%,77% 40%,100% 40%,100% 60%,77% 60%,77% 73%,52% 73%,52% 87%,28% 87%,28% 100%,0 100%)}
+#leek-loop .ll-foot,#leek-loop .ll-hud,#leek-loop .ll-track,#leek-loop .ll-power{position:absolute;width:100%;display:flex;align-items:center;justify-content:space-between;white-space:nowrap}
+#leek-loop .ll-foot{bottom:0;height:9.9%;font-size:1.97cqw;letter-spacing:.06cqw;color:#c2bde8;padding:0 4.4%}
+#leek-loop .ll-swipe{display:none}
+#leek-loop .ll-best{display:flex;gap:1.18cqw;align-items:center}
+#leek-loop .ll-best canvas{width:4cqw}
+#leek-loop .ll-best strong,#leek-loop .ll-hud strong,#leek-loop .ll-power strong,#leek-loop .ll-final strong,#leek-loop .ll-record b,#leek-loop table td{font:bold 2.8cqw/1 Consolas,monospace;color:var(--sun);letter-spacing:.1cqw}
+#leek-loop .ll-keys b{font:bold 1.89cqw/1.2 Consolas,"Microsoft YaHei",monospace;color:#e5e7ff;background:#322f5e;box-shadow:0 .25cqw #71669f;padding:.18cqw .92cqw .31cqw}
+#leek-loop .ll-hud{height:12.2%;padding:0 18.5% 0 3%;color:#babbe0;font-size:2.06cqw;font-weight:600}
+#leek-loop .ll-hud span{display:flex;align-items:center;gap:1cqw}
+#leek-loop .ll-hud strong{font-size:3.34cqw}
+#leek-loop .ll-clock canvas{width:3.2cqw}
+#leek-loop .ll-clock strong,#leek-loop [data-value="limit"]{color:var(--cream);font-family:Consolas,monospace}
+#leek-loop .ll-clock strong[data-low]{color:#ff8195}
+#leek-loop [data-value="score"]{color:var(--mint)}
+#leek-loop [data-value="miku"]{color:var(--pink)}
+#leek-loop .ll-track,#leek-loop .ll-power{bottom:0;height:10.6%;padding:0 3%;color:#d3cff7;font-weight:600;font-size:2.14cqw}
+#leek-loop [data-value="level"]{color:var(--mint);letter-spacing:.14cqw;font:bold 2.6cqw Consolas,monospace}
+#leek-loop [data-value="news"][data-hot]{color:var(--sun)}
+#leek-loop .ll-power{color:var(--mint);font:bold 2.7cqw Consolas,monospace;letter-spacing:.15cqw}
+#leek-loop .ll-power div{height:1.95cqw;width:45%;background:#373169}
+#leek-loop .ll-power i{display:block;height:100%;background:linear-gradient(90deg,#fe73ba,#f7da73 55%,#69f7dc);transform-origin:left}
+#leek-loop .ll-power em{color:var(--pink);font-style:normal}
+#leek-loop .ll-final{position:absolute;top:43.2%;width:51.6%;text-align:center;font-size:2.6cqw;font-weight:bold}
+#leek-loop .ll-final strong{display:block;line-height:1.12;font-size:7.8cqw;letter-spacing:.46cqw}
+#leek-loop .ll-record{margin-top:.42cqw;display:flex;justify-content:center;gap:2.8cqw;font-size:2cqw;color:#cec4ec}
+#leek-loop .ll-record b{color:var(--cream);font-size:2.5cqw}
+#leek-loop .ll-record span+span b{color:var(--pink)}
+#leek-loop .ll-summary span{display:flex;align-items:center;gap:1.3cqw;font:bold 2.6cqw Consolas,monospace}
+#leek-loop .ll-summary canvas{width:4.4cqw}
+#leek-loop button.ll-back{font-size:2.4cqw;font-weight:700;color:#fff3db;padding:1cqw 2cqw;text-shadow:0 .27cqw #201536}
+#leek-loop [data-screen="finish"] .ll-back{margin-left:auto;color:var(--mint)}
+#leek-loop .ll-summary{justify-content:flex-start;gap:5.8cqw}
+#leek-loop .ll-dim{display:grid;place-items:center;z-index:3;background:#0c0828b8;pointer-events:auto}
+#leek-loop .ll-panel{position:relative;width:78%;padding:3.4cqw 4.1cqw 3cqw;background:#201e4b;box-shadow:0 0 0 .42cqw #8b80db,0 0 0 1.2cqw #100e32,0 2.4cqw #100e32;color:var(--cream)}
+#leek-loop .ll-panel h2{margin:0 0 2.9cqw;font-size:3.65cqw;letter-spacing:.4cqw;color:var(--mint);font-weight:800;text-align:center}
+#leek-loop .ll-panel .ll-close{right:1.9cqw;top:1.9cqw}
+#leek-loop .ll-guide div{display:flex;align-items:center;gap:1.6cqw;padding:.85cqw 0;font-size:2.5cqw}
+#leek-loop .ll-guide div b{color:var(--sun)}
+#leek-loop .ll-guide canvas{width:6cqw}
+#leek-loop .ll-guide p{font-size:2.35cqw;line-height:1.65;color:#cdc9ef;margin:0}
+#leek-loop .ll-guide p:first-of-type{border-top:.3cqw dashed #625b91;padding-top:1.75cqw;margin-top:1.75cqw}
+#leek-loop .ll-pause{width:50%;display:flex;flex-direction:column;align-items:center;gap:1.7cqw}
+#leek-loop .ll-pause .ll-play{position:static;width:34cqw;height:8.6cqw}
+#leek-loop .ll-rank table{border-collapse:collapse;width:100%;color:var(--cream);text-align:center;table-layout:fixed}
+#leek-loop .ll-rank :is(th,td){padding:.7cqw 0;line-height:1.1;border:0;text-align:center}
+#leek-loop .ll-rank th{color:var(--mint);font-size:2.33cqw}
+#leek-loop .ll-rank th:last-child{color:var(--pink)}
+#leek-loop .ll-rank tr:nth-child(odd){background:#302b5a}
+#leek-loop .ll-rank td{color:#e5e4ff}
+#leek-loop .ll-rank td:first-child,#leek-loop .ll-rank th:first-child{width:20%;color:#ada5d4}
+#leek-loop .ll-rank tbody tr:first-child td{color:var(--sun)}
+#leek-loop .ll-sim{margin-top:2cqw;display:flex;justify-content:space-between;align-items:center;font-size:2.13cqw;color:#c1bde6}
+#leek-loop .ll-sim button{background:#474177;clip-path:var(--pixel-clip);padding:1.3cqw 2.2cqw;font-weight:bold;color:#f3ecff}
+#leek-loop .ll-live{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+#leek-loop .ll-pad{display:none;grid-template-columns:repeat(4,1fr);gap:2%;padding:2.5% 3%;background:var(--ink)}
+#leek-loop .ll-pad button{font-size:20px;height:48px;touch-action:none;background:#3c376e;color:var(--mint);box-shadow:inset 0 -4px #272049;border-radius:5px}
+@media (pointer:coarse){
+ #leek-loop .ll-pad{display:grid}
+ #leek-loop .ll-keys{display:none}
+ #leek-loop .ll-swipe{display:block}
+}
+@container (max-width:510px){
+ #leek-loop .ll-pad{display:grid}
+ #leek-loop .ll-foot,#leek-loop .ll-track{font-size:2.65cqw}
+ #leek-loop .ll-keys b{font-size:2.38cqw}
+ #leek-loop .ll-panel{width:90%}
+ #leek-loop .ll-pause{width:62%}
+ #leek-loop .ll-guide div{font-size:2.95cqw}
+ #leek-loop .ll-guide p,#leek-loop .ll-sim{font-size:2.74cqw}
+ #leek-loop .ll-panel h2{font-size:4cqw}
+ #leek-loop .ll-bar{gap:1cqw;top:2%;right:2%}
+ #leek-loop :is(.ll-bar button,button.ll-close){width:8.4cqw;height:8.4cqw}
+ #leek-loop .ll-stage[data-active] .ll-bar{top:.1cqw}
+ #leek-loop .ll-stage[data-active] .ll-bar button{width:7.45cqw;height:7.45cqw}
+ #leek-loop button.ll-back{font-size:3cqw}
+}
+</style>
+<script src="../arcade.js"></script>
+<script src="../leek-loop.js"></script>
+<script>mikuArcade.standalone('leek-loop');</script>
+</main>
+</body>
+</html>

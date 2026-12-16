@@ -423,7 +423,7 @@ test('Pi receipt consumes only saved environments, not cancelled preparation or 
   try {
     diary.save(date,'日记','');
     diary.reviewBatch().comment({date,diary:'user',text:stamp});
-    work.playArcade({game:'solder',score:57});
+    work.playArcade({game:'beat-wing',score:57});
     await work.send(main,'还在等待');await work.stop(main);
     assert.equal(diary.replyBatch()!.notes.length,1);
     const attachment=join(f.cwd,'pending.txt');
@@ -439,7 +439,7 @@ test('Pi receipt consumes only saved environments, not cancelled preparation or 
     assert.equal(await deliver('恢复'),'returned');
     const ref=work.getSession(main).ref!;
     assert.equal(readFileSync(ref,'utf8').split('\n').filter(l=>l.includes(stamp) && JSON.parse(l).customType==='miku-environment').length,1);
-    const lines=readFileSync(ref,'utf8').split('\n').filter(l=>l.includes('焊点'));
+    const lines=readFileSync(ref,'utf8').split('\n').filter(l=>l.includes('音浪飞行'));
     assert.equal(lines.length,1);
     assert.equal(JSON.parse(lines[0]!).customType,'miku-environment');
     assert.ok(lines[0]!.includes(stamp), 'both facts belong to the same saved environment');

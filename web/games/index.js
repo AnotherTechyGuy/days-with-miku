@@ -1,6 +1,32 @@
-// The CRT's games, in menu order. Ids match ArcadeGame in src/protocol.ts.
-import { beat } from './beat.js';
-import { solder } from './solder.js';
-import { tapeRun } from './tape-run.js';
+// Classic scripts also power the file:// versions without a build or a local server.
+import './arcade.js';
+import './leek-loop.js';
+import './beat-wing.js';
+import './echo-rush.js';
+import { drawOverlay, clickKey } from './overlay.js';
 
-export const games = [beat, solder, tapeRun];
+const artBase = new URL('./art/', import.meta.url);
+const { games: registry, create } = globalThis.mikuArcade;
+export const games = [...registry.values()].map(({id, name, help}) => ({
+  id, name, help,
+  create(random = Math.random, options = {}) {
+    const round = create(id, { ...options, random, artBase });
+    return {
+      update: round.update, mode: round.mode,
+      get done() { return round.done(); },
+      get score() { return round.score(); },
+      draw(ctx, width, height) {
+        round.render();
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(round.screen, 0, 0, width, height);
+        ctx.scale(width / 328, height / 212);
+        drawOverlay(ctx, name, help, round.snapshot(false), round.item);
+        ctx.restore();
+      },
+      click: (x, y) => clickKey(id, round.mode(), x, y),
+      snapshot: round.snapshot,
+      dispose: round.dispose,
+    };
+  },
+}));

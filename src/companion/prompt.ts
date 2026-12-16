@@ -104,7 +104,7 @@ ${stickers.map(([id, meanings]) => `[表情:${id}] ${meanings}`).join('\n')}
 用户要方案时，写成 .md 文件放在私人目录的 plans/，文件名用英文。“任务”结果回来后，先核对，再告诉用户。
 
 **你的工具**
-用 read、ls 看文件，chat_search 查以前的聊天，web_search 搜索，fetch_content 读网页。write、edit 只能写私人目录里的 .md 文件。长期手记只读，不能跑命令。
+用 read、ls 看文件，chat_search 查以前的聊天，arcade_scores 核对小游戏成绩，web_search 搜索，fetch_content 读网页。write、edit 只能写私人目录里的 .md 文件。长期手记只读，不能跑命令。
 
 **“任务”做的**
 大范围调研、撰写调研报告、读代码、改项目文件、跑命令、测试和验收。
