@@ -1,6 +1,6 @@
 // 回声突围 by @Zwdmw001. Both hosts use the same simulation and pixel artwork.
 'use strict';
-globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1–3 强化', 'ghost', 390, ({
+globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1–3 强化', 390, ({
   root,screen,stage,$,all,random,reduced,fields,set,announce,records,record,best,rival,pad,
   wake,chirp,chime,sound,simulate,pixels,art,item
 }) => {
@@ -373,7 +373,6 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
     }
     const amount=dt*68*(1+.12*s.perks.speed)/Math.max(1,Math.hypot(x,y));
     s.moving=!!(x||y);if(x)s.face=Math.sign(x);
-    s.view=Math.abs(y)>Math.abs(x)?(y<0?3:1):0; // side, front, or back animation
     if(s.moving)s.walk+=dt*12;
     s.x=clamp(s.x+amount*x,12,316);s.y=clamp(s.y+amount*y,39,174);
   }
@@ -459,9 +458,8 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
   const directions=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyW','KeyA','KeyS','KeyD'];
 
   function createArt() {
-    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,actor}=pixels(screen,reduced);
-    const red='#ed3776',slate='#514c79',hairDeep='#223664',white='#f5f6fa';
-
+    const {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral,
+      hairDeep,hairBlue,hairMid,hairLight,glint,charcoal,slate,steel,white,warm,rose,red,shape,locks,plushFace}=pixels(screen,reduced);
     const big={
     B:['1111110','1111111','1100011','1111110','1111110','1100011','1111111','1111110'],
     A:['0111110','1111111','1100011','1100011','1111111','1111111','1100011','1100011'],
@@ -489,7 +487,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       g.clearRect(0,0,W,H);
       logo('ECHO',39,['#ffffff','#fff9e7','#ffe9b1','#f5ae60']);
       logo('RUSH',78,['#e5fff7','#96ffe0','#47e7dc','#268cb5']);
-      c.drawImage(screen,0,0,W,H);
+      c.drawImage(screen,0,0);
       const bmp=c.getImageData(0,0,W,H);
       for(let i=0;i<bmp.data.length;i+=4)if(!(bmp.data[i]+bmp.data[i+1]+bmp.data[i+2]))bmp.data[i+3]=0;
       c.putImageData(bmp,0,0);
@@ -537,8 +535,48 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       }
     }
     function singer(t,lose){
-      oval(244,181,39,4,'#190f37');
-      actor('sing',t,239,109,{loss:lose,win:scene==='finish'&&!lose});
+      const dy=round(2*sin(t*4)),bounce=round(sin(t*4+.8)*2);
+      oval(242,180,39,5,'#241331');
+      g.save();
+      g.translate(0,dy-1);
+      // Hair and face turn toward the stage microphone.
+      g.save();g.translate(486,0);g.scale(-1,1);locks(t);g.restore();
+      for(const side of [-1,1]){
+        const x=241+side*10,b=side===1?bounce+4:0;
+        shape([[x-6,144],[x+6,144],[x+6,163-b],[x-6,163-b]],warm);
+        shape([[x-6,154-b],[x+6,154-b],[x+8,171-b],[x-8,171-b]],charcoal);
+        rect(x-6,155-b,12,2,hairMid);
+        box(x-9,167-b,18,10,3,ink);box(x-7,168-b,14,6,2,slate);
+        rect(x-6,174-b,12,2,aqua);rect(x-5,169-b,5,1,white);
+      }
+      shape([[225,126],[256,126],[267,148],[245,152],[212,147]],charcoal);
+      shape([[214,143],[243,148],[265,144],[266,147],[245,151],[213,146]],aqua,null);
+      shape([[230,133],[235,134],[230,144],[223,143]],slate,null);
+      shape([[245,137],[250,135],[255,146],[247,147]],slate,null);
+      shape([[221,115],[238,101],[257,113],[254,128],[258,136],[239,141],[222,135]],steel);
+      shape([[226,114],[246,110],[250,129],[252,135],[233,138],[226,133]],white,null);
+      shape([[234,111],[244,111],[241,118],[243,134],[238,138],[232,134],[237,118]],hairMid,hairDeep);
+      // Raised sleeve, little fist and a light stick.
+      shape([[252,117],[261,113],[271,118],[284,108],[290,116],[277,133],[263,132],[252,127]],charcoal);
+      shape([[262,117],[271,122],[282,115],[271,128]],slate,null);
+      line(g,277,113,284,121,3,hairLight);
+      const offset=round(3*sin(t*4));
+      line(g,281,113,289+offset,83,6,ink);
+      line(g,285,104,290+offset,84,4,aqua);
+      line(g,286,101,291+offset,85,1,white);
+      oval(285,111,7,7,ink);oval(285,111,5,5,warm);
+      dotStar(293+offset,82,4,butter);
+      g.save();g.translate(486,0);g.scale(-1,1);plushFace(t,lose);g.restore();
+      item(g,'star',250,51);
+      shape([[224,116],[218,119],[209,115],[198,126],[215,136],[226,132]],charcoal);
+      line(g,205,117,211,126,3,aqua);
+      // Chrome grille with an illuminated band.
+      line(g,194,102,210,128,7,ink);line(g,195,104,211,127,4,slate);
+      oval(194,103,10,11,ink);oval(194,103,8,9,slate);oval(192,101,6,6,steel);
+      for(let i=0;i<3;i++)for(let j=0;j<3;j++)rect(188+i*3+j,98+j*3,2,2,'#655e9b');
+      line(g,193,112,203,106,2,pink);
+      oval(205,119,7,7,ink);oval(205,119,5,5,warm);rect(201,118,5,2,'#fff6da');
+      g.restore();
     }
     function titleWorld(t,finish){
       concert(t);
@@ -557,7 +595,7 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
       }
       box(26,154,117,32,3,ink);
       singer(t,finish&&!game.win);
-      for(const [x,y,s] of [[159,141,1],[304,148,1]])item(g,'ghost',x,y+round(3*sin(t*3+x)),s);
+      for(const [x,y,s] of [[160,137,1],[285,135,2]])item(g,'ghost',x,y+round(3*sin(t*3+x)),s);
       rect(0,190,W,22,'#171535');span(0,190,W,'#8d80c0');
     }
     function hud(){
@@ -696,14 +734,40 @@ globalThis.mikuArcade.define('echo-rush', '回声突围', '方向键移动 · 1�
         }
       }
     }
+    const idol=bitmap([
+      '......kkk..kkkkk..kkk......',
+      '...kkkrkakkhhhmhakrkkk.....',
+      '..kaakrkmaaaaaaamkrkaak....',
+      '.kaamkkmmammamammmkkmaak...',
+      '.kamtkkmamtmmaaammkkttak...',
+      'kammkdkmammpmmmtmmkdkmtmk..',
+      'kamtkrktmppppmtpptkrkmtmk..',
+      'kamtkrktpkkppppkkpkrkmtmk..',
+      'kamtkrktpkWppppkWpkrkmtmk..',
+      'kamtkdkppkcppppkcppkdktmk..',
+      'kmtckkkprpppRRppprkkkctmk..',
+      'kmtck..kkppppppppkk..kctmk.',
+      'kmtck....kkppppkk....kctmk.',
+      'kmtck..kkpwwaawwpkk..kctmk.',
+      'ktcck.kdbkwmaawwkbdk.kcctk.',
+      '.kcck.kdbkwwmawwkbdk.kcck..',
+      '..kk..kppkdbbdddkppk..kk...',
+      '......kkkmaaaaaamkkk.......',
+      '.........kkkkkkkk..........'
+    ],{k:ink,b:slate,d:charcoal,w:white,W:'#fff',h:glint,a:hairLight,m:hairMid,t:hairBlue,c:hairDeep,p:warm,r:red,R:'#c94c65'});
     function singerSprite(s,t){
-      const x=round(s.x),y=round(s.y);
-      oval(x,y+11,11,2,'#0a091dba');
+      const x=round(s.x),y=round(s.y),step=s.moving&&!reduced?round(sin(s.walk)*1.6):0;
+      oval(x,y+10,13,3,'#0a091dba');
       if(s.perks.guard&&s.guard<=0){oval(x,y,15,15,'#33e8cf28');arc(x,y,15,aqua)}
       if(s.inv>0){arc(x,y,13,'#fff1b9');if(s.shake>0)g.globalAlpha=.63}
-      actor('running',s.moving?s.walk/6:t,x,y,{small:true,mirror:s.face>0,moving:s.moving,
-        dir:s.moving?s.view:1,loss:s.shake>0});
-      g.globalAlpha=1;
+      g.save();g.translate(x,y);g.scale(s.face,1);
+      for(const sign of [-1,1]){
+        const z=step*sign;
+        rect(sign*3-2,6+z,4,6,ink);rect(sign*3-1,8+z,2,2,slate);rect(sign*3-2,10+z,4,1,aqua);
+      }
+      put(idol,0,step? -1:0);
+      rect(9,1,2,5,ink);oval(10,1,2,2,ink);rect(9,0,2,2,white);
+      g.restore();g.globalAlpha=1;
     }
     function drawDrop(a,t){
       const x=round(a.x),y=round(a.y);

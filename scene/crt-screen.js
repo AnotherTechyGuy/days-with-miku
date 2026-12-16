@@ -115,15 +115,10 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
     state.games.forEach((game, i) => {
       const y = (gameTop + i * gameHeight) * S;
       if (i === shown) { g.fillStyle = select; g.fillRect(26 * S, y, 150 * S, (gameHeight - 6) * S); }
-      if (game.icon) {
-        g.save(); g.imageSmoothingEnabled = false;
-        g.drawImage(game.icon, 31 * S, y + 9 * S, 26 * S, 26 * S);
-        g.restore();
-      }
-      g.fillStyle = i === shown ? '#f4fffb' : '#ccdedb'; g.font = font(14, 700);
-      g.fillText(game.name, 62 * S, y + 20 * S);
-      g.fillStyle = '#97b3b3'; g.font = font(9);
-      g.fillText(fit(game.help, 111 * S), 62 * S, y + 36 * S);
+      g.fillStyle = i === shown ? '#dfeae6' : ink; g.font = font(14, 700);
+      g.fillText(game.name, 34 * S, y + 20 * S);
+      g.fillStyle = dim; g.font = font(9);
+      g.fillText(fit(game.help, 136 * S), 34 * S, y + 36 * S);
     });
     const game = state.games[shown];
     g.fillStyle = frame; g.fillRect(186 * S, 58 * S, S, 180 * S);

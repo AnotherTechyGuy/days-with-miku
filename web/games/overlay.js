@@ -30,9 +30,12 @@ export function drawOverlay(g, name, help, s, item) {
     const start = s.mode === 'home';
     if (start) {
       text(name, 84, 135, 12, white);
-      rect(28, 156, 113, 27, '#2e867e', 4);
-      rect(28, 156, 113, 24, mint, 4);
-      text('▶  开始游戏', 84, 168, 13, ink);
+      // Mirror the original standalone pages' stepped yellow play button.
+      rect(31, 156, 107, 3, '#fff9b0');
+      rect(28, 159, 113, 18, '#ffdc59');
+      rect(28, 177, 113, 3, '#ffb436');
+      rect(31, 180, 107, 4, '#d96142');
+      text('▶  开始游戏', 84, 168, 13, '#281947');
     } else {
       text(s.score > s.best ? '新纪录！' : '本局得分', 84, 101, 11, gold);
       text(score(s.score), 84, 125, 23, mint);

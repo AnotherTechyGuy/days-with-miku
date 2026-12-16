@@ -1,14 +1,13 @@
 // Classic scripts also power the file:// versions without a build or a local server.
 import './arcade.js';
-import './characters.js';
 import './leek-loop.js';
 import './beat-wing.js';
 import './echo-rush.js';
 import { drawOverlay, clickKey } from './overlay.js';
 
-const { games: registry, create, badgeCanvas } = globalThis.mikuArcade;
-export const games = [...registry.values()].map(({id, name, help, badge}) => ({
-  id, name, help, icon: badgeCanvas(badge),
+const { games: registry, create } = globalThis.mikuArcade;
+export const games = [...registry.values()].map(({id, name, help}) => ({
+  id, name, help,
   create(random = Math.random, options = {}) {
     const round = create(id, { ...options, random });
     return {

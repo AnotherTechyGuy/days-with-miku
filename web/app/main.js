@@ -196,7 +196,7 @@ async function start() {
 
   // ---- arcade: the CRT's games and both players' boards ----
   let board = { games: [] };
-  const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help, icon: def.icon,
+  const boardRows = () => games.map(def => ({ id: def.id, name: def.name, help: def.help,
     ...(board.games.find(item => item.id === def.id) ?? { you: [], her: [] }) }));
   function receiveBoard(next) { if (next?.games) board = next; crt?.update({ games: boardRows() }); }
   const refreshBoard = () => api('/arcade').then(receiveBoard, () => {});
