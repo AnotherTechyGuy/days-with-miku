@@ -5,6 +5,7 @@
 import { escapeHtml as esc, markdown } from './markdown.js';
 import { header, icon, rerender } from './panel.js';
 import { helpIcon } from './tooltips.js';
+import { feedback } from './settings-feedback.js';
 
 const groups = [['skill', 'Skill'], ['package', '扩展包'], ['mcp', 'MCP 服务器']];
 const kindName = Object.fromEntries(groups);
@@ -49,11 +50,11 @@ async function setEnabled(api, input) {
 export function mountResources(pg, { api, desktop, store, nav, signal }) {
   pg.innerHTML = `<div class="res-head"><b>工具与扩展</b><div class="settings-actions">
     <button class="ib" data-config-folder hidden aria-label="打开工具配置文件夹">${icon('folder')}</button><button class="b1" data-add>${icon('plus')}添加</button></div></div>
-    <small class="res-note" data-note role="status"></small>
+    <div class="res-note" data-note role="status"></div>
     <div data-list><p class="from">正在读取…</p></div>`;
   const list = pg.querySelector('[data-list]'), note = pg.querySelector('[data-note]'), folder = pg.querySelector('[data-config-folder]');
-  let directory = '';
-  const say = (text, bad = false) => { note.textContent = text; note.classList.toggle('bad', bad); };
+  let directory = '', revision = 0;
+  const say = (text, bad = false) => feedback(note, text, bad ? 'bad' : '');
   // An add from the panel: its message now, and its row marked when the list arrives. A background
   // add is followed until its row finishes or fails.
   const added = handoff && Date.now() - handoff.at < 5000 ? handoff : undefined;
@@ -62,9 +63,11 @@ export function mountResources(pg, { api, desktop, store, nav, signal }) {
   if (added) say(added.message);
 
   async function load() {
+    const request = ++revision;
     try {
       const resources = await api('/resources');
-      if (signal.aborted) return;
+      if (signal.aborted || request !== revision) return;
+      if (list.querySelector('[data-reload-resources]')) say('');
       directory = resources.directory;
       folder.hidden = !directory;
       const items = resources.items || [];
@@ -89,12 +92,18 @@ export function mountResources(pg, { api, desktop, store, nav, signal }) {
         return rows.length ? `<div class="gh"><span>${label}</span><span>${rows.length}</span></div>${rows.map(item => row(item, fresh.has(item.id))).join('')}` : '';
       }).join('') || '<div class="res-empty"><b>还没有添加工具</b><p class="from">Skill、扩展包和 MCP 服务器都从右上角的「添加」放进来。</p></div>';
       rerender(pg.closest('#ws') || pg, () => { list.innerHTML = html; });
-    } catch (error) { if (!signal.aborted) list.innerHTML = `<p class="bad">${esc(error.message)}</p>`; }
+    } catch (error) {
+      if (!signal.aborted && request === revision) {
+        say(error.message, true);
+        list.innerHTML = '<button class="b2" data-reload-resources>重新读取</button>';
+      }
+    }
   }
 
   pg.addEventListener('click', event => {
     const target = event.target.closest('button');
     if (!target) return;
+    if (target.hasAttribute('data-reload-resources')) { target.disabled = true; say(''); return void load(); }
     if (target.hasAttribute('data-add')) return void nav.open('resourceAdd');
     if (target.hasAttribute('data-config-folder')) return void desktop.shell.open(directory).catch(error => say(error.message, true));
     if (target.dataset.res) nav.open('resource', { id: target.dataset.res });
@@ -301,7 +310,7 @@ export function resourcePanel({ api, desktop, store }) {
       const controller = new AbortController(), { signal } = controller;
       el.innerHTML = header({ title: '工具与扩展', back: true, settings: true }) + '<div class="wb"><div class="pad"><p class="from">正在读取…</p></div></div>';
       // The footer note survives the refreshes a change triggers; the next action replaces it.
-      let item, shown = ['', false];
+      let item, revision = 0, shown = ['', false];
       const say = (text, bad = false) => {
         shown = [text, bad];
         const note = el.querySelector('[data-note]');
@@ -309,9 +318,11 @@ export function resourcePanel({ api, desktop, store }) {
         else if (text && bad) el.querySelector('.pad')?.insertAdjacentHTML('afterbegin', `<p class="bad">${esc(text)}</p>`);
       };
       async function load() {
+        const request = ++revision;
         try {
-          item = await api('/resources/' + encodeURIComponent(id));
-          if (signal.aborted) return;
+          const result = await api('/resources/' + encodeURIComponent(id));
+          if (signal.aborted || request !== revision) return;
+          item = result;
           const source = item.builtin ? '随应用自带' : item.source;
           rerender(el, () => {
             // A Skill is introduced by its description; its folder is one click away instead of a cut-off path.
@@ -324,7 +335,7 @@ export function resourcePanel({ api, desktop, store }) {
           });
           if (shown[0]) say(...shown);
         } catch (error) {
-          if (!signal.aborted) el.querySelector('.pad').innerHTML = `<p class="bad">${esc(error.message)}</p>`;
+          if (!signal.aborted && request === revision) el.querySelector('.pad').innerHTML = `<p class="bad">${esc(error.message)}</p>`;
         }
       }
       async function act(run) {

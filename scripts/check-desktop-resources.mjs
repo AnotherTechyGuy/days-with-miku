@@ -146,4 +146,35 @@ export async function checkResourcesFlow(window, profile, capture = async () => 
   await click('#ws [data-nav=back]');
   await until("!!document.querySelector('.res-head')");
   await click('[data-nav=close]');
+
+  const latest = await read(`(async () => {
+    const { mountResources, resourcePanel } = await import('./ui/resources.js');
+    const results = [];
+    for (const detail of [false, true]) {
+      const root = document.createElement('div'), pending = [];
+      const controller = new AbortController();
+      let notify;
+      const options = {
+        api: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+        store: { subscribe(handler) { notify = handler; return () => {}; } },
+        signal: controller.signal,
+      };
+      const close = detail ? resourcePanel(options).render(root, { id: 'fixture' }) : mountResources(root, options);
+      notify({}, [{ type: 'snapshot' }]);
+      notify({}, [{ type: 'resources' }]);
+      const response = name => {
+        const item = { id: 'fixture', kind: 'skill', name, status: 'ok', source: 'fixture' };
+        return detail ? item : { items: [item] };
+      };
+      pending[2].resolve(response('latest'));
+      pending[1].resolve(response('obsolete'));
+      pending[0].reject(Error('late error'));
+      await Promise.resolve();
+      results.push(root.textContent.includes('latest') && !/obsolete|late error/.test(root.textContent));
+      controller.abort();
+      close?.();
+    }
+    return results;
+  })()`);
+  assert.deepEqual(latest, [true, true], '列表和详情都应忽略迟到的旧响应及错误');
 }

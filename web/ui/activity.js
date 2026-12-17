@@ -308,15 +308,18 @@ export function activityCalendar(root, { api, focus, signal }) {
   }
   async function load(resetScroll = false) {
     const id = ++ticket, selectedYear = year;
-    if (!data || data.year !== year) status.textContent = '正在读取活动记录…';
+    if (!data || data.year !== year) { status.classList.remove('bad'); status.textContent = '正在读取活动记录…'; }
     try {
       const result = await api('/activity?year=' + selectedYear);
       if (signal.aborted || id !== ticket) return;
       status.textContent = '';
+      status.classList.remove('bad');
       data = result;
       draw(resetScroll);
     } catch (error) {
-      if (!signal.aborted && id === ticket) status.textContent = error.message?.includes('接口不存在')
+      if (signal.aborted || id !== ticket) return;
+      status.classList.add('bad');
+      status.textContent = error.message?.includes('接口不存在')
         ? '当前后台不支持活动统计。请等任务结束后重启后台。' : '活动记录暂时无法读取。';
     }
   }

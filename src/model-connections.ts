@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readApiKey, redactError, rememberModelKeys, type AppConfig, type ModelConfig } from './config.js';
+import { connectionError, connectionFailure } from './connection-errors.js';
 import { modelLimit } from './model-limits.js';
 import type { ExecutionFactory, ModelSelection } from './harness/index.js';
 import type { CatalogModel, DesktopProviders, DiscoverRequest, DiscoverResult, ModelOverride, PresetSaveRequest, RelayApi, RelayDiscoverRequest, RelaySaveRequest } from './protocol.js';
@@ -106,6 +107,7 @@ export async function desktopProviders(config: AppConfig, factory: ExecutionFact
     const selected = saved?.models;
     const models = selected?.map(id => ({ id, name: known.find(m => m.id === id)?.name ?? id })) ?? known;
     return { id: p.id, name: p.name, methods: p.methods, models, selected, presets: selected ? known : undefined,
+      canDiscover: !!p.directory?.enumerable, canAddModel: !!p.directory,
       configured: !removed && (!!saved || hasKey || authenticated || !!p.sharedAuth), removed, hasKey, authenticated,
       external, sharedAuth: p.sharedAuth, overrides: publicOverrides(saved?.overrides ?? []), tested: saved?.tested };
   });
@@ -113,8 +115,8 @@ export async function desktopProviders(config: AppConfig, factory: ExecutionFact
 }
 
 function endpoint(value: unknown, api: RelayApi) {
-  const url = new URL(required(value, '接口地址'));
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error('请输入不含凭据和查询参数的 HTTP(S) 地址');
+  const url = URL.parse(required(value, '接口地址'));
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.includes('?') || url.href.includes('#')) throw Error('请输入不含凭据、查询参数或片段的 HTTP(S) 地址');
   const path = url.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|responses|messages|models)$/, '');
   // Anthropic's SDK appends /v1/messages; the OpenAI SDK appends /responses or /chat/completions.
   url.pathname = api === 'anthropic-messages' ? path.replace(/\/v1$/, '') : path || '/v1';
@@ -128,45 +130,79 @@ async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, pag
   const seen = new Set<string>(), ids = new Set<string>(), candidates = new Map<string, CatalogModel>();
   const nonChat = new Set(excluded);
   const result = () => ({ ids: [...ids], models: [...candidates.values()] });
-  let page = first;
-  const signal = AbortSignal.timeout(30000);
+  let page = new URL(first);
+  const signal = AbortSignal.timeout(paginate ? 30000 : 4000);
+  let remaining = 8 * 1024 * 1024;
   for (;;) {
-    if (page.origin !== first.origin || page.username || page.password || seen.has(page.href)) throw Error('模型目录的下一页地址无效');
+    if (page.origin !== first.origin || page.username || page.password || page.hash || seen.has(page.href)) throw Error('模型目录的下一页地址无效');
     seen.add(page.href);
-    const res = await fetch(page, { headers, signal, redirect: 'error' });
-    if (!res.ok) throw Object.assign(Error('获取模型目录失败 HTTP ' + res.status +
-      (res.status === 401 || res.status === 403 ? '，请核对密钥权限' : '，请核对接口地址')), { status: res.status, first: seen.size === 1 });
-    const data = await res.json() as { data?: { id: string; context_window?: unknown; context_length?: unknown; contextWindow?: unknown;
+    const res = await fetch(page, { headers, signal, redirect: 'manual' });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw Object.assign(Error(res.status >= 300 && res.status < 400 ? '目录接口发生重定向，请填写最终服务地址' : ''),
+        { httpStatus: res.status, first: seen.size === 1 });
+    }
+    const chunks: Uint8Array[] = [];
+    if (res.body) for await (const chunk of res.body) {
+      remaining -= chunk.length;
+      if (remaining < 0) throw Error('模型目录过大，可手动添加模型');
+      chunks.push(chunk);
+    }
+    let payload: unknown;
+    try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+    catch { throw Error('目录接口未返回有效 JSON，请检查地址和协议，或手动添加模型'); }
+    const data = payload as { data?: { id: string; name?: unknown; display_name?: unknown; created?: unknown; created_at?: unknown;
+      context_window?: unknown; context_length?: unknown; contextWindow?: unknown;
       max_input_tokens?: unknown; max_tokens?: unknown; max_output_tokens?: unknown; max_completion_tokens?: unknown; maxTokens?: unknown;
       top_provider?: { max_completion_tokens?: unknown };
       type?: unknown; model_type?: unknown; reasoning?: unknown; input_modalities?: unknown; output_modalities?: unknown;
       architecture?: { input_modalities?: unknown; output_modalities?: unknown };
       capabilities?: { image_input?: { supported?: unknown }; thinking?: { supported?: unknown } } }[];
-      has_more?: boolean; last_id?: string; next?: string; next_page?: string };
-    if (!Array.isArray(data.data) || data.data.some(m => typeof m?.id !== 'string' || !m.id.trim())) throw Error('接口没有返回有效的模型目录，可手动添加模型');
+      error?: unknown; has_more?: boolean; last_id?: string; next?: string; next_page?: string | number };
+    if (data?.error || !Array.isArray(data?.data) || data.data.some(m => typeof m?.id !== 'string' || !m.id.trim() ||
+      /[\r\n\0]/.test(m.id) || m.id.trim() === key || key.length >= 8 && m.id.includes(key)))
+      throw Error('接口没有返回有效的模型目录，请核对地址、协议和凭据，或手动添加模型');
     for (const m of data.data) {
-      ids.add(m.id);
+      const id = m.id.trim();
+      ids.add(id);
+      const label = m.display_name ?? m.name;
+      const name = typeof label === 'string' && label !== id && !label.includes(key) ? label.trim() : undefined;
+      const date = m.created ?? m.created_at;
+      const timestamp = typeof date === 'string' && /^\d{10,13}$/.test(date) ? Number(date) : date;
+      const created = typeof timestamp === 'string' ? positiveLimit(Date.parse(timestamp))
+        : positiveLimit(typeof timestamp === 'number' && timestamp < 1e12 ? timestamp * 1000 : timestamp);
       const contextWindow = positiveLimit(m.context_window ?? m.context_length ?? m.contextWindow ?? m.max_input_tokens);
       const maxTokens = positiveLimit(m.max_output_tokens ?? m.max_completion_tokens ?? m.maxTokens ?? m.top_provider?.max_completion_tokens ??
         (c.api === 'anthropic-messages' ? m.max_tokens : undefined));
       const kind = m.model_type ?? m.type, outputs = m.output_modalities ?? m.architecture?.output_modalities;
       const inputs = m.input_modalities ?? m.architecture?.input_modalities;
-      const incompatible = nonChat.has(m.id) || typeof kind === 'string' &&
+      const incompatible = nonChat.has(id) || typeof kind === 'string' &&
         ['image', 'image-generation', 'audio', 'speech', 'tts', 'transcription', 'video', 'embedding', 'embeddings', 'rerank', 'classifier'].includes(kind.toLowerCase()) ||
         Array.isArray(outputs) && outputs.length > 0 && !outputs.includes('text');
       const image = Array.isArray(inputs) && inputs.includes('text') ? inputs.includes('image') : m.capabilities?.image_input?.supported;
       const input: ModelOverride['input'] = typeof image === 'boolean' ? image ? ['text', 'image'] : ['text'] : undefined;
       const reasoningFlag = m.reasoning ?? m.capabilities?.thinking?.supported;
       const reasoning = typeof reasoningFlag === 'boolean' ? reasoningFlag : undefined;
-      if (incompatible || contextWindow || maxTokens || input || reasoning !== undefined) candidates.set(m.id,
-        { id: m.id, contextWindow, maxTokens, input, reasoning, incompatible: incompatible ? '当前接口仅支持对话模型' : undefined });
+      if (incompatible || name || created || contextWindow || maxTokens || input || reasoning !== undefined) candidates.set(id,
+        { id, name, created, contextWindow, maxTokens: maxTokens && contextWindow ? Math.min(maxTokens, contextWindow) : maxTokens,
+          input, reasoning, incompatible: incompatible ? '当前接口仅支持对话模型' : undefined });
     }
     if (!paginate) return result();
     const link = data.next || data.next_page || res.headers.get('link')?.match(/<([^>]+)>;\s*rel="?next"?/i)?.[1];
-    if (link) page = new URL(link, page);
-    else if (data.has_more) {
+    if (link) {
+      const pageNumber = typeof link === 'string' && /^\d+$/.test(link) ? Number(link) : link;
+      if (positiveLimit(pageNumber)) {
+        page = new URL(first);
+        page.searchParams.set('page', String(pageNumber));
+      }
+      else {
+        const next = typeof link === 'string' && URL.parse(link, page.href);
+        if (!next) throw Error('模型目录的下一页地址无效');
+        page = next;
+      }
+    } else if (data.has_more === true) {
       const cursor = data.last_id || data.data.at(-1)?.id;
-      if (!cursor) throw Error('模型目录缺少分页游标');
+      if (typeof cursor !== 'string' || !cursor.trim()) throw Error('模型目录缺少分页游标');
       page = new URL(first);
       page.searchParams.set(c.api === 'anthropic-messages' ? 'after_id' : 'after', cursor);
     } else return result();
@@ -218,9 +254,10 @@ export async function discoverDraft(config: AppConfig, input: DiscoverRequest, f
     const result = await discover(route, key, true, preset?.nonChat);
     return { ids: result.ids, ...((native || input.includeMetadata === true) && result.models.length ? { models: result.models } : {}) };
   } catch (error) {
-    const http = error as { status?: number; first?: boolean };
-    if (native && http.first && (http.status === 404 || http.status === 405 || http.status === 501))
-      return { ids: [], unavailable: '服务端未开放模型目录（HTTP ' + http.status + '）。可从 Pi 预设选择或手动添加。' };
+    const { httpStatus, first } = error as { httpStatus?: number; first?: boolean };
+    if (native && first && (httpStatus === 404 || httpStatus === 405 || httpStatus === 501))
+      return { ids: [], unavailable: '服务端未开放模型目录（HTTP ' + httpStatus + '）。可从 Pi 预设选择或手动添加。' };
+    if (error instanceof TypeError || httpStatus && httpStatus >= 400 || error instanceof DOMException) throw connectionError(connectionFailure(error, config, key));
     throw Error(redactError(error, config, key));
   }
 }
@@ -261,7 +298,7 @@ async function testCandidate(config: AppConfig, factory: ExecutionFactory | unde
   id: string, book: ConnectionBook, apiKey?: string) {
   if (!factory?.testModel) throw Error('当前执行器不支持连接测试');
   try { await factory.testModel({ provider, id }, { book, apiKey }); }
-  catch (error) { throw Error(redactError(error, config, apiKey)); }
+  catch (error) { throw connectionError(connectionFailure(error, config, apiKey)); }
 }
 
 export async function saveConnection(config: AppConfig, input: RelaySaveRequest, factory?: ExecutionFactory) {

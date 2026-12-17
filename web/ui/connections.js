@@ -5,11 +5,15 @@ import { icon } from './panel.js';
 import { thinkingLabels } from './models.js';
 import { modelDirectory, modelDirectoryFields } from './model-directory.js';
 import { helpIcon } from './tooltips.js';
+import { feedback } from './settings-feedback.js';
 
-// Shown first when adding a service; every other built-in service sits under "更多".
-const common = ['anthropic', 'openai', 'google', 'deepseek', 'moonshotai-cn', 'zai', 'openrouter', 'minimax-cn'];
+const common = ['deepseek', 'moonshotai-cn', 'qwen-token-plan-cn', 'qwen-token-plan-individual-cn',
+  'zai-coding-cn', 'minimax-cn', 'xiaomi', 'xiaomi-token-plan-cn'];
 const compatible = { 'openai-completions': 'OpenAI 兼容', 'anthropic-messages': 'Anthropic 兼容' };
 const option = (value, label, selected = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
+const selectedContent = '<button type="button"><selectedcontent></selectedcontent></button>';
+const optionsFor = (ids, selected) => selectedContent + ids.map(id => option(id, id, id === selected)).join('');
+const formNote = form => (text, tone = 'bad') => feedback(form.querySelector('[data-note]'), text, tone);
 const same = (a, b) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
 export function connectModel(dialog, options) {
@@ -25,7 +29,12 @@ export function connectModel(dialog, options) {
   pg.textContent = '正在读取服务商…';
   dialog.showModal();
   void connectionForm(pg, { ...options, signal: controller.signal, dialog })
-    .catch(error => { if (!controller.signal.aborted) pg.textContent = error.message; });
+    .catch(error => {
+      if (!controller.signal.aborted) {
+        pg.innerHTML = '<div role="alert"></div>';
+        feedback(pg.firstElementChild, error.message, 'bad');
+      }
+    });
 }
 
 export async function connectionForm(pg, { api, desktop, models, edit, signal, dialog }) {
@@ -55,10 +64,10 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     for (const fn of cleanup) fn();
     cleanup = [];
     pg.innerHTML = html;
+    (pg.closest('.pg') ?? pg).scrollTop = 0;
     if (dialog) {
       title.textContent = name || heading;
       back.hidden = !name;
-      pg.scrollTop = 0;
     }
   };
   const $ = s => pg.querySelector(s);
@@ -83,7 +92,8 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         <div class="slot" data-role="worker"><div class="help-label"><span class="slot-label">工作用的模型</span>${helpIcon('工作模型说明', '此设置只影响之后新开始的工作。')}</div><div class="slot-row" data-slot></div></div>
         <small data-slot-note role="status"></small>
       </div>
-      <div class="provider-head"><b>服务商</b></div>
+      <div class="provider-head"><b>服务商</b><button class="b1" data-add-provider>${icon('plus')}添加服务商</button></div>
+      <div data-provider-note role="status" class="ok">${esc(message)}</div>
       <div class="provider-list">${list.length ? list.map((p, index) => `<div class="provider-row">
         <div class="provider-description"><b>${esc(p.name)}</b><div data-provider-status aria-live="polite"></div></div>
         <div class="provider-actions">
@@ -94,8 +104,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         <div class="provider-check" id="provider-check-${index}" popover aria-label="检测 ${esc(p.name)}"></div>
       </div>`).join('')
         : '<p class="from">还没有服务商。添加一个，填上 API Key 就能用。</p>'}</div>
-      <div><button class="b1" data-add-provider>${icon('plus')}添加服务商</button></div>
-      <p class="from" data-provider-note role="status">${esc(message)}</p></div>`);
+      </div>`);
     const renderSlots = () => {
       for (const slot of pg.querySelectorAll('.slot')) renderSlot(slot.querySelector('[data-slot]'), slot.dataset.role);
     };
@@ -157,7 +166,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       const { network, modelCheck, tested } = p;
       const model = modelCheck ? (modelCheck.ok ? '测试通过' : '测试失败') + ' · ' + modelCheck.id
         : tested ? '测试通过 · ' + tested : '';
-      const tone = modelCheck ? modelCheck.ok ? 'ready' : 'failed'
+      const tone = network?.state === 'unreachable' ? 'failed' : modelCheck ? modelCheck.ok ? 'ready' : 'failed'
         : network ? { reachable: 'ready', slow: 'slow', unreachable: 'failed' }[network.state] ?? '' : tested ? 'ready' : '';
       const text = pending === 'network' || pending === 'model' ? '检测中…'
         : [credentialsLabel(p), networkLabel(network), model].filter(Boolean).join(' · ');
@@ -171,7 +180,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const networkResult = () => {
       const result = p.network;
       if (!result) return '';
-      if (result.state === 'unreachable' || result.state === 'unavailable') return `<p>${esc(result.message)}</p>${details(result)}`;
+      if (result.state === 'unreachable' || result.state === 'unavailable') return failure(result);
       return `<p>${esc(networkLabel(result))}<br>尚未验证 API Key 和模型权限</p>`;
     };
     const failure = result => `<p class="bad">${result.httpStatus ? 'HTTP ' + result.httpStatus + ' · ' : ''}${esc(result.message)}</p>${details(result)}`;
@@ -179,12 +188,13 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       ? `<details><summary class="b2 setting-expand">错误详情${icon('back')}</summary><pre>${esc(result.detail)}</pre><button type="button" class="ib" data-copy aria-label="复制检测错误">${icon('copy')}</button> <small data-copy-status role="status"></small></details>` : '';
     const modelResult = () => {
       const result = p.modelCheck;
-      if (!result) return p.tested ? `<p>上次测试通过 · ${esc(p.tested)}</p>` : '';
+      if (result?.id !== select.value) return p.tested === select.value ? `<p>上次测试通过 · ${esc(p.tested)}</p>` : '';
       return `<p class="provider-result ${result.ok ? 'ok' : 'bad'}">${icon(result.ok ? 'check' : 'x')}${result.ok ? '模型调用正常' : '模型调用失败'}</p>
         <p>${esc(result.id)} · ${result.ms} ms · ${esc(new Date(result.at).toLocaleTimeString('zh-CN'))}</p>
         ${result.ok ? '' : failure(result) + `<button type="button" class="ib" data-fix aria-label="编辑服务商配置">${icon('edit')}</button>`}`;
     };
     const drawResults = () => {
+      test.textContent = p.modelCheck?.id === select.value && !p.modelCheck.ok ? '重新测试' : '测试';
       for (const [name, markup] of [['network', networkResult()], ['model', modelResult()]]) {
         const output = find('[data-' + name + '-result]');
         output.innerHTML = markup;
@@ -207,16 +217,17 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         <button type="button" class="b2" data-network autofocus>检测</button></div>
       <div data-network-result aria-live="polite"></div>
       <div class="provider-check-line"><strong>模型可用性</strong></div>
-      <label class="fld"><select aria-label="测试模型">${choices.map(id => option(id, id)).join('')}</select></label>
+      <label class="fld"><select aria-label="测试模型">${optionsFor(choices)}</select></label>
       <div class="provider-check-line"><small>发送一次测试请求，可能计费</small>
         <button type="button" class="b2" data-model>测试</button></div>
-      <div data-model-result aria-live="polite"></div><small data-check-note role="status"></small>`;
+      <div data-model-result aria-live="polite"></div><div data-check-note role="status"></div>`;
     const select = panel.querySelector('select'), network = find('[data-network]'), test = find('[data-model]');
     const run = async kind => {
       if (pending || !select.value) return;
       busyRow(kind);
       const note = find('[data-check-note]');
-      note.textContent = '检测中…';
+      feedback(note, '检测中…');
+      find(`[data-${kind}-result]`).replaceChildren();
       network.disabled = test.disabled = select.disabled = true;
       const fix = find('[data-fix]');
       if (fix) fix.disabled = true;
@@ -233,8 +244,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         }
         note.textContent = '';
         drawResults();
-        test.textContent = p.modelCheck?.ok === false ? '重新测试' : '测试';
-      } catch (error) { if (current()) note.textContent = error.message; }
+      } catch (error) { if (current()) feedback(note, error.message, 'bad'); }
       finally {
         if (current()) {
           busyRow('');
@@ -246,20 +256,16 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     };
     renderStatus();
     panel.addEventListener('beforetoggle', event => {
-      if (event.newState !== 'open') return;
-      if (!pending) select.value = chosen ?? checkModel(p)[1] ?? '';
-      drawResults();
-      test.disabled = !!pending || !choices.length;
-      test.textContent = p.modelCheck?.ok === false ? '重新测试' : '测试';
-    });
-    panel.addEventListener('toggle', () => {
-      if (!current() || !panel.matches(':popover-open')) return stopPositioning();
-      position();
+      if (event.newState !== 'open' || !current()) return stopPositioning();
       size.observe(panel);
       window.addEventListener('resize', position);
       window.addEventListener('scroll', position, true);
+      if (pending) return;
+      select.value = chosen ?? checkModel(p)[1] ?? '';
+      drawResults();
+      network.disabled = test.disabled = !choices.length;
     });
-    select.onchange = () => { chosen = select.value; };
+    select.onchange = () => { chosen = select.value; feedback(find('[data-check-note]'), ''); drawResults(); };
     network.onclick = () => void run('network');
     test.onclick = () => void run('model');
     editButton.onclick = () => { if (!pending) openProvider(p.id); };
@@ -277,8 +283,8 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
           const next = plan.slots[0];
           (next ? $(`[data-role="${next}"] summary`) : $('[data-add-provider]')).focus();
         }
-      } catch (error) { if (current()) $('[data-provider-note]').textContent = error.message; }
-      finally { if (current()) { busyRow(''); del.focus(); } }
+      } catch (error) { if (current()) feedback($('[data-provider-note]'), error.message, 'bad'); }
+      finally { if (current()) { busyRow(''); del.focus({ preventScroll: true }); } }
     };
   }
 
@@ -321,40 +327,79 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const chosen = models.find(effective);
     const label = effective && !chosen ? '需重新选择 · ' + (follows ? '跟 Miku 一样' : effective.id)
       : follows ? '跟 Miku 一样' + (chosen ? ' · ' + chosen.id : '') : chosen?.id ?? '请选择模型';
-    row.innerHTML = `<details class="combo"><summary>${esc(label)}</summary><div class="menu combo-pop">
+    const providerName = data.groups.find(group => group.provider === effective?.provider)?.name;
+    const fullLabel = [providerName, label].filter(Boolean).join(' · ');
+    if (!row.firstElementChild) row.innerHTML = `<details class="combo"><summary><span></span></summary><div class="menu combo-pop">
       <input type="search" placeholder="搜索模型" aria-label="搜索模型"><div class="combo-list"></div></div></details>
       <div class="think" data-thinking hidden><span>思考</span><div class="seg" role="radiogroup" aria-label="思考强度"></div></div>`;
     const combo = row.querySelector('.combo'), search = row.querySelector('input'), list = row.querySelector('.combo-list');
-    const note = text => { const n = $('[data-slot-note]'); if (n) n.textContent = text; };
+    const summary = combo.querySelector('summary');
+    summary.title = fullLabel;
+    summary.setAttribute('aria-label', fullLabel);
+    summary.firstElementChild.textContent = label;
+    const status = $('[data-slot-note]');
     const pick = async (model, thinking) => {
+      if (row.inert) return;
       combo.open = false;
+      row.inert = true;
+      feedback(status, '正在切换…');
       try {
         const result = await models.choose(role, model, thinking);
-        note(result.pending && role === 'companion' ? '她这一轮说完后换用' : '');
-      } catch (error) { note(error.message); }
+        feedback(status, result.pending && role === 'companion' ? '她这一轮说完后换用' : '');
+      } catch (error) { feedback(status, error.message, 'bad'); }
+      finally {
+        row.inert = false;
+        if (row.isConnected && document.activeElement === document.body) row.querySelector('summary').focus({ preventScroll: true });
+      }
     };
-    const draw = () => {
+    const draw = (refresh = false) => {
+      const focused = list.contains(document.activeElement) ? document.activeElement : null;
+      const top = refresh ? list.scrollTop : 0;
       const needle = search.value.trim().toLowerCase();
       const fragment = document.createDocumentFragment();
       if (role === 'worker' && !needle) fragment.append(item('跟 Miku 一样', follows, () => pick(undefined, slot.thinking)));
       for (const group of data.groups) {
-        const shown = group.models.filter(m => [group.name, m.id, m.name].join(' ').toLowerCase().includes(needle));
+        const shown = group.models.filter(m => [group.name, group.provider, m.id, m.name].join(' ').toLowerCase().includes(needle));
         if (!shown.length) continue;
         const heading = document.createElement('small');
         heading.textContent = group.name;
         fragment.append(heading);
         for (const m of shown) {
           const button = item(m.id, !follows && same(m, slot.model), () => pick(m, slot.thinking), m.available ? '' : '需要 API Key');
+          button.dataset.choice = JSON.stringify([m.provider, m.id]);
           button.disabled = !m.available;
           fragment.append(button);
         }
       }
       if (!fragment.childNodes.length) fragment.append(needle ? '没有匹配的模型' : '先在下面添加服务商');
       list.replaceChildren(fragment);
+      list.scrollTop = top;
+      if (focused) {
+        const next = [...list.querySelectorAll('button:enabled')].find(button => button.dataset.choice === focused.dataset.choice);
+        (next ?? search).focus({ preventScroll: true });
+      }
     };
-    search.oninput = draw;
-    combo.ontoggle = () => { if (combo.open) { search.value = ''; draw(); search.focus(); } };
-    combo.onkeydown = event => { if (event.key === 'Escape') { event.stopPropagation(); combo.open = false; combo.querySelector('summary').focus(); } };
+    if (combo.open) draw(true);
+    search.oninput = () => draw();
+    combo.ontoggle = () => {
+      if (!combo.open || !combo.isConnected) return;
+      search.value = ''; draw(); search.focus({ preventScroll: true });
+      combo.querySelector('.combo-pop').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    combo.onfocusout = event => { if (event.relatedTarget && !combo.contains(event.relatedTarget)) combo.open = false; };
+    combo.onkeydown = event => {
+      if (event.isComposing || !combo.open) return;
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); combo.open = false; combo.querySelector('summary').focus();
+      } else if (event.key === 'Enter' && event.target === search) {
+        event.preventDefault(); list.querySelector('button:enabled')?.click();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const choices = [search, ...list.querySelectorAll('button:enabled')];
+        const index = choices.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+        choices[Math.max(0, Math.min(index, choices.length - 1))].focus();
+      }
+    };
 
     const levels = chosen?.levels ?? [];
     // Thinking is one row of the levels this model has; it is hidden when there is nothing to choose.
@@ -385,23 +430,23 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   function chooser() {
     const known = new Map(providers.native.map(p => [p.id, p]));
     const first = common.map(id => known.get(id)).filter(Boolean);
-    const rest = providers.native.filter(p => !common.includes(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+    const rest = providers.native.filter(p => !common.includes(p.id)).sort((left, right) => left.name.localeCompare(right.name));
     const card = (p, kind) => `<button type="button" data-${kind}="${esc(p.id)}"><strong>${esc(p.name)}</strong>${p.configured ? '<span>' + credentialsLabel(p) + '</span>' : p.removed && p.external ? '<span>外部凭据仍可用</span>' : ''}</button>`;
     const available = dialog ? models.get().groups.flatMap(g => g.models.filter(m => m.available).map(m => ({ provider: g.provider, id: m.id }))) : [];
     replace(`<div class="provider-chooser">
       ${dialog ? '' : backButton}
-      ${available.length ? `<form class="connection-form"><div class="fld"><label>已有连接<select>${available.map((m,i) => option(i, m.provider+' / '+m.id)).join('')}</select></label></div>
-        ${testAction('测试并使用')}<small data-note role="status"></small></form>` : ''}
-      <div class="provider-choices">${first.map(p => card(p, 'native')).join('')}</div>
+      ${available.length ? `<form class="connection-form"><div class="fld"><label>已有连接<select>${selectedContent}${available.map((m,i) => option(i, m.provider+' / '+m.id)).join('')}</select></label></div>
+        ${testAction('测试并使用')}<div data-note role="status"></div></form>` : ''}
+      <div class="provider-choices">${first.map(provider => card(provider, 'native')).join('')}</div>
       ${rest.length ? `<details class="more-providers"><summary class="b2 setting-expand">更多服务商${icon('back')}</summary><div class="provider-choices">${rest.map(p => card(p, 'native')).join('')}</div></details>` : ''}
       <p class="from">中转站或自建服务</p>
       <div class="provider-choices">${Object.entries(compatible).map(([api, name]) => card({ id: api, name }, 'relay')).join('')}</div>
     </div>`);
-    if (!dialog) $('[data-back]').onclick = () => home();
+    if (!dialog) $('[data-back]').onclick = () => { home(); $('[data-add-provider]').focus(); };
     if (available.length) $('form').onsubmit = event => {
       event.preventDefault();
       const {provider,id} = available[Number($('select').value)];
-      const status = $('[data-note]'), note = text => { status.textContent = text; };
+      const note = formNote($('form'));
       void busy($('.provider-chooser'), note, () => saveAndTest(note, null, provider, id));
     };
     for (const button of pg.querySelectorAll('[data-native]')) button.onclick = () => nativeEditor(known.get(button.dataset.native));
@@ -417,7 +462,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   // The server tests a draft before publishing it. Existing connections only need a test.
   async function saveAndTest(note, data, provider, id, draft) {
     if (dialog && !id) return note('请选择模型');
-    note(id ? '正在测试连接…' : '正在保存…');
+    note(id ? '正在测试连接…' : '正在保存…', '');
     let saved;
     try {
       if (data) {
@@ -448,22 +493,35 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   }
 
   function editor(name, fields) {
+    const adding = !!$('.provider-chooser');
     replace(`<form class="connection-form">
-      ${dialog ? '' : backButton + '<h3>' + esc(name) + '</h3>'}
+      ${dialog ? '' : `<div class="connection-heading">${backButton}<h3>${esc(name)}</h3></div>`}
       ${fields}
-      ${dialog ? testAction('测试并保存') : '<div class="connection-actions"><button type="submit" class="b1">测试并保存</button><button type="submit" class="b2" data-save-only>仅保存</button><button type="button" class="b2" data-cancel>取消</button></div><small>测试会发送一次请求，可能计费。</small>'}
-      <p data-note role="status"></p></form>`, name);
-    if (dialog) ($('input') ?? $('[data-oauth],select'))?.focus({preventScroll:true});
-    else $('[data-back]').onclick = $('[data-cancel]').onclick = () => home();
+      ${dialog ? testAction('测试并保存') : `<div class="connection-submit">
+        <div class="fld" hidden><label for="settings-test-model">测试模型</label><select id="settings-test-model" data-test-model></select></div>
+        <div class="connection-actions"><button type="submit" class="b1">测试并保存</button><button type="submit" class="b2" data-save-only>仅保存</button><button type="button" class="b2" data-cancel>取消</button></div>
+        <small>仅测试一个模型，会发送一次请求，可能计费。</small></div>`}
+      <div data-note role="status"></div></form>`, name);
+    $('form').addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && event.target.matches('input')) event.preventDefault();
+    });
+    if (!dialog) {
+      $('[data-cancel]').onclick = () => { home(); $('[data-add-provider]').focus({ preventScroll:true }); };
+      $('[data-back]').onclick = adding ? chooser : $('[data-cancel]').onclick;
+    }
+    $('[data-secret], [data-endpoint], [data-oauth]')?.focus({ preventScroll:true });
   }
 
   function nativeEditor(p, focusModel) {
     const key = p.methods.includes('api_key'), login = p.methods.includes('oauth');
-    const current = models.get();
-    const initial = p.selected ?? (p.configured ? [...new Set([
-      ...[current.companion.model, current.worker.model].filter(m => m?.provider === p.id).map(m => m.id),
-      p.tested, ...p.overrides.map(o => o.id),
-    ].filter(id => id && p.models.some(m => m.id === id)))] : []);
+    const inherited = !dialog && p.configured && !p.selected ? new Set(p.models.map(model => model.id)) : null;
+    const initial = p.selected ?? (inherited ? [...inherited] : []);
+    if (dialog && p.configured && !p.selected) {
+      const { companion, worker } = models.get();
+      const choices = [companion.model, worker.model].filter(model => model?.provider === p.id).map(model => model.id);
+      const previous = [...choices, p.tested, ...p.overrides.map(entry => entry.id)].find(id => p.models.some(model => model.id === id));
+      if (previous) initial.push(previous);
+    }
     const keyId = dialog ? 'connect-key' : 'preset-key';
     const placeholder = p.hasKey ? '留空沿用已有密钥' : p.external ? '留空使用外部凭据'
       : p.sharedAuth === 'api_key' ? '留空使用 Pi 共享密钥' : '从服务商控制台复制 API Key';
@@ -474,14 +532,16 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
         ${key ? `<input id="${keyId}" data-secret type="password" autocomplete="off" placeholder="${placeholder}">` : ''}
         ${login ? '<div data-auth-flow></div>' : ''}
       </div>
+      ${!key && !login && !p.authenticated ? '<small>此服务商需要外部凭据，请先在 Pi 或环境变量中配置。</small>' : ''}
       ${modelDirectoryFields}
       ${dialog ? '' : advanced(initial, focusModel, '', true)}`);
-    const form = $('form'), note = text => { form.querySelector('[data-note]').textContent = text; };
-    const overrides = dialog ? null : overrideEditor(form, p.overrides);
+    const form = $('form'), note = formNote(form);
+    const overrides = dialog ? null : overrideEditor(form, p.overrides, focusModel ?? checkModel(p)[1]);
     if (focusModel && !dialog) form.querySelector('.advanced').open = true;
     const draft = () => ({ provider: p.id, apiKey: form.querySelector('[data-secret]')?.value.trim() ?? '' });
-    const directory = modelDirectory(form, { api, draft, initial: dialog ? initial.slice(0, 1) : initial,
+    const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? initial.slice(0, 1) : initial,
       presets: p.presets ?? p.models, single: !!dialog, open: !p.configured || !!dialog,
+      canDiscover: p.canDiscover, canAddModel: p.canAddModel,
       onChange(ids) {
         const warning = !dialog && p.configured && impact(p.id, ids);
         $('[data-model-impact]').textContent = warning ? '保存后，' + warning + pinned : '';
@@ -496,13 +556,13 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     cleanup.push(() => { left = true; cancel(); });
     form.onsubmit = event => {
       event.preventDefault();
+      const ids = directory.ids();
+      if (!ids.length) return directory.requireSelection();
       void busy(form, note, async () => {
-        const ids = directory.ids();
-        if (!ids.length) return note('请至少选择一个模型');
-        const body = { ...draft(), models: ids, catalog: directory.catalog(),
+        const keepInherited = inherited && inherited.size === ids.length && ids.every(id => inherited.has(id));
+        const body = { ...draft(), models: keepInherited ? undefined : ids, catalog: directory.catalog(),
           ...(dialog ? { appendModels: true } : { overrides: overrides.read().filter(o => ids.includes(o.id)) }) };
-        const [, preferred] = checkModel(p);
-        const testId = ids.includes(preferred) ? preferred : ids[0];
+        const testId = overrides?.testId() ?? ids[0];
         await saveAndTest(note, body, p.id,
           event.submitter?.hasAttribute('data-save-only') ? undefined : testId);
       });
@@ -511,26 +571,32 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     // The login flow may ask questions inside this form, so the form stays interactive.
     if (oauth) oauth.onclick = async () => {
       oauth.disabled = true;
+      const flow = form.querySelector('[data-auth-flow]');
+      flow.textContent = '正在启动登录…';
+      note('', '');
+      const submit = form.querySelectorAll('[type=submit]');
+      submit.forEach(button => { button.disabled = true; });
       try {
         const login = await api('/auth/login', { provider: p.id, method: 'oauth' });
         flowId = login.flowId;
         if (left) return cancel();
-        const flow = form.querySelector('[data-auth-flow]');
         let previous = '';
         while (!left) {
           const state = await api('/auth'), signature = JSON.stringify(state);
-          if (left || state.flowId !== flowId) return;
+          if (left) return;
+          if (state.flowId !== flowId) { flowId = undefined; flow.replaceChildren(); return note('登录会话已结束，请重新登录。'); }
           if (signature !== previous) { previous = signature; renderAuth(flow, state, note); }
           if (state.status !== 'running') {
             flowId = undefined;
-            note(state.error || '登录成功');
+            flow.replaceChildren();
+            feedback(flow, state.error || '登录成功', state.error ? 'bad' : 'ok');
             await reload();
             break;
           }
           await new Promise(resolve => setTimeout(resolve, 450));
         }
-      } catch (error) { cancel(); if (!left) note(error.message); }
-      finally { oauth.disabled = false; }
+      } catch (error) { cancel(); if (!left) { flow.replaceChildren(); note(error.message); } }
+      finally { oauth.disabled = false; submit.forEach(button => { button.disabled = false; }); }
     };
   }
 
@@ -539,14 +605,22 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     for (const line of state.messages) {
       const message = document.createElement('p'); message.textContent = line; flow.append(message);
       const url = line.match(/https?:\/\/[^\s]+/)?.[0];
-      if (url) { const b = document.createElement('button'); b.type = 'button'; b.className = 'b2'; b.innerHTML = icon('ext') + '打开登录网页'; b.onclick = () => void desktop.shell.open(url); flow.append(b); }
+      if (url) { const button = document.createElement('button'); button.type = 'button'; button.className = 'b2'; button.innerHTML = icon('ext') + '打开登录网页'; button.onclick = () => void desktop.shell.open(url).catch(error => note(error.message)); flow.append(button); }
     }
     if (!state.request) return;
     const prompt = state.request, input = document.createElement(prompt.options ? 'select' : 'input');
-    if (prompt.options) input.innerHTML = prompt.options.map(o => option(o.value, o.label)).join('');
+    input.setAttribute('aria-label', prompt.title);
+    if (prompt.options) input.innerHTML = selectedContent + prompt.options.map(o => option(o.value, o.label)).join('');
     else { input.type = prompt.secret ? 'password' : 'text'; input.placeholder = prompt.title; }
     const send = document.createElement('button'); send.type = 'button'; send.className = 'b2'; send.textContent = '确认';
-    send.onclick = () => void api('/auth/answer', { id: prompt.id, value: input.value }).catch(e => note(e.message));
+    send.onclick = async () => {
+      send.disabled = true;
+      try { await api('/auth/answer', { id: prompt.id, value: input.value }); }
+      catch (error) { send.disabled = false; note(error.message); }
+    };
+    if (!prompt.options) input.onkeydown = event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); send.click(); }
+    };
     flow.append(input, send);
   }
 
@@ -554,20 +628,20 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const editing = Boolean(p.id), openai = p.api !== 'anthropic-messages';
     const ids = [...(p.models ?? [])];
     const format = openai ? `<div class="fld"><label>接口格式<select data-protocol>
-      ${option('openai-completions', dialog ? 'Chat Completions' : 'Chat Completions（大多数服务）', p.api !== 'openai-responses')}${option('openai-responses', 'Responses', p.api === 'openai-responses')}</select></label></div>` : '';
+      ${selectedContent}${option('openai-completions', dialog ? 'Chat Completions' : 'Chat Completions（大多数服务）', p.api !== 'openai-responses')}${option('openai-responses', 'Responses', p.api === 'openai-responses')}</select></label></div>` : '';
     editor(editing ? p.name : compatible[p.api], `
       <div class="fld"><label>接口地址<input required data-endpoint value="${esc(p.baseUrl ?? '')}" placeholder="${openai ? 'https://…/v1' : 'https://…'}" spellcheck="false"></label></div>
       <div class="fld"><label>API Key<input data-secret type="password" autocomplete="off" placeholder="${p.hasKey ? '留空沿用已有密钥' : '粘贴服务商提供的密钥'}"></label></div>
       ${modelDirectoryFields}
       ${dialog ? format : `<div class="fld"><label>名称<input data-name value="${esc(p.name ?? '')}" placeholder="留空按地址自动命名"></label></div>
         ${advanced(ids, focusModel, format)}`}`);
-    const form = $('form'), note = text => { form.querySelector('[data-note]').textContent = text; };
-    const overrides = dialog ? null : overrideEditor(form, p.overrides);
+    const form = $('form'), note = formNote(form);
+    const overrides = dialog ? null : overrideEditor(form, p.overrides, focusModel ?? (editing ? checkModel(p)[1] : undefined));
     if (focusModel && !dialog) form.querySelector('.advanced').open = true;
     const protocol = () => openai ? form.querySelector('[data-protocol]').value : 'anthropic-messages';
     const draft = () => ({ id: p.id, api: protocol(), baseUrl: $('[data-endpoint]').value.trim(), apiKey: $('[data-secret]').value.trim() });
 
-    const directory = modelDirectory(form, { api, draft, initial: dialog ? ids.slice(0, 1) : ids, single: !!dialog,
+    const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? ids.slice(0, 1) : ids, single: !!dialog,
       open: !editing || !!dialog,
       onChange(ids) {
         const warning = editing && impact(p.id, ids);
@@ -578,12 +652,11 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
 
     form.onsubmit = event => {
       event.preventDefault();
-      if (!directory.ids().length) directory.add();
       const ids = directory.ids();
-      if (!ids.length) return note('请至少选择一个模型');
+      if (!ids.length) return directory.requireSelection();
       void busy(form, note, () => saveAndTest(note, {
         ...draft(), name: $('[data-name]')?.value.trim(), models: ids, catalog: directory.catalog(), overrides: overrides?.read().filter(o => ids.includes(o.id)),
-      }, p.id, event.submitter?.hasAttribute('data-save-only') ? undefined : ids[0], p));
+      }, p.id, event.submitter?.hasAttribute('data-save-only') ? undefined : overrides?.testId() ?? ids[0], p));
     };
   }
 
@@ -592,23 +665,34 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const format = '支持整数及缩写，例如 128K、1M。';
     return `<details class="advanced"><summary class="b2 setting-expand">${icon('sliders')}高级${icon('back')}</summary>${extra}
       <div class="fld"><div class="help-label"><label for="settings-override-model">模型参数</label>${helpIcon('高级参数说明', '留空时沿用 Pi 模型配置与服务商可提供的信息。可分别为每个模型设定参数。')}</div>
-        <select id="settings-override-model" data-override-model>${ids.map(id => option(id, id, id === focusModel)).join('')}</select></div>
+        <select id="settings-override-model" data-override-model>${optionsFor(ids, focusModel)}</select></div>
       <div class="model-limit-fields">
         <div class="fld"><div class="help-label"><label for="settings-context">上下文窗口</label>${helpIcon('上下文窗口说明', '自动沿用已知的上下文容量，缺少该信息时为 272K。' + format)}</div><input id="settings-context" data-context placeholder="自动"></div>
         <div class="fld"><div class="help-label"><label for="settings-max-output">最大输出</label>${helpIcon('最大输出说明', '自动沿用已知的输出上限，缺少该信息时为 32K，并受上下文窗口限制。' + format)}</div><input id="settings-max-output" data-max placeholder="自动"></div>
         <div class="fld"><div class="help-label"><label for="settings-image-input">图片输入</label>${helpIcon('图片输入说明', `自动按模型已知能力判断，缺少该信息时${native ? '仅接受文本' : '允许图片输入'}。选择支持或不支持可覆盖自动配置。`)}</div><select id="settings-image-input" data-image>${option('', '自动')}${option('on', '支持')}${option('off', '不支持')}</select></div>
         <div class="fld"><div class="help-label"><label for="settings-reasoning">推理</label>${helpIcon('推理能力说明', '自动沿用模型的已知推理能力，缺少该信息时关闭。选择支持或不支持可覆盖自动配置。')}</div><select id="settings-reasoning" data-reason>${option('', '自动')}${option('on', '支持')}${option('off', '不支持')}</select></div>
       </div>
-      <small data-limit-error class="bad" role="status"></small></details>`;
+      <small id="settings-limit-error" data-limit-error class="bad" role="status"></small></details>`;
   }
 
-  function overrideEditor(form, saved = []) {
+  function overrideEditor(form, saved = [], preferred) {
     const values = new Map(saved.map(o => [o.id, { ...o }]));
     const select = form.querySelector('[data-override-model]');
+    const test = form.querySelector('[data-test-model]');
     const field = s => form.querySelector(s);
     const flag = value => value === undefined ? '' : value ? 'on' : 'off';
+    const context = field('[data-context]'), maximum = field('[data-max]'), error = field('[data-limit-error]');
+    const clearError = () => {
+      error.textContent = '';
+      for (const input of [context, maximum]) {
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      }
+    };
+    context.oninput = maximum.oninput = clearError;
     let current = select.value;
     const show = () => {
+      clearError();
       const o = values.get(current) ?? {};
       field('[data-context]').value = o.contextWindow ?? '';
       field('[data-max]').value = o.maxTokens ?? '';
@@ -616,21 +700,30 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       field('[data-reason]').value = flag(o.reasoning);
     };
     // Reads the visible fields into the current model's entry; throws a readable error on bad numbers.
-    const store = () => {
+    const store = (removing = false) => {
       if (!current) return;
-      const error = field('[data-limit-error]');
-      error.textContent = '';
+      clearError();
+      let input = context;
       try {
-        const contextWindow = modelLimit(field('[data-context]').value), maxTokens = modelLimit(field('[data-max]').value);
-        if (contextWindow && maxTokens && maxTokens > contextWindow) throw Error('最大输出不能超过上下文窗口');
+        const contextWindow = modelLimit(context.value);
+        input = maximum;
+        const maxTokens = modelLimit(maximum.value);
+        if (contextWindow && maxTokens && maxTokens > contextWindow) throw Error('不能超过上下文窗口');
         const image = field('[data-image]').value, reason = field('[data-reason]').value;
+        const savedInput = values.get(current)?.input;
+        const withImages = savedInput?.includes('image') ? savedInput : ['text', 'image'];
         const entry = { id: current, contextWindow, maxTokens,
-          input: image ? (image === 'on' ? ['text', 'image'] : ['text']) : undefined,
+          input: image === 'on' ? withImages : image === 'off' ? ['text'] : undefined,
           reasoning: reason ? reason === 'on' : undefined };
         if (Object.values(entry).filter(v => v !== undefined).length > 1) values.set(current, entry); else values.delete(current);
       } catch (problem) {
-        error.textContent = current + '：' + problem.message;
+        if (removing) return;
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', error.id);
+        error.textContent = (input === context ? '上下文窗口：' : '最大输出：') + problem.message;
         form.querySelector('.advanced').open = true;
+        form.querySelector('.model-limit-fields').scrollIntoView({ block: 'center', inline: 'nearest' });
+        input.focus({ preventScroll: true });
         throw problem;
       }
     };
@@ -640,20 +733,38 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     };
     show();
     return {
+      testId: () => test.value,
       read() { store(); return [...values.values()]; },
       setIds(ids) {
-        select.innerHTML = ids.map(id => option(id, id, id === current)).join('');
-        if (!ids.includes(current)) { current = ids[0]; show(); }
+        const chosen = ids.includes(test.value) ? test.value : preferred;
+        test.innerHTML = optionsFor(ids, chosen);
+        test.parentElement.hidden = ids.length < 2;
+        if (current && !ids.includes(current)) store(true);
+        select.innerHTML = optionsFor(ids, current);
+        if (current !== select.value) { current = select.value; show(); }
+        select.disabled = !ids.length;
+        for (const field of form.querySelectorAll('.model-limit-fields input, .model-limit-fields select')) field.disabled = !ids.length;
       },
     };
   }
 
   async function busy(form, note, fn) {
     if (form.inert) return;
+    const previous = document.activeElement;
+    note('', '');
     form.inert = true;
     if (back) back.disabled = true;
-    try { await fn(); } catch (error) { note(error.message); }
-    finally { form.inert = false; if (back && !signal.aborted) back.disabled = false; }
+    try { await fn(); }
+    catch (error) { if (!form.querySelector('[aria-invalid=true]')) note(error.message); }
+    finally {
+      form.inert = false;
+      if (back && !signal.aborted) back.disabled = false;
+      if (form.isConnected && !signal.aborted) {
+        const invalid = form.querySelector('[aria-invalid=true]');
+        if (invalid) invalid.focus({ preventScroll: true });
+        else if (form.contains(previous) && document.activeElement === document.body) previous.focus({ preventScroll: true });
+      }
+    }
   }
 
   if (edit) openProvider(edit.provider, edit.id); else home();

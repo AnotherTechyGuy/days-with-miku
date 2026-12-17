@@ -34,6 +34,8 @@ export async function request<T = unknown>(dataDir: string, path: string, body?:
       throw new Error('发送结果待确认，请重连后核对聊天记录，再决定是否重发。', { cause: error });
     if ((path === '/diary' || path === '/diary/comment') && payload !== undefined)
       throw new Error('未收到保存回执，请先核对日记，避免重复提交。', { cause: error });
+    if (['/connections', '/connections/preset', '/connections/test-and-save', '/connections/delete', '/desktop-model'].includes(path) && payload !== undefined)
+      throw new Error('未收到变更回执，请重新打开模型设置核对结果，避免重复提交。', { cause: error });
     throw error;
   }
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);

@@ -347,10 +347,11 @@ export class PiSessionFactory implements ExecutionFactory {
         if (/(?:key|token|secret|auth|cookie)/i.test(header) && value) secrets.push(value);
       }
       const reply = await runtime.complete(model, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] },
-        { maxTokens: 8, maxRetries: 0, signal, onResponse: response => { httpStatus = response.status; },
+        { maxTokens: Math.min(model.maxTokens, model.api === 'openai-responses' ? 16 : 8), maxRetries: 0, signal, onResponse: response => { httpStatus = response.status; },
           fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) });
       this.recordResponse(reply);
       if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw Error(reply.errorMessage || '模型测试失败');
+      if (!reply.content.length && !reply.usage.output) throw Error('服务没有返回模型输出，请检查接口协议和流式响应。');
     } catch (error) {
       let detail = redactError(signal.aborted ? signal.reason : error, this.config, candidate?.apiKey);
       for (const secret of secrets) detail = detail.replaceAll(secret, '[redacted]');

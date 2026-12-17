@@ -18,7 +18,7 @@ export interface DesktopModels {
 export interface DesktopModelRequest { role: ModelRole; provider?: string; id?: string; thinking?: string }
 /** Optional per-model corrections; any omitted field uses the catalog, the service's list, then the default. */
 export interface ModelOverride { id: string; contextWindow?: number; maxTokens?: number; input?: ('text' | 'image')[]; reasoning?: boolean }
-export interface CatalogModel extends ModelOverride { incompatible?: string }
+export interface CatalogModel extends ModelOverride { incompatible?: string; name?: string; created?: number }
 export type RelayApi = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
 export interface ConnectionFailure { message: string; httpStatus?: number; detail?: string }
 export type NetworkCheck = { state: 'reachable' | 'slow'; ms: number; httpStatus: number }
@@ -38,7 +38,7 @@ export interface DesktopProviders {
     hasKey: boolean; authenticated: boolean; configured: boolean; removed?: boolean;
     sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
     models: { id: string; name: string }[]; overrides: ModelOverride[];
-    selected?: string[]; presets?: { id: string; name: string }[];
+    selected?: string[]; presets?: { id: string; name: string }[]; canDiscover?: boolean; canAddModel?: boolean;
   })[];
   relays: (ProviderChecks & {
     id: string; name: string; api: RelayApi; baseUrl: string; hasKey: boolean;

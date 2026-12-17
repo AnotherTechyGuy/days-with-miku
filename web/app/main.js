@@ -299,7 +299,7 @@ async function start() {
     if (document.body.classList.contains('ui-hidden')) { event.preventDefault(); hideUi(false); }
   }, true);
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], select:open')) return;
     if (document.body.classList.contains('ui-hidden')) return hideUi(false);
     if (document.querySelector('.cm.open, :popover-open')) return;
     if (pomodoro.collapse(true)) return;

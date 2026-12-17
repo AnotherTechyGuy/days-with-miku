@@ -1,7 +1,8 @@
 // Settings: models, tools and extensions, Miku (her time and profile), me (avatar and what she
 // remembers about you), general (music, data, about).
 import { escapeHtml as esc, markdown } from './markdown.js';
-import { turnPage } from './motion.js';
+import { animate } from './motion.js';
+import { feedback } from './settings-feedback.js';
 import { header, icon } from './panel.js';
 import { connectionForm } from './connections.js';
 import { mountResources } from './resources.js';
@@ -21,25 +22,45 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
       let page = pages.some(([key]) => key === params.page) ? params.page : 'model';
       el.innerHTML = header({ title: '设置', settings: true }) + `<div class="set"><nav>${pages.map(([k, n]) => `<button data-page="${k}">${n}</button>`).join('')}</nav><div class="pg"></div></div>`;
       const pg = el.querySelector('.pg');
+      const drafts = new Map();
       let view, persona, aboutYou = '';
       const show = async next => {
-        view?.abort(); view = new AbortController();
-        const { signal } = view;
-        const direction = Math.sign(pages.findIndex(([key]) => key === next) - pages.findIndex(([key]) => key === page));
+        const changed = page !== next;
+        if (changed && (pg.dataset.editing || pg.querySelector('.connection-form'))) {
+          drafts.set(page, { view, node: pg.firstElementChild, editing: pg.dataset.editing, scroll: pg.scrollTop });
+        } else view?.abort();
+        delete pg.dataset.editing;
+        pg.scrollTop = 0;
         page = params.page = next;
         el.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false'));
+        const draft = drafts.get(page);
+        if (draft) {
+          drafts.delete(page);
+          view = draft.view;
+          if (draft.editing) pg.dataset.editing = draft.editing;
+          pg.replaceChildren(draft.node);
+          pg.scrollTop = draft.scroll;
+          return;
+        }
+        view = new AbortController();
+        const { signal } = view;
         pg.innerHTML = '<p class="from">正在读取…</p>';
         try {
           await views[page](signal);
-          if (!signal.aborted) turnPage(pg, direction);
-        } catch (error) { if (!signal.aborted) pg.innerHTML = `<p class="bad">${esc(error.message)}</p>`; }
+          if (!signal.aborted && changed) animate(pg, [{ opacity: .58 }, { opacity: 1 }]);
+        } catch (error) {
+          if (signal.aborted) return;
+          pg.innerHTML = '<div role="alert"></div><div><button class="b2" data-retry>重新读取</button></div>';
+          feedback(pg.firstElementChild, error.message, 'bad');
+          pg.querySelector('[data-retry]').onclick = () => show(page);
+        }
       };
       // A long text edited in place: the box fills the page, save and cancel stay at the bottom.
       const editor = (text, save) => {
         view?.abort();
         view = new AbortController();
         pg.innerHTML = `<div class="long-edit"><textarea data-long>${esc(text)}</textarea>
-          <div class="long-acts"><button class="b1" data-long-save>保存</button><button class="b2" data-long-cancel>取消</button><span data-note class="bad"></span></div></div>`;
+          <div class="long-acts"><button class="b1" data-long-save>保存</button><button class="b2" data-long-cancel>取消</button></div><div data-note role="status"></div></div>`;
         pg.querySelector('[data-long]').focus();
         pg.dataset.editing = save;
       };
@@ -76,7 +97,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           pg.innerHTML = `<div class="fld"><label>我的头像</label>
             <div class="avatar-row"><button class="avatar-pick" data-pick-avatar aria-label="更换头像"><span class="av you"></span><span class="avatar-tip">更换</span></button>
             ${hasAvatar() ? `<button class="ib" data-clear-avatar aria-label="恢复默认头像">${icon('undo')}</button>` : ''}</div>
-            <input type="file" accept="image/*" data-avatar-file hidden><p class="bad" data-note></p></div>
+            <input type="file" accept="image/*" data-avatar-file hidden><div data-note role="status"></div></div>
             <div class="activity-calendar"></div>
             <div class="fld"><div class="fld-head"><label>她记得的关于你</label>${aboutYou.trim() ? `<button class="ib" data-edit-about aria-label="编辑全部记忆">${icon('edit')}</button>` : ''}</div>
               ${lines.length ? `<ul class="memory-list">${lines.map(line => `<li><span>${esc(line.text)}</span><button class="ib danger" data-forget="${line.at}" aria-label="删除该条记忆">${icon('trash')}</button></li>`).join('')}</ul>`
@@ -95,7 +116,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
               <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div></div>
             <div class="settings-actions"><button class="b2" data-tour>${icon('book')}重新参观房间</button>
             <button class="b2" data-result-tour>${icon('book')}重新查看成果引导</button></div>
-            <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small>
+            <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small><div data-note role="status"></div>
             <div class="about"><b>Days with Miku</b><span>${esc(info.version)}</span>
               <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="ib" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
           pg.dataset.dir = info.dataDir;
@@ -118,10 +139,20 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           pg.querySelector('[data-tour-status]').hidden = false;
           return;
         }
-        if (t.dataset.page) return show(t.dataset.page);
+        if (t.dataset.page) return t.dataset.page !== page && show(t.dataset.page);
         // A reply that arrives after the user moved to another page must not pull them back.
-        const at = view, current = () => view === at && !at.signal.aborted;
-        const note = text => { const n = pg.querySelector('[data-note]'); if (n) n.textContent = text; };
+        const at = view, owner = page, targetPage = t.closest('.long-edit') ?? pg;
+        const current = () => !at.signal.aborted && (view === at || drafts.get(owner)?.view === at);
+        const saved = () => {
+          if (view === at) return show(owner);
+          drafts.delete(owner);
+          at.abort();
+        };
+        const note = (text, tone = 'bad') => {
+          const target = targetPage.querySelector('[data-note]');
+          if (target) feedback(target, text, tone);
+        };
+        if (t.matches('[data-own-time],[data-long-save],[data-folder],[data-open-data],[data-url],[data-pick-avatar],[data-forget]')) note('', '');
         try {
           if (t.dataset.ownTime) {
             const levels = pg.querySelectorAll('[data-own-time]');
@@ -142,8 +173,8 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
             finally { t.disabled = false; }
             if (current()) {
               persona.text = text;
-              if (draft.value === text) return show(page);
-              note('已保存提交的内容。草稿还有修改，可以继续保存。');
+              if (draft.value === text) return saved();
+              note('已保存提交的内容。草稿还有修改，可以继续保存。', 'ok');
             }
             return;
           }
@@ -169,9 +200,9 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
                 return;
               }
               aboutYou = latest.text;
-              if (!pg.querySelector('[data-latest]')) draft.insertAdjacentHTML('beforebegin',
+              if (!targetPage.querySelector('[data-latest]')) draft.insertAdjacentHTML('beforebegin',
                 '<label>最新内容（只读）</label><textarea data-latest readonly></textarea><label>你的草稿</label>');
-              pg.querySelector('[data-latest]').value = aboutYou;
+              targetPage.querySelector('[data-latest]').value = aboutYou;
               note('手记有更新。已保留草稿，请核对并修改后再保存。');
               draft.addEventListener('input', () => { t.disabled = false; }, { once: true });
               draft.focus();
@@ -179,7 +210,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
             }
             if (!current()) return;
             if (draft && draft.value !== text) { aboutYou = text; t.disabled = false; return; }
-            return show('me');
+            return saved();
           }
           if (t.hasAttribute('data-folder')) {
             t.disabled = true;
@@ -192,13 +223,17 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           if (t.dataset.url) return await desktop.shell.open(t.dataset.url);
         } catch (error) {
           if (!current()) return;
-          note(error.message); if (!pg.querySelector('[data-note]')) pg.insertAdjacentHTML('beforeend', `<p class="bad">${esc(error.message)}</p>`);
+          note(error.message);
         }
       };
       el.onchange = event => {
         if (event.target.matches('[data-avatar-file]')) {
           const file = event.target.files?.[0];
-          if (file) void setAvatar(file).then(() => show('me'), error => { pg.querySelector('[data-note]').textContent = '这张图片读不了：' + error.message; });
+          const { signal } = view;
+          event.target.value = '';
+          if (file) void setAvatar(file).then(() => { if (!signal.aborted) void show('me'); }, error => {
+            if (!signal.aborted) feedback(pg.querySelector('[data-note]'), '这张图片读不了：' + error.message, 'bad');
+          });
         }
       };
       el.oninput = event => {
@@ -215,7 +250,13 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
         if (page === 'me' && !pg.querySelector('[data-long]') && events.some(event => event.type === 'about-you')) void show('me');
       });
       void show(page);
-      return () => { view?.abort(); unsubscribe(); el.onclick = el.oninput = el.onchange = null; };
+      return () => {
+        view?.abort();
+        for (const draft of drafts.values()) draft.view.abort();
+        drafts.clear();
+        unsubscribe();
+        el.onclick = el.oninput = el.onchange = null;
+      };
     },
   };
 }

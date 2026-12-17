@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { loadConfig, type AppConfig } from '../src/config.js';
-import { bookPath, connectionKey, readBook, recordModelTest, saveConnection } from '../src/model-connections.js';
+import { bookPath, connectionKey, discoverDraft, readBook, recordModelTest, saveConnection } from '../src/model-connections.js';
 import { ConnectionChecks } from '../src/connection-checks.js';
 import { PiFactory, type ExecutionFactory } from '../src/harness/index.js';
 import { registerConnections } from '../src/harness/models.js';
@@ -137,6 +137,8 @@ test('native Qwen discovery enables only the selected new ID across tests, tool 
     }
     assert.equal(presets.get('openai')?.api, 'openai-responses');
     assert.equal(presets.get('anthropic')?.api, 'anthropic-messages');
+    for (const name of ['deepseek', 'moonshotai-cn', 'moonshotai']) assert.equal(presets.get(name)?.enumerable, true, name);
+    assert.equal(presets.get('minimax-cn')?.enumerable, false);
     await post('/connections/preset', { provider, apiKey: key });
     directoryStatus = 401;
     await assert.rejects(post('/connections/discover', { provider }), /401/);
@@ -540,6 +542,76 @@ test('discovery with a saved connection returns only IDs and does not write the 
       { ids: relayIds, models: relayIds.map(id => ({ id, contextWindow: 200000 })) });
     assert.equal(readFileSync(bookPath(config.dataDir), 'utf8'), saved);
   } finally { await app.close(); await relay.close(); tmp.cleanup(); }
+});
+
+test('directory pagination normalizes dates, IDs and limits without persisting or following invalid links', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state')), apiKey = 'fixture-directory-secret';
+  let calls = 0, mode = 'pages';
+  const relay = await listen((req, res) => {
+    calls++;
+    assert.equal(req.headers['x-api-key'], apiKey);
+    assert.equal(req.headers.authorization, undefined);
+    const url = new URL(req.url!, 'http://localhost');
+    assert.equal(url.pathname, '/prefix/v1/models');
+    if (mode === 'html') return void res.end(`<html>not JSON ${apiKey}</html>`);
+    if (mode === 'redirect') return void res.writeHead(302, { location: '/other' }).end();
+    if (mode === 'limited') return void res.writeHead(429).end(apiKey);
+    if (mode === 'invalid') return void res.end(JSON.stringify({ data: [null] }));
+    if (mode === 'loop') return void res.end(JSON.stringify({ data: [], next: req.url }));
+    if (mode === 'cross') return void res.end(JSON.stringify({ data: [], next: 'https://invalid.example/models' }));
+    if (mode === 'cursor') return void res.end(JSON.stringify({ data: [], has_more: true }));
+    if (mode === 'echo') return void res.end(JSON.stringify({ data: [{ id: apiKey }] }));
+    if (mode === 'error') return void res.end(JSON.stringify({ error: { message: apiKey }, data: [] }));
+    if (!url.search) return void res.end(JSON.stringify({ data: [{ id: ' first ', created: '1700000000' }], next_page: '2' }));
+    if (url.search === '?page=2') return void res.end(JSON.stringify({ data: [{ id: 'first' }], has_more: true, last_id: 'first' }));
+    assert.equal(url.search, '?after_id=first');
+    res.end(JSON.stringify({ data: [{ id: 'new', created_at: '2025-01-01T00:00:00Z', display_name: 'Test chat',
+      max_input_tokens: 16384, max_tokens: 32768 }] }));
+  });
+  const read = () => discoverDraft(config, { api: 'anthropic-messages', baseUrl: relay.url + '/prefix/v1/messages/', apiKey, includeMetadata: true });
+  try {
+    const result = await read();
+    assert.deepEqual(result.ids, ['first', 'new']);
+    assert.deepEqual(result.models?.map(model => model.created), [1700000000000, Date.UTC(2025, 0, 1)]);
+    assert.equal(result.models?.[1]?.name, 'Test chat');
+    assert.equal(result.models?.[1]?.maxTokens, 16384);
+    assert.equal(calls, 3);
+    for (const [kind, pattern] of Object.entries({ html: /JSON/, invalid: /有效的模型目录/, redirect: /重定向/, limited: /429.*频率/,
+      loop: /下一页/, cross: /下一页/, cursor: /游标/, echo: /有效的模型目录/, error: /有效的模型目录/ })) {
+      mode = kind;
+      const before: number = calls;
+      await assert.rejects(read(), error => {
+        assert.doesNotMatch(String(error), new RegExp(apiKey));
+        assert.match(String(error), pattern);
+        return true;
+      });
+      assert.equal(calls, before + 1, kind);
+    }
+    assert.equal(existsSync(bookPath(config.dataDir)), false);
+  } finally { await relay.close(); tmp.cleanup(); }
+});
+
+test('checked saves reject empty streams and keep diagnostics bounded and free of credentials', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state')), apiKey = 'fixture-private-candidate';
+  const relay = await listen((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end('data: [DONE]\n\n');
+  });
+  const draft: RelaySaveRequest = { api: 'openai-completions', baseUrl: relay.url, apiKey, models: ['candidate'], testModel: 'candidate', catalog: [] };
+  try {
+    await assert.rejects(saveConnection(config, draft, new PiSessionFactory(config)), /输出|响应|模型测试失败|stream/i);
+    const factory: ExecutionFactory = new ControlledFactory();
+    factory.testModel = async () => {
+      throw Object.assign(Error(`${apiKey} https://invalid.example/secret?query=private Authorization: Basic hidden\naccess_token=token-value\n${'x'.repeat(3000)}`), { httpStatus: 403 });
+    };
+    await assert.rejects(saveConnection(config, draft, factory), error => {
+      assert.match(String(error), /403.*权限/);
+      assert.doesNotMatch(String(error), /fixture-private|invalid.example|Basic|hidden|token-value/);
+      assert.ok(String(error).length < 1600);
+      return true;
+    });
+    assert.equal(existsSync(bookPath(config.dataDir)), false);
+  } finally { await relay.close(); tmp.cleanup(); }
 });
 
 test('relay capability fields resolve independently and every explicit model is usable with a key', async () => {

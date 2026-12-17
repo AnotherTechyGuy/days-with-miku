@@ -11,6 +11,7 @@ const longId = 'zz-fixture-long-model-' + 'catalog-name-'.repeat(10);
 
 export async function prepareProviderFixture(dir) {
   const calls = [];
+  let pagesReturned = 0;
   const relay = createServer(async (req, res) => {
     if (req.method === 'GET') {
       const url = new URL(req.url, 'http://127.0.0.1'), page = Number(url.searchParams.get('page') ?? 1);
@@ -22,9 +23,10 @@ export async function prepareProviderFixture(dir) {
       }
       if (secret === 'Bearer rejected-directory') { res.writeHead(401).end(); return; }
       const rows = Array.from({ length: 150 }, (_, i) => ({ id: 'fixture-list-' + String((page - 1) * 150 + i).padStart(3, '0') }));
+      if (page === 2 && ++pagesReturned >= 2) rows.push({ id: 'just-added' });
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(page === 1 ? { data: [{ id }, { id: second }, ...rows], next: '?page=2' }
-        : { data: [...rows, { id: longId, context_window: 128000 }] }));
+        : { data: [...rows, { id: longId, context_window: 128000, created: 1750000000, display_name: '最新测试模型' }] }));
       return;
     }
     if (req.method === 'HEAD') {
@@ -93,6 +95,20 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
   window.focus();
   page.focus();
   await wait(350);
+  const firstFrame = await read(`new Promise(resolve => requestAnimationFrame(() => {
+    const trigger = ${row}.querySelector('[data-provider-check]');
+    const panel = trigger.popoverTargetElement;
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      const box = panel.getBoundingClientRect(), anchor = trigger.getBoundingClientRect();
+      resolve({ left: box.left, top: box.top, right: box.right, anchorRight: anchor.right });
+    });
+    observer.observe(panel);
+    trigger.click();
+  }))`);
+  assert.ok(Math.abs(firstFrame.right - firstFrame.anchorRight) < 1 && firstFrame.top > 0,
+    '检测浮层首帧应对齐触发按钮：' + JSON.stringify(firstFrame));
+  await press('Escape');
   await focus(toggle);
   assert.equal(await read('document.activeElement.hasAttribute("data-provider-check")'), true);
   await press('Space');
@@ -117,6 +133,12 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
   const copied = await read('window.providerClipboard');
   assert.match(copied, /HTTP 401/);
   assert.ok(!copied.includes(key));
+  const changeTest = value => read(`(() => { const select = document.querySelector('.provider-check:popover-open select');
+    select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change')); })()`);
+  await changeTest(id);
+  assert.equal(await read(row + '.querySelector("[data-model-result]").textContent'), '');
+  await changeTest(second);
+  assert.match(await read(row + '.querySelector("[data-model-result]").textContent'), /模型调用失败/);
   await focus('.provider-check:popover-open [data-model]');
   await press('Escape');
   await until('!document.querySelector(".provider-check:popover-open")', 'Escape 收起浮层');
@@ -137,17 +159,49 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
     const input=document.querySelector('[data-secret]');
     input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
+  const preset = async () => (await apply('/desktop-providers')).native.find(entry => entry.id === provider);
+  const inherited = (await preset()).models.map(model => model.id);
+  assert.ok(inherited.includes(second));
+  await click(edit);
+  await click('[data-save-only]');
+  await until('!!' + row, '保存沿用完整目录的预设');
+  const unchanged = await preset();
+  assert.equal(unchanged.selected, undefined, '未修改模型选择时，不能把完整目录变成固定名单');
+  assert.deepEqual(unchanged.models.map(model => model.id), inherited);
   await click(edit);
   await setSecret('slow-directory');
   await click('[data-directory-fetch]');
   await setSecret('rejected-directory');
   await click('[data-directory-fetch]');
   await until('document.querySelector("[data-directory-status]").textContent.includes("401")', '目录鉴权错误');
+  assert.ok(await read(`document.querySelector('[data-directory-status]').classList.contains('bad')`));
+  await capture?.('providers-directory-failure-960');
   await setSecret('');
   await click('[data-directory-fetch]');
   await until('document.querySelectorAll(".model-directory-row").length>=303', '多页模型目录');
   await wait(1000);
   assert.doesNotMatch(await read("document.querySelector('.model-directory-list').textContent"), /stale-result/);
+  const firstId = `document.querySelector('${list} .model-directory-id').textContent`;
+  assert.equal(await read(firstId), longId);
+  const sort = value => read(`(() => {const order=document.querySelector('[data-directory-order]');
+    order.value=${JSON.stringify(value)};order.dispatchEvent(new Event('change'));})()`);
+  await sort('first');
+  assert.equal(await read(firstId), id);
+  await sort('last');
+  assert.equal(await read(firstId), longId);
+  await sort('new');
+  await read(`document.querySelector('[data-directory-order]').scrollIntoView({block:'center'})`);
+  await capture?.('providers-sort-960');
+  await click('[data-directory-new]');
+  assert.ok(await read(`[...document.querySelectorAll('${list} .model-directory-row')].every(row => row.querySelector('.new-model'))`));
+  await click('[data-directory-new]');
+  await read(`(() => {const input = document.querySelector('[data-model]'); input.value='最新测试模型';input.dispatchEvent(new Event('input'));})()`);
+  assert.equal(await read(`document.querySelector('${list}').children.length`), 1);
+  assert.equal(await read(firstId), longId);
+  await focus('[data-model]');
+  await press('Enter');
+  assert.equal(await read(`document.activeElement.matches('${list}')`), true, '搜索词不是模型 ID 时回车进入候选列表');
+  await click('[data-directory-clear]');
   await read(`document.querySelector('${list}').scrollIntoView({block:'center'})`);
   const rect = await read(`(() => {const r=document.querySelector('${list}').getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
   const outerBefore = await read("document.querySelector('.set .pg').scrollTop");
@@ -157,13 +211,59 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
   }
   await until(`(() => {const list=document.querySelector('${list}'); return list.scrollTop+list.clientHeight>=list.scrollHeight-2})()`, '鼠标滚轮滚到目录最后一项');
   assert.equal(await read("document.querySelector('.set .pg').scrollTop"), outerBefore);
-  await click(list + ' .model-directory-row:last-child');
-  assert.equal(await read(`document.querySelector('${list} .model-directory-row:last-child').getAttribute('aria-selected')`), 'true');
+  await focus(list);
+  await press('Home');
+  await press('Space');
+  assert.equal(await read(`document.querySelector('${list} .model-directory-row:first-child').getAttribute('aria-selected')`), 'true');
   await capture?.('providers-long-list-960');
   await click('[data-directory-copy]');
   assert.equal(await read('window.providerClipboard'), longId);
+  await click('[data-directory-fetch]');
+  await until(`${firstId} === 'just-added'`, '再次拉取时将未提供发布时间的新增模型置顶');
+  await click('[data-directory-new]');
+  assert.equal(await read(`document.querySelector('${list}').children.length`), 1);
   await click('[data-directory-selected]');
-  assert.equal(await read(`document.querySelector('${list}').children.length`), 2);
+  assert.equal(await read(`document.querySelector('${list}').children.length`), inherited.length + 1);
+  await click('[data-directory-toggle]');
+  await click('.advanced summary');
+  await read(`for (const select of document.querySelectorAll('[data-override-model],[data-test-model]')) {
+    select.value=${JSON.stringify(longId)};select.dispatchEvent(new Event('change'));
+  }`);
+  const fits = `['.set .pg','.connection-form','.advanced','.connection-submit','.model-ids'].every(selector => {
+    const area = document.querySelector(selector);return area.scrollWidth <= area.clientWidth + 1 && !area.scrollLeft;
+  })`;
+  assert.ok(await read(fits), '长模型名不能挤宽设置页');
+  page.setZoomFactor(1.25);
+  await wait(300);
+  assert.ok(await read(fits), '125% 缩放下长模型名不能挤宽设置页');
+  await focus('[data-test-model]');
+  await read(`document.querySelector('[data-test-model]').showPicker()`);
+  await until(`document.querySelector('[data-test-model]').matches(':open')`, '长模型名下拉框');
+  await wait(150);
+  await capture?.('providers-long-select-125');
+  await press('Escape');
+  assert.ok(await read(`!document.querySelector('select:open') && !document.querySelector('#ws').hidden && !document.querySelector('.connection-form').closest('[inert]')`), 'Escape 只关闭下拉框');
+  assert.ok(await read(fits));
+  await read(`document.querySelector('[data-context]').value='8K';document.querySelector('[data-max]').value='12K'`);
+  await click('[data-save-only]');
+  await until(`document.querySelector('[data-limit-error]')?.textContent.includes('最大输出')`, '高级参数提示');
+  assert.ok(await read(fits), '长错误不产生横向滚动');
+  await capture?.('providers-long-error-125');
+  assert.equal(await read(`document.querySelector('.connection-form [data-note]').textContent`), '');
+  assert.equal(await read(`document.querySelector('[data-max]').getAttribute('aria-invalid')`), 'true');
+  assert.equal(await read(`document.activeElement.id || document.activeElement.tagName`), 'settings-max-output');
+  await read(`document.querySelector('[data-max]').value='4K';document.querySelector('[data-max]').dispatchEvent(new Event('input'))`);
+  const beforeEnter = fixture.calls.length;
+  await press('Enter');
+  assert.ok(await read(`!document.querySelector('.connection-form').inert && !document.querySelector('.connection-form [data-note]').textContent`));
+  assert.equal(fixture.calls.length, beforeEnter, '修改参数回车不能触发模型测试');
+  await click('.connection-form [type=submit]');
+  await until(`document.querySelector('.connection-form [data-note].bad')?.textContent.includes('401')`, '草稿检测失败');
+  assert.equal(fixture.calls.at(-1).id, longId, '测试并保存调用明确选择的模型');
+  assert.ok(await read(fits));
+  assert.ok(!await read(`document.querySelector('.connection-form [data-note]').textContent.includes(${JSON.stringify(key)})`));
+  page.setZoomFactor(1);
+  await wait(300);
   await click('[data-cancel]');
   await until('!!' + row, '取消目录草稿');
   assert.ok(!(await apply('/desktop-providers')).native.find(p => p.id === provider).models.some(m => m.id === longId));
@@ -172,11 +272,32 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
   await until('document.querySelectorAll(".model-directory-row").length>=303', '重新打开目录');
   await focus(list);
   await press('End');
+  await press('Home');
   await press('Space');
+  await click('[data-directory-toggle]');
+  await click('[aria-label="移除已选模型 ' + second + '"]');
   await click('[data-save-only]');
   await until('!!' + row, '保存已选模型');
-  assert.deepEqual((await apply('/desktop-providers')).native.find(p => p.id === provider).models.map(m => m.id), [id, longId]);
+  const selected = [...inherited.filter(model => model !== second), longId];
+  assert.deepEqual((await preset()).selected, selected);
+  const combo = '[data-role=worker] .combo';
+  await click(combo + ' summary');
+  await until(`document.activeElement.matches('${combo} input')`, '搜索工作模型');
+  await read(`(() => {const search=document.activeElement;search.value='zz-fixture';search.dispatchEvent(new Event('input'))})()`);
+  await press('Down');
+  assert.equal(await read('document.activeElement.textContent'), longId);
+  await apply('/connections/preset', { provider, models: [...selected, 'zz-fixture-another'] });
+  await until(`document.querySelector('${combo}[open] .combo-list')?.textContent.includes('zz-fixture-another')`, '刷新打开中的模型列表');
+  assert.equal(await read(`document.querySelector('${combo} input').value`), 'zz-fixture');
+  assert.equal(await read('document.activeElement.textContent'), longId, '后台更新应保留键盘焦点');
+  assert.ok(await read(`['.set .pg','.combo[open] .combo-pop','.combo[open] .combo-list'].every(selector => {
+    const area = document.querySelector(selector);return area.scrollWidth <= area.clientWidth + 1 && !area.scrollLeft;
+  })`));
+  await capture?.('providers-search-960');
+  await press('Escape');
+  assert.ok(await read(`document.activeElement.matches('${combo} summary') && !document.querySelector('.combo[open]')`));
   const remove = selector + ' [data-provider-delete]';
+  await read(`document.querySelector(${JSON.stringify(remove)}).scrollIntoView({block:'center'})`);
   const trash = await read(`(() => {const r=document.querySelector(${JSON.stringify(remove)}).getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
   page.sendInputEvent({ type:'mouseMove', ...trash });
   await wait(220);

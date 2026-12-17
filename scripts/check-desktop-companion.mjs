@@ -324,6 +324,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         document.querySelector('[data-endpoint]').value=${JSON.stringify('http://127.0.0.1:' + relay.address().port + '/v1')};
         document.querySelector('[data-secret]').value='companion-check-fixture';
         document.querySelector('[data-model]').value='companion'`);
+      await click('[data-add-model]');
       await click('.connection-form [type=submit]');
       await until('!!document.querySelector("[data-provider-edit]")', '保存连接', 90_000);
       await click('[data-role=companion] summary');

@@ -122,11 +122,27 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await click('.advanced summary');
   assert.ok(await read(advancedAligned), '展开后高级按钮保持靠左');
   await shot('02-model-editor-1600');
+  await read(`${query('[data-context]')}.value='96K'; ${query('[data-model]')}.value='fixture-work'`);
   await tab('ext', '[data-res]');
   await shot('03-resources-1600');
   await tab('miku', '[data-edit-persona]');
   await shot('04-miku-1600');
-  await tab('me', '.activity-grid');
+  await click('[data-edit-persona]');
+  await read(`${query('[data-long]')}.value='未保存的档案'`);
+  await tab('me', '[data-edit-about]');
+  await click('[data-edit-about]');
+  await read(`${query('[data-long]')}.value='未保存的手记'`);
+  await tab('model', '[data-context]');
+  assert.equal(await read(query('[data-context]') + '.value'), '96K');
+  assert.equal(await read(query('[data-model]') + '.value'), 'fixture-work');
+  await click('[data-cancel]');
+  await tab('miku', '[data-long]');
+  assert.equal(await read(query('[data-long]') + '.value'), '未保存的档案');
+  await click('[data-long-cancel]');
+  await tab('me', '[data-long]');
+  assert.equal(await read(query('[data-long]') + '.value'), '未保存的手记');
+  await click('[data-long-cancel]');
+  await visible('.activity-grid');
   await checkButton('.activity-metric');
   assert.ok(await read(`getComputedStyle(document.querySelector('.activity-metric')).backgroundColor ===
     getComputedStyle(document.querySelector('.activity-modes')).backgroundColor`), '统计下拉按钮与分段控件使用相同底色');
@@ -165,6 +181,23 @@ export async function checkSettings(window, profile, folder, provider, capture) 
       continue;
     }
     assert.deepEqual(window.getContentSize(), [width, height]);
+    if (width === 960) {
+      try {
+        page.setZoomFactor(1.25);
+        for (const [name, selector] of [['model','[data-add-provider]'], ['ext','[data-res]'], ['miku','[data-edit-persona]'], ['me','.activity-grid'], ['general','[data-folder]']]) {
+          await tab(name, selector);
+          await wait(200);
+          assert.ok(await read(`['.set','.set nav','.set .pg'].every(selector => {
+            const area = document.querySelector(selector); return area.scrollWidth <= area.clientWidth + 1 && !area.scrollLeft;
+          })`), name + '：最小窗口 125% 缩放不横移');
+          if (name === 'model') {
+            await click('[data-add-provider]');
+            await visible('[data-native=qwen-token-plan-cn]');
+            await shot('settings-providers-125');
+          }
+        }
+      } finally { page.setZoomFactor(zoom); await wait(250); }
+    }
     const pathFits = `Array.from(document.querySelectorAll('.settings-path')).every(row => {
       const input = row.firstElementChild.getBoundingClientRect(), button = row.lastElementChild.getBoundingClientRect();
       return Math.abs(input.height - button.height) < 1 && input.right < button.left && button.right <= row.getBoundingClientRect().right + 1;

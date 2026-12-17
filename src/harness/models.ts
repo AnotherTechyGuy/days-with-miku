@@ -13,7 +13,8 @@ const agrees = (candidates: PiModel[]) => {
 };
 
 const enumerablePresets = new Set([
-  'openai', 'anthropic', 'qwen-token-plan', 'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn',
+  'openai', 'anthropic', 'deepseek', 'moonshotai-cn', 'moonshotai',
+  'qwen-token-plan', 'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn',
 ]);
 
 export function presetDirectory(runtime: ModelRuntime, id: string): ModelPreset['directory'] {

@@ -9,6 +9,7 @@ import { configuredModel, PiAccounts, PiFactory, PiResources, type ExecutionFact
 import { WorkService } from './work/index.js';
 import { deleteConnection, desktopProviders, discoverDraft, providerAuthChanged, requireActiveModel, saveConnection, visibleConnections, savePresetKey } from './model-connections.js';
 import { ConnectionChecks } from './connection-checks.js';
+import { connectionError } from './connection-errors.js';
 import { Pomodoro } from './pomodoro.js';
 import { Activity } from './activity.js';
 import type { AboutYou, ConnectionInfo, ConnectionRemoval, DesktopModelRequest, DiscoverRequest, IntroductionResult, ModelCheck, NetworkCheck, PresetSaveRequest, RelaySaveRequest, SkillsOverview, SkillsSettings, TypingReceipt } from './protocol.js';
@@ -305,7 +306,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         const reply = async (pending: Promise<ModelCheck | NetworkCheck>) => {
           const result = await pending;
           if ('ok' in result && input.detailed !== true) {
-            if (!result.ok) throw Error(result.detail ?? result.message);
+            if (!result.ok) throw connectionError(result);
             return json(response, 200, { ok: true });
           }
           return json(response, 200, result);

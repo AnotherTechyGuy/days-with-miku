@@ -132,7 +132,15 @@ export async function checkDesktopWrite(window, profile, capture) {
       await read(`document.querySelector('[data-name]').value='Local write check';
         document.querySelector('[data-endpoint]').value=${JSON.stringify(base)};
         document.querySelector('[data-secret]').value='write-check-fixture';
-        document.querySelector('[data-model]').value=${JSON.stringify(ids)}`);
+        document.querySelector('[data-model]').value='wri'`);
+      for (const action of ['[data-save-only]', '.connection-form [type=submit]']) {
+        await click(action);
+        assert.ok(await read("document.querySelector('[data-directory-required]')?.checkVisibility()"), '没有选中模型时不能直接保存搜索词');
+        assert.equal(await read("document.querySelectorAll('.model-id').length"), 0);
+      }
+      await read(`document.querySelector('[data-model]').value=${JSON.stringify(ids)}`);
+      await click('[data-add-model]');
+      assert.equal(await read("document.querySelector('[data-directory-required]').hidden"), true);
       return saveService();
     };
     const old = await addService('writer spare');

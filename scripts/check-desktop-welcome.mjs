@@ -292,13 +292,13 @@ export async function checkWelcome(window, capture) {
   await click('#connect');
   const chooser = 'document.querySelector("#connection[open] .provider-chooser")';
   await until('!!' + chooser);
-  assert.equal(await read(chooser + '.querySelectorAll(":scope > .provider-choices [data-native]").length'), 8);
+  assert.deepEqual(await read(`[...${chooser}.querySelectorAll('[data-native]')].filter(button => button.checkVisibility()).map(button => button.dataset.native)`),
+    ['deepseek','moonshotai-cn','qwen-token-plan-cn','qwen-token-plan-individual-cn','zai-coding-cn','minimax-cn','xiaomi','xiaomi-token-plan-cn']);
   assert.equal(await read(chooser + '.querySelectorAll("[data-relay]").length'), 2);
   assert.ok(await read('document.querySelector("#connection [data-back]").hidden'));
   await wait(300); await capture('connection');
   await click('#connection summary');
-  assert.ok(await read(chooser + '.querySelector("details[open] [data-native]").checkVisibility()'));
-  await click('#connection summary');
+  assert.ok(await read(chooser + '.querySelector("details[open] [data-native=openai]").checkVisibility()'));
   await click('#connection [data-native=openai]');
   assert.ok(await read('document.querySelector("#connection .model-directory-row")'));
   assert.equal(await read('document.querySelectorAll("#connection [role=option][aria-selected=true]").length'), 0);
@@ -415,6 +415,7 @@ export async function checkWelcome(window, capture) {
     await click('[data-open=settings]');
     await until('!!document.querySelector("#ws [data-add-provider]")');
     await click('#ws [data-add-provider]');
+    await click('#ws .more-providers summary');
     await click('#ws [data-native=openai]');
     await until('!!document.querySelector("#ws [data-secret]")');
     assert.deepEqual(await formMetrics(), initialForm, '设置与首次连接的字号和控件高度应一致');

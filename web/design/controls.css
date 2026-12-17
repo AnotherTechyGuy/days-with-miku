@@ -190,19 +190,21 @@ body:is(.away,.ui-hidden,:has(#tour[open])) .control-tip{display:none}
 @supports (appearance:base-select){
   select,select::picker(select){appearance:base-select}
   select{display:flex;align-items:center;justify-content:space-between;cursor:pointer}
-  select::picker(select){margin-block:var(--space-1);min-width:anchor-size(width);max-width:90vw;font:inherit}
-  select option{cursor:pointer}
+  select::picker(select){margin-block:var(--space-1);width:anchor-size(width);max-width:calc(100vw - 2rem);font:inherit;overscroll-behavior:contain;scrollbar-gutter:stable}
+  select option{cursor:pointer;white-space:normal;min-width:0}
+  select>button,select selectedcontent{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
   select option:focus-visible{outline-offset:-2px}
   select option::checkmark{order:1;margin-left:auto;color:var(--teal-ink)}
   select::picker-icon{content:"";flex:none}
 }
-.combo summary{list-style:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.combo summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
+.combo summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .combo summary::-webkit-details-marker{display:none}
 .combo summary::after,select::picker-icon{
   content:"";width:.4em;height:.4em;border:solid currentColor;border-width:0 .1em .1em 0;
   transform:rotate(45deg);margin:0 .2em .18em .65em;
 }
-.combo summary::after{float:right;margin-top:.25em}
+.combo summary::after{flex:none}
 .combo[open] summary,select:open{border-color:var(--teal-ink)}
 .combo-list button{justify-content:space-between}
 .combo-list button span{flex:none;font-size:var(--text-meta);color:var(--paper-mid)}
