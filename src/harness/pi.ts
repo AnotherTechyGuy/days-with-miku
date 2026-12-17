@@ -683,6 +683,7 @@ export class PiSessionFactory implements ExecutionFactory {
     let customOutput: string[] = [];
     let exhaustedReview = '';
     let reviewInputTokens = 0, iterations = 0, skillManaged = false;
+    const writes = new Map<string, string>();
     const skillReads = new Map<string, string>();
     const sharedSkills = resolve(agentDir, 'miku-skills');
     const trackSkillCommand = (input: string) => {
@@ -754,6 +755,9 @@ export class PiSessionFactory implements ExecutionFactory {
               skillReads.set(event.toolCallId, path);
             }
           }
+          if (isMain && ['write', 'edit'].includes(event.toolName) && typeof event.args?.path === 'string') {
+            writes.set(event.toolCallId, native.resolveToolPath(event.args.path, options.cwd));
+          }
           const ownPath = options.ownTime && ['read', 'write', 'edit'].includes(event.toolName) && typeof event.args?.path === 'string'
             ? native.resolveToolPath(event.args.path, options.cwd) : undefined;
           emit({ type: 'tool-start', name: event.toolName,
@@ -764,7 +768,9 @@ export class PiSessionFactory implements ExecutionFactory {
           skillReads.delete(event.toolCallId);
           if (skillPath && !event.isError && event.durationMs !== undefined) emit({ type: 'skill-used', path: skillPath });
           const text = toolText(event.result);
-          emit({ type: 'tool-end', name: event.toolName, text, isError: event.isError, ...(options.ownTime && { callId: event.toolCallId }) });
+          const writtenPath = writes.get(event.toolCallId);
+          writes.delete(event.toolCallId);
+          emit({ type: 'tool-end', name: event.toolName, text, ...(!event.isError && writtenPath && { writtenPath }), isError: event.isError, ...(options.ownTime && { callId: event.toolCallId }) });
           if (event.isError) notice(`${event.toolName}：${text}`, 'error');
         }
       } else if (event.type === 'tool_execution_update') {

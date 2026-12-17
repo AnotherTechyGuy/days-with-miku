@@ -75,6 +75,11 @@ export async function checkDesktopWrite(window, profile, capture) {
     } else if (last?.role === 'user' && user.includes(second) && tools.includes('edit')) {
       result = tool('edit', { path: 'write-check.txt', edits: [{ oldText: 'first', newText: 'second' }] });
     }
+    if (last?.role === 'user' && user.includes('PLAN_LINK_CHECK')) {
+      result = tool('write', { path: join(cwd, 'PLAN.md'), content: '# 方案落盘验收' });
+    } else if (last?.role === 'tool' && user.includes('PLAN.md')) {
+      result = '方案写好了：[方案草案](write-project/PLAN.md)';
+    }
     answer(res, result, ++sequence);
   });
   await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
@@ -218,6 +223,15 @@ export async function checkDesktopWrite(window, profile, capture) {
     writeFileSync(join(dir, 'companion-workspace', 'cards', 'review.md'), '# 文件说明\n\n更新后的正文');
     await click(card);
     await until(() => read("document.querySelector('#ws .doc')?.innerText.includes('更新后的正文')"), 'card opens latest version');
+    await click('#ws [data-nav=close]');
+    await send('PLAN_LINK_CHECK');
+    await until(() => read("!!document.querySelector('#stream a[data-href$=\"PLAN.md\"]')"), '链接纠正');
+    const link = '#stream a[data-href$="PLAN.md"]';
+    assert.equal(realpathSync(await read(`document.querySelector('${link}').dataset.href`)), join(cwd, 'PLAN.md'));
+    await click(link);
+    await until(() => read("document.querySelector('#ws .doc')?.innerText.includes('方案落盘验收')"), '项目方案可从气泡打开');
+    await until(() => read("getComputedStyle(document.querySelector('#ws')).opacity==='1' && mikuCheck.scene().camera.arrived"), '方案面板淡入完成');
+    await capture('corrected-plan');
     await click('#ws [data-nav=close]');
     await send(first);
     await until(() => existsSync(file) && readFileSync(file, 'utf8') === 'first', 'first written to disk');

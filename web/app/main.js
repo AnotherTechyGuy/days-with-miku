@@ -30,9 +30,16 @@ const desktop = window.miku;
 const api = (path, body) => desktop.request(path, body);
 const $ = id => document.getElementById(id);
 const store = createStore(updateRunPreview);
+desktop.app.onMaintenance(active => {
+  const overlay = $('maintenance');
+  if (active && !overlay.open) overlay.showModal();
+  if (!active) overlay.close();
+});
 applyAvatar();
 installTooltips();
 let userSendAt = 0, pendingSkills = false;
+let audioState = { muted: false, background: !document.hasFocus() }, audioChanged;
+desktop.app.onAudio(state => { audioState = state; audioChanged?.(state); });
 let visibility = { mode: 'visible', long: false }, roomChanged;
 desktop.onRoomVisibility(next => {
   visibility = next;
@@ -61,6 +68,8 @@ async function start() {
   const { startupVoice, next: nextGreeting } = opening.action === 'startup-greeting'
     ? startupGreeting(localStorage.getItem('miku-introduced')) : { startupVoice: null, next: null };
   const sounds = createSounds({ startupVoice, volume: () => music?.volume() ?? 0 });
+  audioChanged = sounds.audioState;
+  audioChanged(audioState);
   const chat = createChat({
     store, api, desktop, currentAction,
     onExpand: (open, manual) => tour?.chat(open, manual),
@@ -85,7 +94,7 @@ async function start() {
   const models = modelSettings({ store, api, onAvailability: ready => chat.setEnabled(ready, '', !ready) });
   $('connect').onclick = () => connectModel($('connection'), {api, desktop, models});
   chat.setEnabled(false, '正在读取模型设置…');
-  music = createMusic({ desktop, api, onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
+  music = createMusic({ desktop, api, sounds, blockSwitch: () => blockDistraction(true), onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
   // The desk speaker in the room follows the music.
   setInterval(() => {
     if (!stage || paused) return;
@@ -100,8 +109,28 @@ async function start() {
     active: () => focus?.kind === 'work' && !focus.paused,
     subscribe(listener) { activityListeners.add(listener); return () => activityListeners.delete(listener); },
   };
-  let focusPhase;
-  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, onState: state => {
+  let focusPhase, hintUntil = 0;
+  function remind(player, text) {
+    const hint = $('focus-hint');
+    const box = player ? $('music').getBoundingClientRect() : stage?.crtRect();
+    if (!box) return;
+    hint.classList.toggle('by-player', player);
+    hint.textContent = text;
+    const x = box.left + box.width / 2;
+    hint.style.left = Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, x - hint.offsetWidth / 2)) + 'px';
+    hint.style.top = Math.max(8, player ? box.bottom + 12 : box.top - hint.offsetHeight - 12) + 'px';
+    hint.classList.add('on');
+    setTimeout(() => hint.classList.remove('on'), 2000);
+  }
+  function blockDistraction(player = false) {
+    if (!activityFocus.active()) return false;
+    if (Date.now() >= hintUntil) {
+      hintUntil = Date.now() + 3000;
+      remind(player, '诶，说好一起专注的。');
+    }
+    return true;
+  }
+  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: state => {
     const phase = state?.phase;
     focus = phase ? { kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
     idle(activityFocus.active());
@@ -110,13 +139,18 @@ async function start() {
       focusPhase = key;
       for (const listener of activityListeners) listener();
     }
+    if (activityFocus.active() && choosingMusic) {
+      crt.parkGame();
+      leaveCrt();
+      remind(false, '休息结束啦，我们继续吧。');
+    }
     crt?.update({ focus });
     if (paused) direct();
   } });
   let panelShown = false;
   const nav = createPanel({
     // Sample once. Reclining with the handheld puts her much farther to the right.
-    enterLead: () => (stage?.head()?.x > innerWidth * .78 ? 650 : 320),
+    enterDuration: () => (stage?.head()?.x > innerWidth * .78 ? 520 : 400),
     panels: {
       diary: diaryPanel({ api, store, focus: activityFocus }),
       tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate, onPlayback: music.duck,
@@ -124,7 +158,7 @@ async function start() {
       card: cardPanel({desktop,chat}),
       localFile: localFilePanel({desktop,chat,onPlayback:music.duck}),
       skills: skillsPanel({ api, store }), skill: skillPanel({ api, store, onChanged: refreshSkills, onOpenTask: openSourceTask }),
-      settings: settingsPanel({ api, desktop, music, models, store, focus: activityFocus, showTour: () => {
+      settings: settingsPanel({ api, desktop, music, models, store, resolution: value => stage?.setResolution(value), focus: activityFocus, showTour: () => {
         nav.close(); chat.collapse(); tour?.replay();
       } }), resource: resourcePanel({ api, desktop, store }), resourceAdd: resourceAddPanel({ api, desktop }),
     },
@@ -224,7 +258,7 @@ async function start() {
   // ---- shots ----
   let shot = 'main', choosingMusic = false;
   function openCrt(tab = 'radio', gameId) {
-    if (!crt) return;
+    if (!crt || blockDistraction()) return;
     choosingMusic = true;
     nav.close();
     crt.show(tab, gameId);
@@ -252,6 +286,8 @@ async function start() {
 
   // ---- pointer on the room: the CRT opens radio and games; in the CRT shot tabs, songs and games ----
   function select(target) {
+    if (blockDistraction()) return;
+    if (target.playlist) return void music.switchPlaylist(target.playlist).catch(error => chat.system(error.message));
     if (target.key) { crt.key(target.key, true); crt.key(target.key, false); return; }
     sounds.play('click');
     if (target.tab) { crt.show(target.tab); if (target.tab === 'games') void refreshBoard(); }
@@ -270,7 +306,7 @@ async function start() {
   const typingTarget = event => event.target.closest?.('input, textarea, select, [contenteditable]');
   document.addEventListener('keyup', event => crt?.key(event.code, false), true);
   document.addEventListener('keydown', event => {
-    if (!crt || shot !== 'crt' || typingTarget(event) || document.querySelector('dialog[open], :popover-open, .cm.open') ||
+    if (!crt || activityFocus.active() || shot !== 'crt' || typingTarget(event) || document.querySelector('dialog[open], :popover-open, .cm.open') ||
         nav.current() || document.body.classList.contains('ui-hidden')) return;
     if (!crt.playing()) {
       if (document.querySelector('.focus-panel:not([hidden])') || event.altKey || event.ctrlKey || event.metaKey ||
@@ -419,10 +455,11 @@ async function start() {
 
   // Handles for the desktop check script (scripts/check-desktop-companion.mjs) only.
   window.mikuCheck = {
-    openCrt, leaveCrt, playGame: id => crt?.play(games.find(game => game.id === id)),
+    openCrt, leaveCrt, playGame: id => !activityFocus.active() && crt?.play(games.find(game => game.id === id)),
     playing: () => !!crt?.playing(), gameState: () => crt?.gameState(), crtHit: (x,y) => crt?.hit(x,y),
     music: music.state,
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
+    audioGain: () => sounds.output.gain.value,
     frames: () => stage?.renderer.info.render.frame,
     syncLighting: () => stage.syncLighting(),
     textures: () => stage.renderer.info.memory.textures,
@@ -465,14 +502,15 @@ async function start() {
         // Apply its enabled cue at that instant without re-entering it at now.
         onCameraCue: shot => paused ? stage.shot(shot) : direct(),
       });
-      crt = createCrtScreen(stage, { onScore: submitScore, volume: () => music.volume() });
+      stage.setResolution((await desktop.prefs.get()).resolution ?? 'auto');
+      crt = createCrtScreen(stage, { output: sounds.output, onScore: submitScore, volume: () => music.volume() });
       crt.update({ ...music.state(), focus, games: boardRows() });
       tour = createTours(stage, () => !nav.current() && shot === 'main' && !chat.expanded() &&
         !chat.busy() && !store.companionRun() && !chat.revealing() && visibility.mode === 'visible');
       void refreshBoard();
       direct();
       curtain.opening(stage, finishOpening);
-      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, select });
+      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, select, focusing: activityFocus.active });
       loading.hidden = true;
       roomChanged(visibility);
       localStorage.setItem('miku-opening-day', opening.day);

@@ -27,10 +27,10 @@ function renderUpdate(root, { phase, version, percent }) {
     : phase === 'ready' ? '<button class="b2" data-maintain="install">重启并更新</button>'
     : ['checking', 'downloading'].includes(phase) ? '' : action('check', '检查更新');
   root.innerHTML = `<small role="status" class="${phase === 'error' ? 'bad' : ''}">${esc(status[phase])}</small>
-    <div class="settings-actions">${buttons}<button class="b2" data-url="https://github.com/freezinlove/days-with-miku/releases/latest">更新说明</button></div>`;
+    <div class="settings-actions">${buttons}</div>`;
 }
 
-export function settingsPanel({ api, desktop, music, models, store, focus, showTour }) {
+export function settingsPanel({ api, desktop, music, models, store, focus, resolution, showTour }) {
   return {
     render(el, params, nav) {
       let page = pages.some(([key]) => key === params.page) ? params.page : 'model';
@@ -119,27 +119,39 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           activityCalendar(pg.querySelector('.activity-calendar'), { api, focus, signal });
         },
         async general(signal) {
-          const info = await desktop.app.info();
+          const [info, prefs] = await Promise.all([desktop.app.info(), desktop.prefs.get()]);
           if (signal.aborted) return;
           const volume = Math.round(music.volume() * 100);
-          pg.innerHTML = `<div class="settings-actions display-mode"><span>显示模式</span>
+          pg.innerHTML = `<section class="general-section"><b>显示</b><div class="settings-actions display-mode"><span>显示模式</span>
               <div class="seg" role="group" aria-label="显示模式"><button data-screen="window">窗口</button><button data-screen="full">全屏</button></div>
               <small>F11</small></div>
-            <label class="rng"><span>音乐</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
-            <div class="fld"><div class="help-label"><label for="settings-music-folder">音乐文件夹</label>${helpIcon('音乐文件夹说明')}</div>
-              <div class="row settings-path"><input id="settings-music-folder" readonly><button class="ib" data-folder aria-label="更换音乐文件夹">${icon('folder')}</button></div>
-              <small data-music-error class="warn" role="status" hidden></small></div>
+            <div class="settings-actions display-mode"><span>渲染分辨率</span>
+              <div class="seg" role="group" aria-label="渲染分辨率"><button data-resolution="auto">自动</button><button data-resolution="1080p">1080p</button><button data-resolution="2k">2K</button></div>
+              ${helpIcon('渲染分辨率说明', '按窗口实际像素渲染。自动在接近 2K 时提高上限。1080p 和 2K 分别以 1920×1080 和 2560×1440 为上限。')}</div></section>
+            <section class="general-section"><b>声音</b>
+            <label class="rng"><span>音量</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
+            <label class="sw"><div><b>失去焦点时静音</b><span>最小化或隐藏到托盘时也静音，保留番茄钟提醒</span></div>
+              <input type="checkbox" role="switch" class="toggle" data-mute-away ${music.muteAway() ? 'checked' : ''}></label></section>
+            <section class="general-section"><div class="general-line"><b>歌单</b>${helpIcon('音乐文件夹说明')}
+              <button class="text-action" data-folder>${icon('plus')} 添加歌单</button></div>
+              <div data-playlists></div>
+              <small data-music-error class="warn" role="status" hidden></small></section>
+            <section class="general-section"><b>数据</b>
             <div class="fld"><div class="help-label"><label for="settings-data-folder">数据位置</label>${helpIcon('数据位置说明', '对话、记忆、月笔记和任务记录都存放在这里。')}</div>
               <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div>
               <div class="settings-actions"><button class="b2" data-maintain="backup">备份数据</button>
                 ${info.canMove ? '<button class="b2" data-maintain="move">迁移数据</button>' : '<small>位置由 MIKU_HOME 指定</small>'}</div></div>
-            <div class="settings-actions"><button class="b2" data-tour>${icon('book')}重新参观房间</button>
-            <button class="b2" data-result-tour>${icon('book')}重新查看成果引导</button></div>
-            <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small><div data-note role="status"></div>
-            <div class="about"><b>Days with Miku</b><span>${esc(info.version)}</span>
-              ${info.update ? '<div class="fld" data-release></div>' : ''}
-              <button class="b2" data-maintain="exit">退出并关闭后台</button>
-              <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="ib" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
+            <div data-note role="status"></div></section>
+            <section class="general-section"><b>使用引导</b>
+              <button class="general-link" data-tour>房间引导<span>重新查看 ${icon('back')}</span></button>
+              <button class="general-link" data-result-tour>成果引导<span>重新查看 ${icon('back')}</span></button>
+              <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small></section>
+            <section class="general-section"><div class="general-line"><b>Days with Miku</b><small>${esc(info.version)}</small></div>
+              ${info.update ? '<div class="general-line" data-release></div>' : ''}
+              <button class="general-link" data-url="https://github.com/freezinlove/days-with-miku/releases/latest">更新说明${icon('ext')}</button>
+              <button class="general-link" data-url="https://github.com/freezinlove/days-with-miku">源代码${icon('ext')}</button></section>`;
+          for (const b of pg.querySelectorAll('[data-resolution]'))
+            b.setAttribute('aria-pressed', String(b.dataset.resolution === (prefs.resolution ?? 'auto')));
           pg.dataset.dir = info.dataDir;
           const modes = pg.querySelectorAll('[data-screen]');
           const displayMode = active => modes.forEach(button =>
@@ -152,13 +164,34 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
             const stop = desktop.app.onUpdate(update => renderUpdate(root, update));
             signal.addEventListener('abort', stop, { once: true });
           }
-          const path = pg.querySelector('#settings-music-folder'), help = pg.querySelector('[aria-label="音乐文件夹说明"]');
+          const list = pg.querySelector('[data-playlists]'), help = pg.querySelector('[aria-label="音乐文件夹说明"]');
           const error = pg.querySelector('[data-music-error]');
-          const unsubscribe = music.subscribe(({ tracks, folder, unavailable }) => {
-            path.value = folder;
-            help.dataset.help = `当前歌单共有 ${tracks.length} 首歌曲。CRT 上的歌单来自音乐文件夹。`;
+          let last;
+          const unsubscribe = music.subscribe(({ tracks, playlists, folder, unavailable }) => {
+            help.dataset.help = `一个文件夹对应一份歌单，在 CRT 上切换。当前歌单共有 ${tracks.length} 首歌曲。移除歌单不会删除文件。`;
             error.hidden = !unavailable;
-            error.textContent = unavailable ? '暂时无法读取音乐文件夹，已保留原歌单。恢复访问后会自动更新，也可以更换文件夹。' : '';
+            error.textContent = unavailable ? '歌单暂时无法读取。恢复访问后会自动更新。' : '';
+            const key = JSON.stringify([folder, playlists]);
+            if (key !== last) {
+              last = key;
+              list.innerHTML = playlists.map(p => `<div class="album" data-album="${esc(p.folder)}">
+                <div class="general-line"><span title="${esc(p.folder)}" class="album-title" aria-current="${p.folder === folder}">${esc(p.name)}</span>
+                <small></small>${p.bundled ? `<button class="ib" data-album-open aria-label="打开内置歌单文件夹">${icon('folder')}</button>` :
+                  `<button class="ib" data-album-menu aria-expanded="false" aria-label="管理 ${esc(p.name)}">•••</button>`}</div>
+                <div class="settings-actions" hidden><button class="text-action" data-album-open>打开文件夹</button>
+                <button class="text-action" data-rename>重命名</button><button class="text-action" data-remove-album>移除歌单</button></div>
+              </div>`).join('');
+              void desktop.music.counts().then(counts => {
+                if (signal.aborted || key !== last) return;
+                for (const row of list.children) {
+                  if (row.dataset.album === folder) continue;
+                  const count = counts.find(p => p.folder === row.dataset.album)?.count;
+                  row.querySelector('small').textContent = count == null ? '离线' : count + ' 首';
+                }
+              });
+            }
+            const active = list.querySelector('[aria-current=true]');
+            if (active) active.nextElementSibling.textContent = unavailable ? '离线' : tracks.length + ' 首';
           });
           signal.addEventListener('abort', unsubscribe, { once: true });
         },
@@ -186,6 +219,46 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
         };
         if (t.matches('[data-own-time],[data-long-save],[data-folder],[data-open-data],[data-url],[data-pick-avatar],[data-forget]')) note('', '');
         try {
+          if (t.dataset.resolution) {
+            await desktop.prefs.set({ resolution: t.dataset.resolution });
+            resolution(t.dataset.resolution);
+            for (const b of pg.querySelectorAll('[data-resolution]')) b.setAttribute('aria-pressed', String(b === t));
+            return;
+          }
+          const album = t.closest('[data-album]');
+          if (album) {
+            const folder = album.dataset.album;
+            const menu = album.lastElementChild;
+            if (t.hasAttribute('data-album-menu')) {
+              menu.hidden = !menu.hidden;
+              t.setAttribute('aria-expanded', String(!menu.hidden));
+            } else if (t.hasAttribute('data-album-open')) await desktop.shell.open(folder);
+            else if (t.hasAttribute('data-rename')) {
+              const input = document.createElement('input');
+              input.className = 'album-name';
+              input.setAttribute('aria-label','歌单名称');
+              input.value = album.querySelector('.album-title').textContent;
+              t.before(input);
+              t.hidden = true;
+              const close = () => { input.remove(); t.hidden = false; };
+              input.onkeydown = e => {
+                if (e.isComposing) return;
+                if (e.key === 'Escape') { e.stopPropagation(); input.onblur = null; close(); t.focus(); }
+                if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+              };
+              input.onblur = () => {
+                close();
+                if (input.value.trim() && input.value !== album.querySelector('.album-title').textContent)
+                  void desktop.music.edit('rename', folder, input.value).catch(error => note(error.message));
+              };
+              input.focus(); input.select();
+            } else if (t.hasAttribute('data-remove-album')) {
+              if (focus.active() && music.state().folder === folder) return note('专注结束后再移除当前歌单。');
+              await desktop.music.edit('remove', folder);
+              pg.querySelector('[data-folder]').focus();
+            }
+            return;
+          }
           if (t.dataset.screen) {
             if (t.getAttribute('aria-pressed') !== 'true') await desktop.app.setFullScreen(t.dataset.screen === 'full');
             return;
@@ -198,7 +271,9 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
             try {
               note('', '');
               if (maintenance) {
+                if (maintenance === 'backup') note('正在准备备份…', '');
                 const result = await desktop.app.maintain(maintenance);
+                if (current() && !result) note('', '');
                 if (result && current()) note(result, 'ok');
               } else await desktop.app.update(t.dataset.update);
             } finally { t.disabled = false; }
@@ -277,6 +352,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
         }
       };
       el.onchange = event => {
+        if (event.target.matches('[data-mute-away]')) music.setMuteAway(event.target.checked);
         if (event.target.matches('[data-avatar-file]')) {
           const file = event.target.files?.[0];
           const { signal } = view;

@@ -75,21 +75,21 @@ export async function closeDesktop(window, dataDir, pomodoro, presence) {
   });
   let reply = await stop(false);
   if (reply.busy) {
-    const answer = await dialog.showMessageBox(window, { type: 'warning', message: '还有任务或后台操作正在进行',
-      detail: '退出将中断正在运行的任务，排队消息不会自动执行，共用此后台的终端也会断开。要继续工作，请取消并最小化窗口。',
-      buttons: ['取消', '停止全部并退出'], defaultId: 0, cancelId: 0 });
+    const answer = await dialog.showMessageBox(window.isVisible() && !window.isMinimized() ? window : null, { type: 'warning', message: '还有任务或后台操作正在进行',
+      detail: '退出将中断正在运行的任务，排队消息不会自动执行，共用此后台的终端也会断开。要继续工作，请选择继续后台运行。',
+      buttons: ['继续后台运行', '停止全部并退出'], defaultId: 0, cancelId: 0 });
     if (answer.response !== 1) return false;
     reply = await stop(true);
   }
   if (!reply.accepted) throw Error('后台尚未确认退出。');
+  await waitForExit(dataDir, pid);
   pomodoro.close();
   presence.close();
-  await waitForExit(dataDir, pid);
   return true;
 }
 
-export async function maintain(window, action, dataDir, updates, restart, prepareExit) {
-  if (!['move', 'backup', 'exit', 'install'].includes(action)) throw Error('无效操作');
+export async function maintain(window, action, dataDir, updates, restart, prepareExit, pause) {
+  if (!['move', 'backup', 'install'].includes(action)) throw Error('无效操作');
   if (action === 'move' && process.env.MIKU_HOME !== undefined) throw Error('当前由 MIKU_HOME 指定数据位置，不能直接迁移。');
   if (updates?.get().phase === 'downloading') throw Error('正在下载更新，请稍后重试。');
   const move = action === 'move', backup = action === 'backup';
@@ -99,15 +99,19 @@ export async function maintain(window, action, dataDir, updates, restart, prepar
     if (choice.canceled) return;
     target = join(choice.filePaths[0], move ? 'Miku-Home' : 'Miku-Backup-' + Date.now());
   }
-  const label = { move: '迁移并重启', backup: '备份数据', exit: '退出并关闭后台', install: '重启并更新' }[action];
+  const label = { move: '迁移并重启', backup: '备份数据', install: '重启并更新' }[action];
   const detail = target ? '将创建 ' + target + '。副本包含个人记录和凭据，请勿分享。原目录会保留。'
     : '不会强行中断正在进行的任务。';
   const answer = await dialog.showMessageBox(window, { type: 'question', message: label + '？',
     detail: detail + '\n操作需要停止本机后台。' + (backup ? '完成后会重新启动后台。' : '请先保存草稿。'),
     buttons: ['取消', label], defaultId: 0, cancelId: 0 });
   if (answer.response !== 1) return;
-  let stopped = false;
-  const stop = async () => { await stopWhenIdle(dataDir); stopped = true; };
+  let stopped = false, copied = false;
+  const stop = async () => {
+    await pause();
+    await stopWhenIdle(dataDir);
+    stopped = true;
+  };
   try {
     if (action === 'install') {
       if (!updates) throw Error('当前版本不支持自动更新。');
@@ -117,13 +121,25 @@ export async function maintain(window, action, dataDir, updates, restart, prepar
       return;
     }
     await stop();
-    if (target) await transfer(action, dataDir, target);
+    if (target) {
+      await transfer(action, dataDir, target);
+      copied = true;
+    }
     if (backup) return '已备份到 ' + target;
-    if (move) app.relaunch();
+    if (move) {
+      await dialog.showMessageBox(window, { message: '数据已迁移，即将重启', detail: '新目录：' + target + '\n原目录仍保留在 ' + dataDir + '，请确认数据完整后再自行清理。' });
+      app.relaunch();
+    }
     prepareExit();
     stopped = false;
     app.quit();
   } finally {
-    if (stopped) await restart();
+    if (stopped) {
+      try {
+        if (!await restart()) throw Error();
+      } catch {
+        throw Error((backup && copied ? '已备份到 ' + target + '。' : '数据操作未完成。') + '后台未能恢复，请重新启动应用。');
+      }
+    }
   }
 }

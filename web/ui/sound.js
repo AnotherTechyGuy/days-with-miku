@@ -5,7 +5,40 @@ const voice = { startup: .6, welcome: .6 * .81 };
 export function createSounds({ volume, startupVoice }) {
   const ctx = new AudioContext();
   const master = ctx.createGain();
-  master.connect(ctx.destination);
+  // The room, music and games share a fade. Timer alerts bypass automatic muting.
+  const output = ctx.createGain();
+  output.connect(ctx.destination);
+  master.connect(output);
+  let manualMute = false, autoMute = false, background = false, timer;
+  function fade() {
+    clearTimeout(timer);
+    const silent = manualMute || autoMute && background;
+    const apply = () => {
+      const now = ctx.currentTime;
+      output.gain.cancelAndHoldAtTime(now);
+      output.gain.linearRampToValueAtTime(silent ? 0 : 1, now + (silent ? .45 : .65));
+    };
+    if (silent && !manualMute) timer = setTimeout(apply, 150);
+    else apply();
+  }
+  function chime(kind) {
+    if (manualMute) return;
+    const notes = kind === 'complete' ? ['on', 'receive', 'on'] :
+      kind === 'work' ? ['receive', 'on'] : ['on', 'receive'];
+    void ctx.resume();
+    const level = ctx.createGain();
+    level.gain.value = 1.55;
+    level.connect(ctx.destination);
+    notes.forEach((key, i) => {
+      const sample = samples.get(key);
+      if (!sample) return;
+      const source = ctx.createBufferSource();
+      source.buffer = sample.buffer;
+      source.playbackRate.value = kind === 'work' ? .85 + .2*i : kind === 'complete' ? .8 + .15*i : 1 - .22*i;
+      source.connect(level);
+      source.start(ctx.currentTime + .12 + i * .23);
+    });
+  }
   const samples = new Map();
   for (const [group, levels] of [['ui', ui], ['voice', voice]]) {
     for (const [name, gain] of Object.entries(levels)) {
@@ -28,12 +61,13 @@ export function createSounds({ volume, startupVoice }) {
   let speaking;
   const hidden = () => document.hidden || document.body.classList.contains('away');
   function syncVolume() {
-    if (hidden()) speaking?.stop();
-    master.gain.value = hidden() ? 0 : Math.min(1, volume() * 1.6);
+    master.gain.value = Math.min(1, volume() * 1.6);
   }
   document.addEventListener('visibilitychange', syncVolume);
   return {
-    syncVolume,
+    syncVolume, output, chime,
+    audioState(state) { manualMute = state.muted; background = state.background; fade(); },
+    autoMute(value) { autoMute = value; fade(); },
     play(name) {
       const sample = samples.get(name);
       if (!sample || hidden() || !volume()) return;

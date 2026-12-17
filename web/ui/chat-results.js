@@ -18,6 +18,23 @@ export function deliveryContext(store,run) {
       cwd:normalize(store.state.sessions.get(task.sessionId)?.cwd || '').replace(/\/$/,''),
       attrs:`data-task="${esc(id)}" data-run="${esc(runId || '')}"` }];
   });
+  // Only repair relative references backed by this turn. Never guess from a basename
+  // when the user supplied a different parent directory.
+  const candidates = [...(run?.writtenFiles || []), ...deliveries.flatMap(d =>
+    d.files.map(file => d.cwd + '/' + file))].map(normalize);
+  function resolveFile(relative, fallback) {
+    const path = normalize(relative);
+    if (!path || /^(?:\/|[a-z][\w+.-]*:|#)/i.test(path) || path.split('/').includes('..')) return fallback;
+    const matches = new Map();
+    for (const file of candidates) {
+      const windows = /^(?:[a-z]:|\/\/)/i.test(file);
+      if (samePath(file, normalize(fallback), windows)) return fallback;
+      if (samePath(file.slice(-path.length - 1), '/' + path, windows)) {
+        matches.set(windows ? file.toLowerCase() : file, file);
+      }
+    }
+    return matches.size === 1 ? [...matches.values()][0] : fallback;
+  }
   const deliveryFile = href => {
     let path = normalize(href);
     try { path = normalize(decodeURIComponent(href)); } catch { /* Literal filename. */ }
@@ -39,7 +56,7 @@ export function deliveryContext(store,run) {
     if (match) return `<button class="delivery" ${match.attrs}>${esc(label || fileName(match.file))}</button>`;
   } : undefined;
   return {
-    renderFile, deliveryFile,
+    renderFile, deliveryFile, resolveFile,
     /** The first image a reported task produced, for a card's preview. */
     image() {
       for (const {task,reported,files} of deliveries) {

@@ -52,6 +52,7 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   const visible = selector => until(`!!${query(selector)}?.checkVisibility()`);
   const tab = async (name, selector) => { await click(`[data-page=${name}]`); await visible(selector); };
   async function move(selector) {
+    if (selector !== '#settings-help-tip:popover-open') await read(`${query(selector)}.scrollIntoView({block:'nearest'})`);
     const rect = await read(`${query(selector)}.getBoundingClientRect().toJSON()`);
     const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
     await read(`window.settingsFixturePointer = document.elementFromPoint(${x}, ${y})?.outerHTML.slice(0, 160)`);
@@ -300,6 +301,24 @@ export async function checkSettings(window, profile, folder, provider, capture) 
     assert.ok(await read(`fixturePlayer.currentTime >= ${before}`));
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [alternate] });
     await click('[data-folder]');
+    await until('mikuCheck.music().playlists.length === 3');
+    assert.equal(await read('mikuCheck.music().folder'), folder, '添加不打断当前歌单');
+    const added = '[data-album]:last-child';
+    await click(added + ' [data-album-menu]');
+    await click(added + ' [data-rename]');
+    await read("document.querySelector('.album-name').value='另一份歌单';document.querySelector('.album-name').blur()");
+    await until('mikuCheck.music().playlists.at(-1).name === "另一份歌单"');
+    await read("document.querySelector('[data-playlists]').scrollIntoView({block:'center'})");
+    await shot('settings-playlists');
+    await click('#ws [data-nav=close]');
+    await read("mikuCheck.openCrt()");
+    await until("mikuCheck.shot()==='crt' && mikuCheck.scene().camera.arrived");
+    await shot('crt-playlists');
+    press('PageDown');
+    await until(`mikuCheck.music().folder === ${JSON.stringify(alternate)}`);
+    await read('mikuCheck.leaveCrt()');
+    await click('[data-open=settings]');
+    await tab('general', '[data-folder]');
     await count(1);
     assert.equal(await read('mikuCheck.music().folder'), alternate);
   } finally { dialog.showOpenDialog = choose; }
@@ -311,9 +330,15 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await count(0);
   assert.ok(await read('mikuCheck.music().index === -1 && !mikuCheck.music().playing && document.getElementById("music").hidden'));
   await read('window.stopMusicFixture()');
+  await click('[data-album]:last-child [data-album-menu]');
+  await click('[data-album]:last-child [data-remove-album]');
+  await until('mikuCheck.music().playlists.length===2 && mikuCheck.music().folder === mikuCheck.music().playlists[0].folder');
+  await writeFile(join(alternate, 'folder-retained.txt'), 'still writable');
+  await read("document.querySelector('[data-result-tour]').scrollIntoView({block:'center'})");
+  await shot('settings-about');
 
   const notifications = new EventEmitter();
-  const builtIn = musicDirectory(folder, () => notifications.emit('change'));
+  const builtIn = musicDirectory(() => notifications.emit('change'));
   try {
     await writeFile(join(folder, 'playlist.m3u8'), `${file(5)}\n${file(3)}\n`);
     assert.deepEqual((await builtIn.list(folder)).files.slice(0, 2), [file(5), file(3)]);

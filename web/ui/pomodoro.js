@@ -16,7 +16,7 @@ export const clock = ms => {
   return padded(Math.floor(seconds / 60)) + ':' + padded(seconds % 60);
 };
 
-export function createPomodoro({ desktop, onState }) {
+export function createPomodoro({ desktop, onState, previewSound }) {
   const root = document.getElementById('pomodoro');
   root.innerHTML = `
     <form id="focus-clock">
@@ -138,6 +138,7 @@ export function createPomodoro({ desktop, onState }) {
     if (!state?.phase && field('work').validity.valid) dial.textContent = clock(field('work').valueAsNumber*60000);
   };
   form.onchange = event => {
+    if (event.target.name === 'sound' && event.target.checked) previewSound();
     if (['work', 'rest'].includes(event.target.name) && event.target.validity.valid) event.target.value = padded(event.target.valueAsNumber);
     summary();
     if (initialized && form.checkValidity()) {

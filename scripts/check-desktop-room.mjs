@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { app, dialog } from 'electron';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { request } from '../dist/client.js';
+
+export async function checkRoom(window, profile, capture) {
+  const page = window.webContents;
+  const read = js => page.executeJavaScript(js);
+  const click = selector => read(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  async function until(js, ms = 15000) {
+    const end = Date.now() + ms;
+    while (!await read(js)) {
+      if (Date.now() > end) throw Error('等待超时 ' + js + ' ' + await read('JSON.stringify(mikuCheck.scene()).slice(0,400)'));
+      await wait(70);
+    }
+  }
+  window.show();
+  window.focus();
+  window.setContentSize(1280,720);
+  if (await read('document.querySelector("#chat").classList.contains("closed")')) await click('#chat-open');
+  const touch = async () => {
+    const {x,y} = await read('mikuCheck.head()');
+    for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({
+      type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+    });
+  };
+  await until('mikuCheck.scene().ready && mikuCheck.scene().camera.arrived && ["phone-reading","seated-idle","typing","handheld-play"].includes(mikuCheck.scene().action)', 30000);
+  await touch();
+  await until('!!document.querySelector(".touch-sparkle svg")');
+  assert.ok(await read('document.body.classList.contains("chat-full")'));
+  await wait(170);
+  await capture('touch-stars');
+  await until('!mikuCheck.scene().touching');
+  await touch();
+  await until('!document.body.classList.contains("chat-full")', 1400);
+  assert.equal(await read('mikuCheck.scene().touching'), false);
+  await click('#chat-open');
+  await wait(650);
+  await read(`(() => {
+    const stream = document.querySelector('#stream');
+    for (let i = 0; i < 32; i++) stream.append(stream.querySelector('.m').cloneNode(true));
+    stream.scrollTop = 65;
+    stream.dispatchEvent(new Event('scroll'));
+  })()`);
+  await until('!document.querySelector("#chat-latest").hidden');
+  assert.ok(await read(`(() => {
+    const stream = document.querySelector('#stream');
+    return getComputedStyle(stream).maskImage.includes('100%') &&
+      Math.abs(stream.getBoundingClientRect().bottom - document.querySelector('#comp').getBoundingClientRect().top) < 2;
+  })()`));
+  await capture('chat-bottom');
+  await click('#chat-latest');
+  assert.ok(await read('!getComputedStyle(document.querySelector("#stream")).maskImage.includes("100%")'));
+  await click('[data-open=settings]');
+  const transition = await read(`(() => {
+    const animation = document.querySelector('#ws').getAnimations().find(a => a.effect.getKeyframes().some(f => f.opacity === '0'));
+    if (!animation) return null;
+    const timing = animation.effect.getTiming();
+    return {duration:timing.duration, easing:timing.easing, steps:animation.effect.getKeyframes().length};
+  })()`);
+  if (!await read('matchMedia("(prefers-reduced-motion: reduce)").matches')) {
+    assert.ok([400,520].includes(transition?.duration));
+    assert.notEqual(transition.easing, 'linear');
+    assert.equal(transition.steps, 2);
+  }
+  await click('[data-page=general]');
+  await until('!!document.querySelector("[data-resolution]")');
+  assert.equal(await read('document.querySelector("[data-volume]").value'), '50');
+  assert.equal(await read('!!document.querySelector("[data-maintain=exit]")'), false);
+  const width = 'document.querySelector("#stage canvas").width';
+  window.setContentSize(2560,1440);
+  await until(width + '===2560');
+  await click('[data-resolution="1080p"]');
+  await until(width + '===1920');
+  await click('[data-resolution="2k"]');
+  await until(width + '===2560');
+  window.setContentSize(1280,720);
+  await until(width + '===1280');
+  await click('[data-mute-away]');
+  await read(`(() => {
+    window.alertSounds = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      window.alertSounds.push({ rate:this.playbackRate.value, time: args[0] });
+      return start.apply(this, args);
+    };
+  })()`);
+  await read("document.querySelector('#input').value='保留草稿'");
+  await until('mikuCheck.audioGain()===1');
+  window.minimize();
+  await until('mikuCheck.audioGain()>0 && mikuCheck.audioGain()<1', 2000);
+  await until('mikuCheck.audioGain()===0', 2000);
+  window.restore();
+  window.focus();
+  await until('mikuCheck.audioGain()>0 && mikuCheck.audioGain()<1', 2000);
+  await until('mikuCheck.audioGain()===1', 2000);
+  window.close();
+  await wait(1100);
+  assert.equal(window.isVisible(), false);
+  assert.equal(await read('mikuCheck.audioGain()'), 0);
+  await read("window.alertSounds = []; void 0");
+  page.send('pomodoro:chime', 'rest');
+  await wait(850);
+  const notes = await read("window.alertSounds");
+  assert.equal(notes.length, 2);
+  assert.ok(notes[0].rate > notes[1].rate && notes[1].time > notes[0].time);
+  const count = await read('mikuCheck.frames()');
+  await wait(350);
+  assert.equal(await read('mikuCheck.frames()'), count);
+  app.emit('second-instance');
+  await until('mikuCheck.audioGain()===1 && mikuCheck.frames()>' + count);
+  assert.equal(await read('document.querySelector("#input").value'), '保留草稿');
+  assert.equal(await read('document.querySelector("[data-volume]").value'), '50');
+  const home = process.env.MIKU_HOME;
+  const before = (await request(home, '/health')).pid;
+  const previous = [dialog.showOpenDialog,dialog.showMessageBox];
+  dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[profile] });
+  dialog.showMessageBox = async () => ({response:1});
+  try {
+    await read(`window.clockErrors = []; void miku.pomodoro.onState(s => {if(s.error) clockErrors.push(s.error)})`);
+    const message = await read("miku.app.maintain('backup')");
+    assert.match(message, /^已备份到 /);
+    assert.ok(existsSync(join(message.slice('已备份到 '.length),'work.sqlite')));
+    assert.notEqual((await request(home, '/health')).pid, before);
+    await wait(1500);
+    assert.deepEqual(await read('clockErrors'), []);
+    assert.equal(await read("document.querySelector('#maintenance').open"), false);
+    assert.equal((await read("miku.pomodoro.command('status')")).error, undefined);
+  } finally { [dialog.showOpenDialog,dialog.showMessageBox] = previous; }
+  console.log('轻触、渐隐、渲染分辨率、音量、托盘和停服备份通过');
+}

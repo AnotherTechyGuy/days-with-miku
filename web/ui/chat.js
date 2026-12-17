@@ -74,14 +74,15 @@ export function resolveHere(target, cwd) {
 }
 
 // Links in her messages are chips: local files open in the panel, web links show their domain.
-function linkPath(href, cwd) {
+function linkPath(href, cwd, resolveFile) {
   try { href = decodeURIComponent(href); } catch { /* Literal filename. */ }
-  return resolveHere(href, cwd);
+  const target = resolveHere(href, cwd);
+  return resolveFile ? resolveFile(href, target) : target;
 }
 
-function chipLinks(renderFile, cwd) {
+function chipLinks(renderFile, cwd, resolveFile) {
   return (label, rawHref, embed) => {
-    const target = linkPath(rawHref, cwd);
+    const target = linkPath(rawHref, cwd, resolveFile);
     // Reported files are matched by absolute path, so a link relative to her directory finds them too.
     const delivered = renderFile?.(label, target, embed);
     if (delivered !== undefined || embed === undefined || embed) return delivered;
@@ -161,13 +162,13 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
   function herReply(list, key, text, done, run, at, history, documents) {
     const ctx = run ? deliveryContext(store, run) : {};
     const cwd = store.state.sessions.get(store.state.companionId)?.cwd;
-    const md = source => bareUrls(markdown(source, chipLinks(ctx.renderFile, cwd)));
+    const md = source => bareUrls(markdown(source, chipLinks(ctx.renderFile, cwd, ctx.resolveFile)));
     const { parts: all, pending } = segments(text, done);
     const parts = all.slice(0, reveal(key, all, history, run));
     const more = parts.length < all.length;
     const bodies = parts.map(part => {
       if (!part.href) return part.kind === 'sticker' ? '' : md(part.text);
-      const path = linkPath(part.href, cwd);
+      const path = linkPath(part.href, cwd, ctx.resolveFile);
       const match = ctx.deliveryFile?.(path) || ctx.deliveryFile?.(part.href);
       return match?.attrs || `data-href="${esc(path)}"`;
     });
@@ -180,7 +181,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
       if (part.href) {
         // A draft link can arrive before the write tool. Wait for the turn to finish.
         if (!documents) return;
-        const target = linkPath(part.href, cwd);
+        const target = linkPath(part.href, cwd, ctx.resolveFile);
         const id = target.replaceAll('\\', '/').toLowerCase();
         if (documents.has(id)) return;
         documents.add(id);

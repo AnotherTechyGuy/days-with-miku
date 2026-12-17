@@ -45,7 +45,7 @@ export type HarnessEvent =
   /** The model moved from text to a tool call, so the text written so far is complete. */
   | { type: 'text-end' }
   | { type: 'tool-start'; name: string; detail?: string; callId?: string }
-  | { type: 'tool-update' | 'tool-end'; name: string; text?: string; isError?: boolean; callId?: string }
+  | { type: 'tool-update' | 'tool-end'; name: string; text?: string; isError?: boolean; writtenPath?: string; callId?: string }
   | { type: 'status'; text: string }
   | { type: 'interaction'; interaction: Interaction }
   | { type: 'interaction-end'; id: string }

@@ -113,10 +113,15 @@ test('main chat can edit outside its cwd, protects linked notes and keeps outrea
     assert.ok(names(f.requests[0]!).includes('bash'));
     assert.ok(names(f.requests[0]!).includes('work_delegate'));
     assert.ok(names(f.requests[0]!).includes('web_search'));
-    const mainOptions = { ...options, rolePrompt: 'fixture role', appendPrompt: 'fixture persona', ref: legacy.ref };
+    const writes = new Set<string>();
+    const mainOptions = { ...options, rolePrompt: 'fixture role', appendPrompt: 'fixture persona', ref: legacy.ref,
+      onEvent(event: HarnessEvent) {
+        if (event.type === 'tool-end' && event.writtenPath) writes.add(event.writtenPath);
+      } };
     const main = await factory.open(mainOptions);
     const first = f.requests.length;
     await main.run('MAIN_GUARD');
+    assert.deepEqual(writes, new Set([join(outside, 'out.md'), join(cwd, 'plans', 'notes.md')]));
     await main.run('/reload');
     await main.run('AFTER_RELOAD');
     await (await factory.open({ ...mainOptions, speakingFirst: true })).run('SPEAK_FIRST');

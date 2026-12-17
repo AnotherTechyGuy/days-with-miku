@@ -122,11 +122,37 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
     assert.equal(await a.read(dimmed), false, '第一次点击就暂停');
     await a.click('[data-focus=resume]');
     await a.until("document.querySelector('[data-focus=pause]')?.checkVisibility()");
+    const song = await a.read('mikuCheck.music().index');
+    await a.click('#music [data-m=next]');
+    await a.until("document.querySelector('#focus-hint.on')?.textContent==='诶，说好一起专注的。'");
+    assert.equal(await a.read('mikuCheck.music().index'), song);
+    await a.read('mikuCheck.openCrt()');
+    await wait(400);
+    assert.equal(await a.read('mikuCheck.shot()'), 'main');
+    await a.until("document.querySelector('#focus-hint').checkVisibility({visibilityProperty:true,opacityProperty:true})");
+    await shot('focus-reminder');
+    await wait(2900);
+    const crt = await a.read(`(() => {
+      for(let y=480;y<715;y+=16) for(let x=300;x<510;x+=16)
+        if (mikuCheck.crtHit(x,y)) return {x,y};
+    })()`);
+    assert.ok(crt);
+    for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({type,...crt,button:'left',clickCount:1});
+    await a.until("document.querySelector('#focus-hint.on:not(.by-player)')?.checkVisibility({visibilityProperty:true,opacityProperty:true})");
+    await wait(250);
+    assert.equal(await a.read('mikuCheck.shot()'), 'main');
+    await shot('focus-crt-reminder');
+    await a.click('[data-focus=pause]');
+    await a.until("document.querySelector('[data-focus=resume]')?.checkVisibility()");
     await a.read('mikuCheck.openCrt()');
     await a.until("document.body.dataset.shot==='crt'");
     assert.equal(await a.read(dimmed), false);
-    await a.read('mikuCheck.leaveCrt()');
+    await a.until('mikuCheck.scene().camera.arrived');
+    await a.read("mikuCheck.playGame('leek-loop')");
+    await a.until('mikuCheck.playing()');
+    await a.click('[data-focus=resume]');
     await a.until("document.body.dataset.shot==='main'");
+    assert.equal(await a.read('mikuCheck.playing()'), false);
     assert.equal(await a.read(dimmed), false);
   }
   // She types through the focus phase even with nothing of her own running.
@@ -172,6 +198,14 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
   await a.until("document.querySelector('.focus-stage').textContent.includes('短休息') && !document.querySelector('#focus-clock').inert");
   assert.equal((await status()).phase.kind,'rest');
   assert.equal(await a.read("document.body.hasAttribute('data-focus-idle')"), false);
+  if (!realInput) {
+    await dismiss();
+    await a.read('mikuCheck.openCrt()');
+    await a.until('mikuCheck.playing() && mikuCheck.scene().camera.arrived');
+    await a.read('mikuCheck.leaveCrt()');
+    await a.until("document.body.dataset.shot==='main'");
+    await a.click('.focus-dial');
+  }
   await a.click('[data-focus=end]');
   await a.until(idle);
   assert.equal((await status()).phase, undefined);

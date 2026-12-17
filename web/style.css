@@ -50,7 +50,8 @@ body.ui-hidden #ui>*{pointer-events:none}
 /* ---------- chat ---------- */
 .chat{position:absolute;left:2.2rem;bottom:2.2rem;top:5rem;width:34rem;display:flex;flex-direction:column;gap:var(--space-6);transition:width var(--duration-normal) var(--ease-out)}
 body.panel-open .chat:not(.closed){width:28rem}
-.stream{flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--space-6);overflow-y:auto;scrollbar-width:none;padding-top:3rem;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem);mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem)}
+.stream{margin-bottom:calc(0px - var(--space-6));padding-bottom:var(--space-6);flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--space-6);overflow-y:auto;scrollbar-width:none;padding-top:3rem;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem);mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem)}
+.chat:has(#chat-latest:not([hidden])) .stream{mask-image:linear-gradient(transparent,#000 3.5rem,#000 calc(100% - 1.4rem),transparent)}
 .stream::-webkit-scrollbar{display:none}
 .stream>:first-child{margin-top:auto}
 /* Collapsed conversation: her avatar, an unread count and a one-line peek */
@@ -293,7 +294,24 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
 .display-mode small{font:var(--text-meta) var(--f-mono);color:var(--paper-faint)}
 .set .fld .settings-path{gap:var(--space-3)}
 .settings-path .ib{width:var(--control-min);height:var(--control-min)}
-.set .about .sw>div{min-width:0;overflow-wrap:anywhere}
+.general-section{display:grid;gap:var(--space-4);flex:none;min-width:0}
+.general-section+.general-section{border-top:1px solid var(--paper-line);padding-top:var(--space-6)}
+.general-section b{font-weight:var(--weight-medium);color:var(--paper-ink)}
+.general-section :is(small,.text-action){font-size:var(--text-label)}
+.general-section small{color:var(--paper-mid)}
+.general-section .sw{padding:0;border:0;font-size:var(--text-label)}
+.general-line,.general-link,.general-link span,.text-action{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.general-line>:last-child,.general-link>:last-child{margin-left:auto}
+.general-line[data-release]{flex-wrap:wrap}
+.general-link,.text-action{font-size:var(--text-label);color:var(--paper-mid);padding:var(--space-2) var(--space-3);border-radius:var(--radius-control)}
+.general-link{width:100%;padding-block:var(--space-3);background:var(--paper-selected)}
+.general-link:hover,.text-action:hover{background:var(--paper-line)}
+.general-link span,.text-action,.album-title[aria-current=true]{color:var(--teal-ink)}
+.general-section .i{width:1em;height:1em}
+.album-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-label)}
+.album-name{min-width:0;width:12em;max-width:100%}
+[data-album-menu]{letter-spacing:.05em;font-family:var(--f-mono)}
+.album .settings-actions{gap:var(--space-1)}
 .set [data-music-error]{color:var(--rose)}
 .set [data-note]:empty{display:none}
 .setting-expand{list-style:none;width:fit-content}
@@ -340,18 +358,18 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
 .memory-list li:hover [data-forget]:enabled,.memory-list [data-forget]:focus-visible{opacity:1}
 .model-id .ib>.i{width:var(--icon-sm);height:var(--icon-sm)}
 
-.about{margin-top:auto;padding-top:var(--space-8);display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-4);border-top:1px solid var(--paper-line)}
-.about>b{font-weight:var(--weight-medium);color:var(--paper-ink)}
-.about>span{font-size:var(--text-label);color:var(--paper-faint)}
-.about .sw{flex-basis:100%;border-top:0;padding-bottom:0}
-.about [data-release]{flex-basis:100%;margin-block:var(--space-3)}
-.about [data-release] small:empty{display:none}
+[data-release] small:empty{display:none}
 .rng{display:grid;grid-template-columns:auto minmax(0,1fr) 3ch;align-items:center;gap:var(--space-6);font-size:var(--text-label)}
 
 .rng span{color:var(--paper-faint);text-align:right;font-size:var(--text-label)}
 .rng span:first-child{text-align:left;color:inherit}
 
 /* scene hint and return */
+#maintenance{color:var(--paper-ink);background:var(--paper);border:0;border-radius:var(--radius-panel);padding:var(--space-8);box-shadow:var(--shadow-popover)}
+#maintenance::backdrop{background:rgba(8,11,20,.32)}
+.touch-sparkle{position:fixed;left:0;top:0;pointer-events:none;z-index:3}
+.touch-sparkle span{position:absolute;translate:-50% -50%;filter:drop-shadow(0 0 4px currentColor)}
+.touch-sparkle svg{display:block;width:100%}
 .room-hint{
   position:fixed;z-index:5;pointer-events:none;display:flex;align-items:center;gap:var(--space-3);
   width:max-content;white-space:nowrap;font-size:var(--text-chat);line-height:var(--leading-ui);
@@ -366,7 +384,7 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
     right var(--duration-normal) var(--ease-out),top var(--duration-normal) var(--ease-out)
 }
 #hint .i{color:var(--teal-ink)}
-#hint::after{
+#hint::after,#focus-hint:not(.by-player)::after{
   content:"";position:absolute;left:50%;top:100%;width:.76em;height:.76em;
   background:inherit;border-radius:0 0 .22em 0;transform:translate(-50%,-65%) rotate(45deg)
 }

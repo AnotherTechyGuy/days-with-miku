@@ -2,7 +2,7 @@
 
 ## 界面
 
-七个 WAV 来自 [Nintendo Switch 系统音效整理](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)，原音效归 Nintendo 所有。运行时只调节播放音量。
+七个 WAV 来自 [Nintendo Switch 系统音效整理](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)，原音效归 Nintendo 所有。番茄钟用现有的 `on.wav` 与 `receive.wav` 组合播放，休息时两声下行，开始下一轮时两声上行，整组完成时三声上行。播放前短暂降低音乐音量。
 
 | 文件 | 原始名称 |
 | --- | --- |

@@ -1,6 +1,6 @@
 // Windows shell. Owns the window, starts or joins the user's backend, and relays the
 // product protocol to the page. The page never sees the backend token.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Tray, Notification, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { constants, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { releaseUpdates } from './updates.js';
 import { closePreview, openPreview, resultOpenPath, servePreview } from './preview.js';
 import { desktopPomodoro } from './pomodoro.js';
 import { desktopPresence } from './presence.js';
-import { isMusicFile, musicDirectory } from './music-folder.js';
+import { isMusicFile, musicDirectory, playlists } from './music-folder.js';
 import { events, request, sendRoomAction, sendTyping } from '../dist/client.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -22,12 +22,55 @@ app.setName('Days with Miku');
 // overriding the page's visibility (including full occlusion on Windows).
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (!app.requestSingleInstanceLock()) app.exit(0);
-app.on('second-instance', () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  if (mainWindow.isVisible()) mainWindow.focus();
-  // A window still loading will show itself at ready-to-show.
-});
+app.on('second-instance', showWindow);
+let tray, trayMuted = false;
+function showWindow() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || exiting) return;
+  if (win.webContents.isCrashed()) win.reload();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function reportAudio() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || win.webContents.isCrashed()) return;
+  win.webContents.send('app:audio', { muted: trayMuted,
+    background: !win.isFocused() || win.isMinimized() || !win.isVisible() });
+}
+
+function setupTray(icon) {
+  if (process.platform !== 'win32') return;
+  try {
+    tray = new Tray(icon);
+    tray.setToolTip(app.getName());
+    tray.on('click', showWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '打开 Days with Miku', click: showWindow },
+      { label: '静音', type: 'checkbox', click: item => { trayMuted = item.checked; reportAudio(); } },
+      { type: 'separator' },
+      { label: '退出', click: requestExit },
+    ]));
+  } catch (error) {
+    tray?.destroy();
+    tray = undefined;
+    console.warn('系统托盘不可用，关窗将安全退出', error.message);
+  }
+}
+
+async function requestExit() {
+  if (maintaining || exiting || !mainWindow) return;
+  maintaining = true;
+  try {
+    if (!await closeDesktop(mainWindow, config.dataDir, pomodoro, presence)) return;
+    exiting = true;
+    mainWindow?.destroy();
+  } catch (error) {
+    dialog.showErrorBox('未能确认后台退出', error.message);
+  } finally { maintaining = false; }
+}
+
 let config, updates, maintaining = false, exiting = false;
 const prefsPath = () => join(app.getPath('userData'), 'desktop.json');
 const desktopUrl = 'miku://app/web/index.html';
@@ -47,7 +90,8 @@ let playableFolder;
 function musicChanged() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('music:changed');
 }
-const music = musicDirectory(bundledMusic, musicChanged);
+const music = musicDirectory(musicChanged);
+const albums = () => playlists(prefs(), bundledMusic);
 
 // A terminal may already have started a backend for this profile.
 async function ensureBackend() {
@@ -138,25 +182,51 @@ function handle(channel, action) {
 
 handle('api:request', async (_event, path, body) => {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('无效的请求路径');
-  if (['/maintenance', '/shutdown'].includes(new URL('http://127.0.0.1' + path).pathname)) throw Error('请通过通用设置操作后台。');
+  if (['/maintenance', '/shutdown'].includes(new URL('http://127.0.0.1' + path).pathname)) throw Error('请通过桌面应用操作后台。');
   if (path === '/typing') return sendTyping(config.dataDir, body, composerId);
   // Visibility can change while the window or backend is already closing.
   if (path === '/room-action') return composerId ? sendRoomAction(config.dataDir, body?.action, composerId).catch(() => null) : null;
-  return request(config.dataDir, path, body, 60000);
+  if (servicing && body !== undefined) throw Error('正在维护数据，请稍后再试。');
+  return request(config.dataDir, path, body, 60000).catch(error => {
+    if (error.message.includes('npm run cli')) throw Error('后台暂时无法连接，请稍后再试。');
+    throw error;
+  });
 });
 handle('music:list', async () => {
   const folder = musicFolder();
   const listing = await music.list(folder);
   if (folder === musicFolder() && !listing.unavailable) playableFolder = folder;
-  return listing;
+  return { ...listing, playlists: albums() };
 });
+handle('music:counts', async () => Promise.all(albums().map(async ({ folder }) =>
+  ({ folder, count: (await music.scan(folder)).files?.length }))));
 handle('music:choose', async event => {
   const current = musicFolder();
   const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'], defaultPath: current });
   const folder = result.filePaths[0];
-  if (result.canceled || !folder || folder === current) return;
-  savePrefs({ musicFolder: folder });
-  music.select(folder);
+  if (result.canceled || !folder) return;
+  const items = albums();
+  const next = playlists({ playlists: items, musicFolder: folder }, bundledMusic);
+  if (items.length === next.length) throw Error('这个文件夹已经在歌单里了。');
+  savePrefs({ playlists: next.slice(1) });
+  musicChanged();
+});
+handle('music:edit', async (_event, action, folder, name) => {
+  const items = albums();
+  const item = items.find(p => p.folder === folder);
+  if (!item) throw Error('歌单已变化，请重新选择。');
+  if (action === 'select') {
+    savePrefs({ musicFolder: item.bundled ? '' : folder });
+    music.select(folder);
+  } else {
+    if (item.bundled) throw Error('内置歌单不能修改。');
+    if (action === 'rename' && typeof name === 'string' && name.trim()) item.name = name.trim();
+    else if (action === 'remove') items.splice(items.indexOf(item), 1);
+    else throw Error('请填写歌单名称。');
+    const reset = action === 'remove' && folder === musicFolder();
+    savePrefs({ playlists: items.slice(1), ...(reset && { musicFolder: '' }) });
+    if (reset) music.select(bundledMusic);
+  }
   musicChanged();
 });
 handle('files:pick', async event => {
@@ -243,12 +313,25 @@ handle('app:update', (_event, action) => {
   if (!updates || maintaining) throw Error('暂时无法更新。');
   return updates.action(action);
 });
+let servicing = false;
+async function pauseForMaintenance() {
+  servicing = true;
+  mainWindow.webContents.send('app:maintenance', true);
+  await pomodoro.pausePolling();
+}
 handle('app:maintain', async (_event, action) => {
   if (maintaining || exiting) throw Error('操作进行中，请稍候。');
   maintaining = true;
   try {
-    return await maintain(mainWindow, action, config.dataDir, updates, ensureBackend, () => { exiting = true; });
-  } finally { maintaining = false; }
+    return await maintain(mainWindow, action, config.dataDir, updates, ensureBackend, () => { exiting = true; }, pauseForMaintenance);
+  } finally {
+    if (servicing && !exiting) {
+      servicing = false;
+      mainWindow?.webContents.send('app:maintenance', false);
+      pomodoro.resumePolling();
+    }
+    maintaining = false;
+  }
 });
 handle('prefs:get', async () => prefs());
 handle('prefs:set', async (_event, value) => savePrefs(value && typeof value === 'object' ? value : {}));
@@ -294,20 +377,35 @@ async function open() {
       relaunchCommand: '"' + process.execPath + '" "' + fileURLToPath(import.meta.url) + '"',
     });
   }
+  setupTray(icon);
   window.once('ready-to-show', () => window.show());
+  for (const event of ['focus', 'blur', 'hide', 'show', 'minimize', 'restore']) window.on(event, reportAudio);
+  window.webContents.on('did-finish-load', reportAudio);
+  window.on('session-end', () => { exiting = true; pomodoro.close(); presence.close(); });
+  let lastCrash = 0;
+  window.webContents.on('render-process-gone', () => {
+    if (exiting || !window.isVisible()) return;
+    // Avoid a reload loop. A later tray click can retry after a repeated crash.
+    if (Date.now() - lastCrash > 10000) window.reload();
+    else dialog.showErrorBox('房间加载失败', '可从系统托盘重新打开窗口。后台任务仍在运行。');
+    lastCrash = Date.now();
+  });
   pomodoro.bind(window);
   presence.bind(window);
   window.on('close', event => {
     if (exiting) return;
     event.preventDefault();
     if (maintaining) return;
-    maintaining = true;
-    void closeDesktop(window, config.dataDir, pomodoro, presence).then(accepted => {
-      if (!accepted) return;
-      exiting = true;
-      if (!window.isDestroyed()) window.close();
-    }).catch(error => dialog.showErrorBox('未能确认后台退出', error.message))
-      .finally(() => { maintaining = false; });
+    if (!tray || tray.isDestroyed()) return void requestExit();
+    window.hide();
+    if (!prefs().trayHint && Notification.isSupported()) {
+      try {
+        const hint = new Notification({ title: app.getName(), body: '仍在后台运行。可从系统托盘打开或退出。', silent: true });
+        hint.on('click', showWindow);
+        hint.show();
+        savePrefs({ trayHint: true });
+      } catch (error) { console.warn('托盘提示未能显示', error.message); }
+    }
   });
   editMenu(window);
   const reportMode = () => window.webContents.send('app:fullscreen-state', window.isFullScreen());
@@ -350,16 +448,18 @@ app.whenReady().then(async () => {
   }
   // Keep Electron's development notification identity separate from the window's taskbar ID.
   if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId(process.execPath);
-  pomodoro = desktopPomodoro((path, body) => request(config.dataDir, path, body, 2500));
+  pomodoro = desktopPomodoro((path, body) => request(config.dataDir, path, body, 2500), showWindow);
   presence = desktopPresence((state, restored) => request(config.dataDir, '/presence', { state, restored, desktop:true }, 2500));
   if (!await ensureBackend()) return app.quit();
   await open();
-  app.on('activate', () => void open());
+  app.on('activate', showWindow);
 }).catch(error => {
   dialog.showErrorBox('Days with Miku', error instanceof SyntaxError ? '配置文件不是有效的 JSON。' : String(error.message ?? error));
   app.quit();
 });
 app.on('before-quit', event => {
-  if (maintaining && !exiting) event.preventDefault();
+  if (exiting || !mainWindow) return;
+  event.preventDefault();
+  void requestExit();
 });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { tray?.destroy(); app.quit(); });

@@ -187,7 +187,7 @@ export async function checkCompanionFlow(window, shotsDir) {
       if (!await read('!!document.querySelector("[data-page=general]")')) await click('[data-open=settings]');
       await click('[data-page=general]');
       await until('!!document.querySelector("[data-volume]")', '音量设置');
-      assert.equal(await read('document.querySelector("[data-volume]").value'), '30');
+      assert.equal(await read('document.querySelector("[data-volume]").value'), '50');
       // Audio is detached from the DOM. Inspect the existing instance, not a newly created player.
       page.debugger.attach();
       try {
@@ -196,7 +196,7 @@ export async function checkCompanionFlow(window, shotsDir) {
         const players = (await cmd('Runtime.queryObjects', { prototypeObjectId:proto })).objects.objectId;
         const result = await cmd('Runtime.callFunctionOn', { objectId:players, returnByValue:true,
           functionDeclaration:"function(){return Array.from(this).filter(e=>e.src.includes('/music/')).map(e=>e.volume);}" });
-        assert.deepEqual(result.result.value, [.3], '实际页面播放器默认音量');
+        assert.deepEqual(result.result.value, [.5], '实际页面播放器默认音量');
       } finally { page.debugger.detach(); }
       await shot('r2-26-fresh-volume');
       await click('[data-nav=close]');
@@ -585,9 +585,12 @@ export async function checkCompanionFlow(window, shotsDir) {
       clickAt(point);
       await until(scene + '.touching', '轻触开始');
       assert.ok(await expanded(), '轻触保留聊天');
+      assert.ok(await read('!!document.querySelector(".touch-sparkle svg")'));
+      await shot('touch-feedback');
       await until('!' + scene + '.touching', '轻触结束');
       clickAt(point); await wait(150);
       assert.equal(await read(scene + '.touching'), false, '冷却期内不重播');
+      assert.equal(await expanded(), false, '冷却期内正常收起聊天');
       assert.equal((await main()).length, before, '没有产生新的聊天');
       assert.ok(await read(herNow), '冷却时仍能悬停');
       console.log('18 worker', js({ elapsed, initial, line }));

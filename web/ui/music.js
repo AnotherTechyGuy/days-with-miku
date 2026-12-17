@@ -13,16 +13,28 @@ export function trackFrom(file) {
   return { file, artist, title: short || title || name };
 }
 
-export function createMusic({ desktop, api, onChange, onVolume }) {
+export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwitch }) {
   const row = document.getElementById('music');
   const audio = new Audio();
-  let volume = .3;
+  let volume = .5, playlists = [], muteAway = false;
+  const output = sounds.output, context = output.context;
+  const ducking = context.createGain();
+  ducking.connect(output);
+  function chime(kind) {
+    const gain = ducking.gain, now = context.currentTime;
+    gain.cancelAndHoldAtTime(now);
+    gain.linearRampToValueAtTime(.25, now + .12);
+    gain.setValueAtTime(.25, now + .8);
+    gain.linearRampToValueAtTime(1, now + 1.45);
+    sounds.chime(kind);
+  }
+  desktop.pomodoro.onChime(chime);
   const playingPreviews = new Set();
   const applyVolume = () => { audio.volume = volume * (playingPreviews.size ? .15 : 1); };
   let tracks = [], index = -1, folder = '', playableFolder = '', unavailable = false;
   let wantsPlayback = true, request = 0, initialized;
   const listeners = new Set();
-  const state = () => ({ tracks, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder, unavailable });
+  const state = () => ({ tracks, playlists, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder, unavailable });
   let reported = '';
   function report() {
     const track = tracks[index];
@@ -86,7 +98,10 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   async function reload() {
     const ticket = ++request;
     initialized ??= desktop.prefs.get().then(prefs => {
-      volume = prefs.volume ?? .3;
+      volume = prefs.volume ?? .5;
+      muteAway = !!prefs.muteAway;
+      sounds.autoMute(muteAway);
+      onVolume();
       applyVolume();
       return prefs.track;
     });
@@ -95,9 +110,15 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     const previous = tracks, previousIndex = index, sameFolder = playableFolder === listing.folder;
     const nextFiles = listing.files;
     const playlistChanged = nextFiles && (!sameFolder || nextFiles.length !== previous.length || nextFiles.some((file, i) => file !== previous[i].file));
-    if (folder === listing.folder && unavailable === !!listing.unavailable && !playlistChanged) return;
+    if (folder === listing.folder && unavailable === !!listing.unavailable && !playlistChanged &&
+        JSON.stringify(playlists) === JSON.stringify(listing.playlists)) return;
+    playlists = listing.playlists;
     folder = listing.folder;
     unavailable = !!listing.unavailable;
+    if (unavailable && !sameFolder) {
+      tracks = [];
+      select(-1);
+    }
     if (playlistChanged) {
       playableFolder = folder;
       tracks = nextFiles.map(trackFrom);
@@ -118,6 +139,7 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   desktop.music.onChanged(() => void reload().catch(() => {}));
   row.addEventListener('click', event => {
     const m = event.target.closest('[data-m]')?.dataset.m;
+    if ((m === 'next' || m === 'prev') && blockSwitch()) return;
     if (m === 'pp') toggle();
     if (m === 'next') void play(index + 1);
     if (m === 'prev') void play(audio.currentTime > 3 ? index : index - 1);
@@ -132,11 +154,10 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
   audio.addEventListener('play', () => {
     if (!analyser) {
       try {
-        const context = new AudioContext();
         analyser = context.createAnalyser();
         analyser.fftSize = 1024; analyser.smoothingTimeConstant = .5;
         context.createMediaElementSource(audio).connect(analyser);
-        analyser.connect(context.destination);
+        analyser.connect(ducking);
         bins = new Uint8Array(analyser.frequencyBinCount);
         audio.addEventListener('play', () => void context.resume());
       } catch { analyser = null; }
@@ -162,7 +183,14 @@ export function createMusic({ desktop, api, onChange, onVolume }) {
     if (Date.now() - tick > 2000) { tick = Date.now(); onChange(state()); }
   });
   return {
-    reload, play, toggle, state, level,
+    reload, play, toggle, state, level, chime,
+    muteAway: () => muteAway,
+    setMuteAway(value) { muteAway = value; sounds.autoMute(value); void desktop.prefs.set({ muteAway: value }); },
+    switchPlaylist(step) {
+      const i = playlists.findIndex(p => p.folder === folder);
+      const next = playlists[(i + step + playlists.length) % playlists.length];
+      if (next) return desktop.music.edit('select', next.folder);
+    },
     subscribe(listener) { listeners.add(listener); listener(state()); return () => listeners.delete(listener); },
     reconnect() { reported = ''; report(); },
     volume: () => volume,

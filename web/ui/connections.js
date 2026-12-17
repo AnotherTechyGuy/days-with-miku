@@ -166,10 +166,10 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       const { network, modelCheck, tested } = p;
       const model = modelCheck ? (modelCheck.ok ? '测试通过' : '测试失败') + ' · ' + modelCheck.id
         : tested ? '测试通过 · ' + tested : '';
-      const tone = network?.state === 'unreachable' ? 'failed' : modelCheck ? modelCheck.ok ? 'ready' : 'failed'
-        : network ? { reachable: 'ready', slow: 'slow', unreachable: 'failed' }[network.state] ?? '' : tested ? 'ready' : '';
+      const tone = modelCheck ? modelCheck.ok ? 'ready' : 'failed'
+        : tested ? 'ready' : network ? { reachable: 'ready', slow: 'slow', unreachable: 'failed' }[network.state] ?? '' : '';
       const text = pending === 'network' || pending === 'model' ? '检测中…'
-        : [credentialsLabel(p), networkLabel(network), model].filter(Boolean).join(' · ');
+        : model || (network ? networkLabel(network) : [credentialsLabel(p), '尚未检测'].filter(Boolean).join(' · '));
       status.innerHTML = `<span><i class="provider-dot ${pending === 'network' || pending === 'model' ? 'loading' : tone}"></i>${esc(text)}</span>`;
     };
     const busyRow = kind => {
@@ -181,7 +181,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       const result = p.network;
       if (!result) return '';
       if (result.state === 'unreachable' || result.state === 'unavailable') return failure(result);
-      return `<p>${esc(networkLabel(result))}<br>尚未验证 API Key 和模型权限</p>`;
+      return `<p>${esc(networkLabel(result))}<br>网络检测仅检查地址可达性</p>`;
     };
     const failure = result => `<p class="bad">${result.httpStatus ? 'HTTP ' + result.httpStatus + ' · ' : ''}${esc(result.message)}</p>${details(result)}`;
     const details = result => result.detail

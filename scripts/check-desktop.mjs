@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { app, dialog } from 'electron';
+import { app, dialog, Tray } from 'electron';
 import { request } from '../dist/client.js';
 import { checkDiary } from './check-desktop-diary.mjs';
 import { checkPomodoroFlow } from './check-desktop-pomodoro.mjs';
@@ -17,6 +17,16 @@ import { checkResourcesFlow, prepareResourcesFixture } from './check-desktop-res
 import { checkProviderFlow, prepareProviderFixture } from './check-desktop-providers.mjs';
 import { checkSettings, prepareSettingsMusic } from './check-desktop-settings.mjs';
 
+// Drive the menu installed on the real tray without relying on Explorer icon placement.
+let trayMenu, tray;
+if (process.argv.includes('--exit')) {
+  const install = Tray.prototype.setContextMenu;
+  Tray.prototype.setContextMenu = function(menu) {
+    tray = this;
+    trayMenu = menu;
+    return install.call(this, menu);
+  };
+}
 const profile = mkdtempSync(join(tmpdir(), 'miku-desktop-check-'));
 app.setPath('userData', profile);
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
@@ -96,7 +106,11 @@ app.once('browser-window-created', async (_event, window) => {
       await wait(100);
     }
     if (welcome) await page.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
-    if (process.argv.includes('--exit')) {
+    if (process.argv.includes('--room')) {
+      stage = '轻触、聊天、画质、静音、托盘和备份';
+      const { checkRoom } = await import('./check-desktop-room.mjs');
+      await checkRoom(window, profile, capture);
+    } else if (process.argv.includes('--exit')) {
       stage = '关窗退出和任务中断确认';
       const home = process.env.MIKU_HOME;
       const { pid } = await request(home, '/health');
@@ -116,6 +130,40 @@ app.once('browser-window-created', async (_event, window) => {
         }
       };
       try {
+        assert.ok(tray && trayMenu);
+        const quit = trayMenu.items.find(item => item.label === '退出');
+        if (process.argv.includes('--no-tray')) {
+          tray.destroy();
+          window.close();
+          await until(() => window.isDestroyed());
+          assert.equal(existsSync(join(home, 'server.lock')), false);
+          code = 0;
+          return;
+        }
+        window.close();
+        assert.ok(!window.isDestroyed() && !window.isVisible());
+        if (process.argv.includes('--crash')) {
+          const gone = new Promise(resolve => page.once('render-process-gone', resolve));
+          page.forcefullyCrashRenderer();
+          await gone;
+          const loaded = new Promise(resolve => page.once('did-finish-load', resolve));
+          tray.emit('click');
+          await loaded;
+          while (!await page.executeJavaScript("!!window.mikuCheck?.scene()?.ready")) {
+            if (Date.now() > deadline) throw Error('托盘无法恢复渲染进程');
+            await wait(100);
+          }
+          assert.equal((await request(home, '/health')).pid, pid);
+        }
+        tray.emit('click');
+        assert.ok(window.isVisible());
+        const mute = trayMenu.items.find(item => item.label === '静音');
+        mute.click(undefined, window);
+        await wait(900);
+        assert.equal(await page.executeJavaScript('mikuCheck.audioGain()'), 0);
+        mute.click(undefined, window);
+        await wait(1100);
+        assert.equal(await page.executeJavaScript('mikuCheck.audioGain()'), 1);
         if (busy) {
           let holding = false;
           relay = createServer((req, res) => {
@@ -131,11 +179,16 @@ app.once('browser-window-created', async (_event, window) => {
           holding = true;
           await request(home, '/messages', { text: '等待关闭' });
           window.close();
+          assert.equal(prompts, 0);
+          assert.equal(window.isVisible(), false);
+          app.quit();
+          app.quit();
           await until(() => prompts === 1);
           assert.equal(window.isDestroyed(), false);
           assert.equal((await request(home, '/health')).pid, pid);
         }
-        window.close();
+        await wait(100);
+        quit.click(undefined, window);
         await until(() => window.isDestroyed());
         assert.equal(prompts, busy ? 2 : 0);
         assert.equal(existsSync(join(home, 'server.lock')), false);

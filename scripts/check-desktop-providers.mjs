@@ -124,6 +124,8 @@ export async function checkProviderFlow(window, dir, fixture, capture) {
     select.value = ${JSON.stringify(second)}; select.dispatchEvent(new Event('change')); })()`);
   await click('.provider-check:popover-open [data-model]');
   await until(row + '.querySelector("[data-model-result]").textContent.includes("模型调用失败")', '模型失败结果');
+  assert.match(await read(row + '.querySelector("[data-provider-status]").textContent'), /测试失败/);
+  assert.doesNotMatch(await read(row + '.querySelector("[data-provider-status]").textContent'), /尚未检测|地址可达/);
   assert.ok(fixture.calls.some(call => call.method === 'POST' && call.id === second));
   assert.equal(await read(row + '.textContent.includes(' + JSON.stringify(key) + ')'), false);
   await capture?.('providers-desktop-1600');

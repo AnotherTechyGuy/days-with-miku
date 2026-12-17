@@ -43,7 +43,43 @@ function hint(el) {
   };
 }
 
-export function roomPointer({ stage, crt, director, chat, herNow, openCrt, select }) {
+// A single short-lived screen-space burst anchored to the projected head.
+function sparkle(stage, action) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const burst = document.createElement('div');
+  burst.className = 'touch-sparkle';
+  burst.setAttribute('aria-hidden', 'true');
+  const phone = action === 'phone-reading', gaming = action === 'handheld-play';
+  const colors = phone || action === 'typing' ? ['#98fff1','#fffbea','#ffe198'] : ['#ffda78','#fff6d9','#9dfbee'];
+  const stars = [[-.74,-.84,.30],[.74,-.82,.22],[-.35,-1.08,.14],[.44,-1.13,.11],[-.99,-.55,.09],[.97,-.53,.13]];
+  for (const [i,[x,y,size]] of stars.entries()) {
+    if (action === 'typing' && i >= 4) break;
+    const star = document.createElement('span');
+    star.style.cssText = 'left:'+ x +'em;top:'+ y +'em;width:'+size+'em;color:'+colors[i%3];
+    star.innerHTML = '<svg viewBox="-20 -24 40 48"><path fill="currentColor" stroke="#fff9df" stroke-width="1.5" d="M0-22Q2-3 18 0Q2 3 0 22Q-2 3-18 0Q-2-3 0-22"/><path fill="white" d="M0-12L3-2L9 0L2 3L0 12L-2 2L-9 0L-2-2Z"/></svg>';
+    burst.append(star);
+    const drift = 'translate('+x*(gaming ? .48 : .28)+'em,-.28em)';
+    star.animate([
+      {transform:'scale(0) rotate(-35deg)',opacity:0},
+      {transform:'scale(1.18) rotate(8deg)',opacity:1,offset:.23},
+      {transform:'translateY(-.08em) scale(.89)',opacity:1,offset:.42},
+      {transform:drift+' scale(0) rotate(32deg)',opacity:0},
+    ], { duration: 720, delay:i*30, fill:'both', easing:'ease-out' });
+  }
+  document.body.append(burst);
+  const start = performance.now();
+  function follow(now) {
+    const head = stage.head();
+    if (!head || now - start > 890 || document.hidden || !stage.state().camera.arrived) return burst.remove();
+    const scale = Math.min(head.r, innerHeight * .24);
+    burst.style.fontSize = scale + 'px';
+    burst.style.transform = 'translate('+head.x+'px,'+Math.max(scale*1.36,head.y-head.r*.27)+'px)';
+    requestAnimationFrame(follow);
+  }
+  follow(start);
+}
+
+export function roomPointer({ stage, crt, director, chat, herNow, openCrt, select, focusing }) {
   const room = document.getElementById('stage');
   const radio = hint(document.getElementById('hint')), status = hint(document.getElementById('her-now'));
   let point, down;
@@ -82,7 +118,7 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, selec
     if (!point) return;
     if (stage.state().camera.target === 'crt') return;
     const kind = pick();
-    const box = kind === 'radio' && !down && stage.crtRect();
+    const box = kind === 'radio' && !down && !focusing() && stage.crtRect();
     radio.update(box && { x:box.left + box.width / 2, y:box.top });
     const text = kind === 'head' && herNow();
     const head = text && stage.head();
@@ -101,10 +137,12 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, selec
     if (document.querySelector('dialog[open], :popover-open, .focus-panel:not([hidden])')) return clear();
     locate(event);
     const kind = pick();
-    if (kind === 'head') event.preventDefault(); // don't steal the draft's focus
-    else if (chat.expanded()) chat.collapse(true);
+    if (kind === 'head' && director.canTouch(stage.state(), Date.now())) event.preventDefault(); // don't steal the draft's focus
+    else {
+      if (chat.expanded()) chat.collapse(true);
+      if (kind === 'head') return;
+    }
     if (!kind || !event.isPrimary || kind.glass) return;
-    if (kind === 'head' && !director.canTouch(stage.state(), Date.now())) return;
     down = { kind, id:event.pointerId };
     if (kind === 'radio') { radio.hide(); stage.crtFeedback(true, true); }
   });
@@ -116,9 +154,13 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, selec
     const pressed = down.kind;
     down = null;
     if (kind === 'radio') { stage.crtFeedback(false, false, true); openCrt(); }
-    else if (kind === 'head') { director.touch(stage, Date.now()); update(); }
+    else if (kind === 'head') {
+      if (director.touch(stage, Date.now())) sparkle(stage, stage.state().action);
+      else if (chat.expanded()) chat.collapse(true);
+      update();
+    }
     else if (kind && typeof pressed === 'object' && kind.tab === pressed.tab &&
-      kind.track === pressed.track && kind.game === pressed.game && kind.key === pressed.key &&
+      kind.playlist === pressed.playlist && kind.track === pressed.track && kind.game === pressed.game && kind.key === pressed.key &&
       kind.action === pressed.action && kind.scroll === pressed.scroll && !kind.glass) select(kind);
   });
   room.addEventListener('pointerleave', () => clear(false));

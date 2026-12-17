@@ -5,9 +5,17 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 const audio = new Set(['.mp3', '.ogg', '.flac', '.wav', '.m4a', '.aac', '.opus']);
 export const isMusicFile = name => audio.has(extname(name).toLowerCase());
 
-export function musicDirectory(bundled, changed) {
+// Older preferences contained only the active folder.
+export function playlists({ musicFolder, playlists = [] }, bundled) {
+  const items = [{ folder: bundled, name: 'Study with Miku', bundled: true }];
+  for (const { folder, name } of [...playlists, { folder: musicFolder }]) {
+    if (folder && !items.some(p => !relative(p.folder, folder))) items.push({ folder, name: name || basename(folder) || folder });
+  }
+  return items;
+}
+
+export function musicDirectory(changed) {
   let folder, watcher, parent, timer, pending;
-  const isBundled = path => relative(bundled, path) === '';
   function stopWatchingFolder() {
     watcher?.close();
     watcher = undefined;
@@ -51,7 +59,7 @@ export function musicDirectory(bundled, changed) {
     if (watcher) return;
     try {
       const active = watch(path, { persistent: false }, (_event, name) => {
-        if (watcher === active && (!name || name === basename(path) || isMusicFile(name) || isBundled(path) && name.toLowerCase() === 'playlist.m3u8')) notify(400);
+        if (watcher === active && (!name || name === basename(path) || isMusicFile(name) || name.toLowerCase() === 'playlist.m3u8')) notify(400);
       });
       watcher = active;
       active.on('error', () => {
@@ -65,13 +73,12 @@ export function musicDirectory(bundled, changed) {
     try {
       const files = (await readdir(path, { withFileTypes: true }))
         .filter(entry => entry.isFile() && isMusicFile(entry.name)).map(entry => entry.name).sort();
-      if (!isBundled(path)) return { folder: path, files };
       const playlist = await readFile(join(path, 'playlist.m3u8'), 'utf8').catch(error => {
         if (error.code === 'ENOENT') return '';
         throw error;
       });
       const remaining = new Set(files);
-      const ordered = playlist.split(/\r?\n/).filter(name => remaining.delete(name));
+      const ordered = playlist.replace(/^\uFEFF/, '').split(/\r?\n/).filter(name => remaining.delete(name));
       return { folder: path, files: [...ordered, ...remaining] };
     } catch { return { folder: path, unavailable: true }; }
   }
@@ -91,5 +98,5 @@ export function musicDirectory(bundled, changed) {
     }
     return pending;
   }
-  return { list, select, stop, recover() { if (!watcher && !pending) changed(); } };
+  return { list, scan, select, stop, recover() { if (!watcher && !pending) changed(); } };
 }

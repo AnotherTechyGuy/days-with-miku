@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Notification, powerMonitor, shell } from 'electron';
+import { Notification, powerMonitor } from 'electron';
 
 const notice = {
   work: '新一轮专注开始', rest: '短休息开始', longRest: '长休息开始',
@@ -7,7 +7,8 @@ const notice = {
 const controls = new Set(['start', 'settings', 'pause', 'resume', 'skip', 'end']);
 
 // One clock for the window's lifetime, independent of renderer throttling and reloads.
-export function desktopPomodoro(request) {
+export function desktopPomodoro(request, showWindow) {
+  let paused = false;
   const owner = randomUUID();
   let window, state, timer, suspendedAt, checking = false, error, tail = Promise.resolve();
   const publish = change => {
@@ -30,22 +31,26 @@ export function desktopPomodoro(request) {
       state = next; error = undefined;
       if (changed) publish({ state });
       if (result.transitioned && action !== 'suspend' && action !== 'detach' && !suspendedAt) {
-        if (state.settings.sound) shell.beep();
-        if (window && !window.isDestroyed() && window.isMinimized() && state.settings.notifications && Notification.isSupported()) {
-          new Notification({ title: '番茄钟', body: notice[state.phase?.kind] ?? '本组专注已完成', silent: true }).show();
+        if (state.settings.sound && window && !window.isDestroyed())
+          window.webContents.send('pomodoro:chime', state.phase?.kind ?? 'complete');
+        if (window && !window.isDestroyed() && (window.isMinimized() || !window.isVisible()) && state.settings.notifications && Notification.isSupported()) {
+          const reminder = new Notification({ title: '番茄钟', body: notice[state.phase?.kind] ?? '本组专注已完成', silent: true });
+          reminder.on('click', showWindow);
+          reminder.show();
         }
       }
       return { state };
     });
     tail = job.catch(problem => {
-      error = problem.message;
+      if (paused) return;
+      error = problem.message.includes('npm run cli') ? '番茄钟正在重新连接后台…' : problem.message;
       publish({ state, error });
     });
     return job;
   }
 
   powerMonitor.on('suspend', () => {
-    if (!window) return;
+    if (!window || paused) return;
     suspendedAt = Date.now();
     void send('suspend', {}, suspendedAt).catch(() => {});
   });
@@ -60,11 +65,13 @@ export function desktopPomodoro(request) {
       window = next;
       void send('attach').catch(() => {});
       timer = setInterval(() => {
-        if (suspendedAt !== undefined || checking) return;
+        if (paused || suspendedAt !== undefined || checking) return;
         checking = true;
         void send('tick').catch(() => {}).finally(() => { checking = false; });
       }, 1000);
     },
+    pausePolling() { paused = true; return tail; },
+    resumePolling() { paused = false; void send('attach').catch(() => {}); },
     exitState() { return { owner, at: suspendedAt ?? Date.now() }; },
     close() {
       clearInterval(timer);
@@ -73,6 +80,7 @@ export function desktopPomodoro(request) {
     },
     async command(action, values) {
       if (action === 'status') { await tail; return { state, error }; }
+      if (paused) throw Error('正在维护数据，请稍后再试。');
       if (!controls.has(action)) throw Error('无效的番茄钟控制');
       if (suspendedAt !== undefined) throw Error('等待系统恢复');
       return send(action, values);

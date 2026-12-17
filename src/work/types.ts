@@ -78,6 +78,7 @@ export interface RunRecord {
   noticeOffsets?: number[];
   files?: string[];
   changedFiles?: boolean;
+  writtenFiles?: string[];
 }
 
 export interface TaskRecord {

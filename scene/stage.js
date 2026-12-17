@@ -250,16 +250,20 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   // The desktop can keep a hidden stage playing until it explicitly parks it.
   let active = true, playing = true, last = 0, dirty = true, runHidden = false;
   const area = canvas.parentElement;
+  let resolution = 'auto';
   function resize() {
     const w = area.clientWidth, h = area.clientHeight;
     const width = Math.max(1, fit==='cover' ? Math.max(w, h*16/9) : Math.min(w, h*16/9));
     const height = Math.round(width * 9 / 16);
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1920 / width));
+    const cap = resolution === '2k' || resolution === 'auto' && width * devicePixelRatio >= 2304 ? 2560 : 1920;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, cap / width));
     renderer.setSize(width, height);
   }
   // Resizing clears the canvas. Apply it only when the next frame can be drawn.
   let resizePending = false;
-  const observer = new ResizeObserver(() => { resizePending = dirty = true; });
+  const resized = () => { resizePending = dirty = true; };
+  const observer = new ResizeObserver(resized);
+  window.addEventListener('resize', resized);
   observer.observe(area);
   resize();
   const visibility = () => { dirty=true; };
@@ -372,6 +376,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
       discardPending();
       clearInterval(backgroundTimer);
       observer.disconnect();
+      window.removeEventListener('resize', resized);
       document.removeEventListener('visibilitychange', visibility);
       renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss();
     },
@@ -393,6 +398,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     speaker: (loud, beat) => room.speaker.level(loud, beat),
     restartFufu: () => fufuMixer.setTime(0),
     state: () => ({...player.state(), lighting:period, camera:cam.state(), bubble:room.bubble.visible, monitor:terminal?.mode()}),
+    setResolution(value) { resolution = value; resized(); },
     setActive(value) { active = value; last = 0; dirty = true; },
     setRunHidden(value) {
       if (runHidden===value) return;

@@ -70,6 +70,11 @@ export function createStore(updateRunPreview) {
     }
     if (e.task) { state.tasks.set(e.task.id, e.task); tasks = undefined; }
     if (e.runId) {
+      // A link can be clicked while her reply is still streaming.
+      if (e.type === 'tool-end' && !e.isError && e.writtenPath && e.sessionId === state.companionId) {
+        const run = state.runs.get(e.runId);
+        if (run) run.writtenFiles = [...new Set([...(run.writtenFiles ?? []), e.writtenPath])];
+      }
       const preview = updateRunPreview(state.previews.get(e.runId), e);
       if (preview) state.previews.set(e.runId, preview);
     }

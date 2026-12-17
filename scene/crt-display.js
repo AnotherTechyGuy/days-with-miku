@@ -120,12 +120,20 @@ export function createCrtDisplay(c) {
     artist(track.artist, 218, 155, 147);
     spectrum(218, 208, 147, 21, 13, playing ? bins : null);
   }
-  function header(games, hover) {
+  function header(games, hover, state) {
     gradient(0, 0, 384, 288, ['#1b2738', '#172334', '#101a2b']);
     if (games) {
       icon('pad', 19, 16, mint, 1.65);
       eng('MIKU', 48, 24, 11, white);
       eng('ARCADE', 99, 24, 11, mint);
+    } else if (state.playlists?.length > 1) {
+      const title = state.playlists.find(p => p.folder === state.folder)?.name;
+      text(title || '歌单', 117, 24, 14, white, 'center', 144);
+      for (const step of [-1, 1]) {
+        const x = 117 + step * 90;
+        text(step < 0 ? '◀' : '▶', x, 23, 14, hover?.playlist === step ? white : mint, 'center');
+        zone(x - 16, 7, 32, 32, { playlist: step });
+      }
     } else {
       icon('music', 19, 16, mint, 1.7);
       eng('MOONGATE', 43, 24, 11, white);
@@ -150,7 +158,7 @@ export function createCrtDisplay(c) {
     const current = tracks[index];
     if (!current) {
       text(unavailable ? '音乐文件夹暂时无法读取' : '音乐文件夹里还没有歌', 192, 136, 16, white, 'center');
-      text('可在设置里更换音乐文件夹', 192, 164, 12, dim, 'center');
+      text('可在设置里添加歌单', 192, 164, 12, dim, 'center');
       return;
     }
     jacket(18, 76, 125, index);
@@ -287,7 +295,7 @@ export function createCrtDisplay(c) {
     cover,
     menu(state, tab, scroll, picked, ranking, hover, bins) {
       zones.length = 0;
-      header(tab === 'games', hover);
+      header(tab === 'games', hover, state);
       if (tab === 'radio') playlist(state, scroll, hover, bins);
       else if (state.games[picked]) {
         if (ranking) leaderboard(state.games[picked], hover);

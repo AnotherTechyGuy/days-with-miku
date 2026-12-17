@@ -9,6 +9,19 @@ const turn = (n: number, status = 'returned') => ({
 });
 const snapshot = { type: 'snapshot', seq: 0, companionId: 'main', sessions: [], tasks: [] };
 
+test('streamed links see only files from successful writes on their own turn', () => {
+  const store = createStore(updateRunPreview);
+  const run = turn(1, 'running');
+  store.apply({ ...snapshot, runs: [run, turn(2)] });
+  const event = { type:'tool-end', runId:run.id, sessionId:'main', name:'write', writtenPath:'X:/project/PLAN.md' };
+  store.apply({ ...event, seq:1, isError:true });
+  assert.equal(store.state.runs.get(run.id).writtenFiles, undefined);
+  store.apply({ ...event, seq:2 });
+  store.apply({ ...event, seq:3, name:'edit' });
+  assert.deepEqual(store.state.runs.get(run.id).writtenFiles, [event.writtenPath]);
+  assert.equal(store.state.runs.get(turn(2).id).writtenFiles, undefined);
+});
+
 test('first live appearance of a proactive turn reaches the director once, never on snapshot or replay', () => {
   const store = createStore(updateRunPreview);
   const hello = { ...turn(1), source:'review', trigger:'introduction' };

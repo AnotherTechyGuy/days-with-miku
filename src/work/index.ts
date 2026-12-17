@@ -1486,7 +1486,12 @@ export class WorkService {
       run.notices = [...(run.notices ?? []), { text: text.slice(-12000), level, ...(link ? { link } : {}) }].slice(-20);
       this.store.saveRun(run);
     } else if (active) {
-      if (event.type === 'tool-end' && !event.isError && (event.name === 'write' || event.name === 'edit')) run.changedFiles = true;
+      if (event.type === 'tool-end' && !event.isError && (event.name === 'write' || event.name === 'edit')) {
+        run.changedFiles = true;
+        if (event.writtenPath && sessionId === this.companionId) {
+          run.writtenFiles = [...new Set([...(run.writtenFiles ?? []), event.writtenPath])];
+        }
+      }
       if (event.type === 'next-reply') {
         if (sessionId !== this.companionId) return;
         if (event.text && (run.source !== 'review' || this.isOutreach(run))) {

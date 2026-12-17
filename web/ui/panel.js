@@ -34,7 +34,7 @@ export function rerender(el, update) {
   if (active && !active.isConnected) ((focused && el.querySelector(focused)) || el).focus({ preventScroll: true });
 }
 
-export function createPanel({ panels, onChange, enterLead }) {
+export function createPanel({ panels, onChange, enterDuration }) {
   const ws = document.getElementById('ws');
   ws.tabIndex = -1;
   let stack = [], cleanup = null, waiting = null;
@@ -62,7 +62,7 @@ export function createPanel({ panels, onChange, enterLead }) {
         ws.hidden = true; ws.replaceChildren();
       };
       motion = animate(ws, [from ?? { opacity: 1, translate: '0 0' },
-        { opacity: 0, translate: '.95rem 0' }], 115, 'cubic-bezier(.4,0,.85,.45)');
+        { opacity: 0, translate: '.95rem 0' }], 190, 'cubic-bezier(.35,0,.65,1)');
       if (motion) motion.finished.then(clear, () => {}); // Reopening cancels the exit.
       else clear();
       return;
@@ -71,14 +71,10 @@ export function createPanel({ panels, onChange, enterLead }) {
     ws.hidden = false;
     cleanup = panels[top.kind].render(ws, top.params ||= {}, nav) || null;
     if (!swap) {
-      // Let the camera clear the paper first. A quick reversal can start partway through the fade.
-      const lead = enterLead();
-      const end = { opacity: 1, translate: '0 0' };
-      motion = from && Number(from.opacity) > .08 ? animate(ws, [from, end], 200) : animate(ws, [
-        from ?? { opacity: 0, translate: '1.5rem 0' },
-        { opacity: .08, translate: '1.2rem 0', offset: lead/(lead+410), easing: 'cubic-bezier(.4,0,.22,1)' },
-        end,
-      ], lead+410, 'linear');
+      // Continue a reversed transition from its current opacity.
+      const duration = from ? Math.max(120, (1 - Number(from.opacity)) * enterDuration()) : enterDuration();
+      motion = animate(ws, [from ?? { opacity: 0, translate: '.95rem 0' },
+        { opacity: 1, translate: '0 0' }], duration, 'cubic-bezier(.32,.14,.58,1)');
     } else if (direction) {
       turnPage(ws.querySelector('.wb, .pg, .diary-page'), direction);
     }

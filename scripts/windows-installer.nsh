@@ -94,7 +94,7 @@
     ${EndIf}
     IntOp $1 $1 - 1
     ${If} $1 == 0
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "请先打开 Days with Miku，在「设置 → 通用」选择「退出并关闭后台」，再重试。" /SD IDCANCEL IDRETRY +3
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "请右键点击系统托盘中的 Days with Miku 图标，选择「退出」后重试。旧版本可在设置中退出或关闭窗口。" /SD IDCANCEL IDRETRY +3
       SetErrorLevel 2
       Quit
       StrCpy $1 40

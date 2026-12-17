@@ -131,7 +131,7 @@ globalThis.mikuArcade = (() => {
     return {g,rect,span,box,oval,dotStar,sprite,pigments,txt,banner,makeLayer,seed,line,poly,spiral};
   }
 
-  function create(id, {root, random = Math.random, bestScore = 0, herScore, volume = () => 1, artBase, onScore} = {}) {
+  function create(id, {root, random = Math.random, bestScore = 0, herScore, output, volume = () => 1, artBase, onScore} = {}) {
     const def = games.get(id);
     const screen = root ? root.querySelector('.ll-art') : globalThis.document?.createElement('canvas');
     if (screen) { screen.width = 328; screen.height = 212; }
@@ -185,7 +185,7 @@ globalThis.mikuArcade = (() => {
       try{
         if(!audio){
           const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
-          audio=new AC();master=audio.createGain();master.gain.value=.42*volume();master.connect(audio.destination);
+          audio=output?.context ?? new AC();master=audio.createGain();master.gain.value=.42*volume();master.connect(output ?? audio.destination);
         }
         if(audio.state==='suspended')audio.resume().catch(()=>{});
       }catch{audio=null;master=null}
@@ -268,7 +268,7 @@ globalThis.mikuArcade = (() => {
       render: () => { if (!loading) round.render(time); },
       snapshot: detail => loading ? {id, mode: loading} : round.snapshot(detail),
       mode: () => loading || round.mode(), done: () => round.mode() === 'finish', score: round.score,
-      dispose() { if (audio) void audio.close(); },
+      dispose() { master?.disconnect(); if (audio && !output) void audio.close(); },
       advanceTime(ms) {
         for (let left=ms; left>0; left-=1000/60) {
           const dt = Math.min(left/1000, 1/60);

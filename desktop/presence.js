@@ -25,7 +25,7 @@ export function desktopPresence(report, delay = 5000) {
     const page = window.webContents, hidden = current() === 'away', now = Date.now();
     if (hidden) hiddenAt ??= now;
     const elapsed = now - (hiddenAt ?? now);
-    const paused = hidden && (locked || asleep || elapsed >= grace);
+    const paused = hidden && (locked || asleep || !window.isVisible() && !window.isMinimized() || elapsed >= grace);
     const mode = paused ? 'paused' : hidden ? 'background' : 'visible';
     if (mode !== lastMode) {
       lastMode = mode;

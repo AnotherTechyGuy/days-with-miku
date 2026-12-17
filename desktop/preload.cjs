@@ -25,6 +25,8 @@ if (desktopPage) contextBridge.exposeInMainWorld('miku', {
   onRoomVisibility: callback => listen('room:visibility', callback),
   roomParked: () => ipcRenderer.invoke('room:parked'),
   music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose'),
+    counts: () => ipcRenderer.invoke('music:counts'),
+    edit: (action, folder, name) => ipcRenderer.invoke('music:edit', action, folder, name),
     onChanged: callback => listen('music:changed', callback) },
   files: { pick: () => ipcRenderer.invoke('files:pick'), pickFolder: () => ipcRenderer.invoke('files:pick-folder'),
     // Dropped files carry their path only through webUtils; main tells files from folders.
@@ -37,11 +39,14 @@ if (desktopPage) contextBridge.exposeInMainWorld('miku', {
     throw new Error(error.message.replace(/^Error invoking remote method 'chat:link-menu': Error:\s*/, ''));
   }),
   shell: { open: target => ipcRenderer.invoke('shell:open', target), show: target => ipcRenderer.invoke('shell:show', target) },
-  app: { info: () => ipcRenderer.invoke('app:info'), update: action => ipcRenderer.invoke('app:update', action),
+  app: { onAudio: callback => listen('app:audio', callback),
+    onMaintenance: callback => listen('app:maintenance', callback),
+    info: () => ipcRenderer.invoke('app:info'), update: action => ipcRenderer.invoke('app:update', action),
     setFullScreen: active => ipcRenderer.invoke('app:fullscreen', active),
     onFullScreen: callback => listen('app:fullscreen-state', callback),
     onUpdate: callback => listen('app:update-state', callback), maintain: action => ipcRenderer.invoke('app:maintain', action) },
   prefs: { get: () => ipcRenderer.invoke('prefs:get'), set: value => ipcRenderer.invoke('prefs:set', value) },
   pomodoro: { command: (action, values) => ipcRenderer.invoke('pomodoro:command', action, values),
+    onChime: callback => listen('pomodoro:chime', callback),
     onState: callback => listen('pomodoro:state', callback) },
 });

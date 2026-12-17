@@ -20,7 +20,7 @@ export function gamePoint(x, y) {
   return { x: x / gameScale, y: (y - gameTop) / gameScale };
 }
 
-export function createCrtScreen(stage, { onScore, volume } = {}) {
+export function createCrtScreen(stage, { onScore, volume, output } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = W * scale;
   canvas.height = H * scale;
@@ -37,6 +37,7 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
     scroll = 0,
     picked = 0,
     ranking = false;
+  let savedGame = null;
   let play = null,
     result = false,
     resultTimer,
@@ -166,6 +167,8 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
     const step = ['ArrowRight', 'ArrowDown'].includes(code) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(code) ? -1 : 0;
     const enter = ['Enter', 'NumpadEnter', 'Space'].includes(code);
     if (tab === 'radio') {
+      if (state.playlists?.length > 1 && ['PageUp','PageDown'].includes(code))
+        return { playlist: code === 'PageDown' ? 1 : -1 };
       if (enter) return { action: 'toggle' };
       if (step && state.tracks.length)
         return { track: (state.index + state.tracks.length + step) % state.tracks.length };
@@ -192,6 +195,12 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
       if (songChanged || !state.playing) bins = undefined;
       if (songChanged) elapsed = 0;
       if (state.mode !== 'list' && previous.mode === 'list') return end(false);
+      if (state.mode === 'list' && previous.mode !== 'list' && savedGame) {
+        play = savedGame;
+        savedGame = null;
+        play.last = undefined;
+        if (!paused) play.frame = requestAnimationFrame(frameLoop);
+      }
       if (songChanged || previous.mode !== state.mode) revealCurrent();
       if (!play) draw();
     },
@@ -220,6 +229,7 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
       if (target?.glass || target?.key) target = undefined;
       if (
         target?.game === hover?.game &&
+        target?.playlist === hover?.playlist &&
         target?.track === hover?.track &&
         target?.tab === hover?.tab &&
         target?.action === hover?.action
@@ -264,11 +274,19 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
       const game = def.create(Math.random, {
         bestScore: row?.you[0]?.score,
         herScore: row?.her[0]?.score,
-        volume,
+        volume, output,
         onScore: (score, floor) => onScore?.(def.id, score, floor),
       });
       play = { game, input: { down: new Set(), pressed: new Set() } };
       if (!paused) play.frame = requestAnimationFrame(frameLoop);
+    },
+    // Keep the round only when the timer interrupts it. Normal exits still quit.
+    parkGame() {
+      if (!play) return;
+      cancelAnimationFrame(play.frame);
+      releaseKeys();
+      savedGame = play;
+      play = null;
     },
     playing: () => !!play,
     gameState: () => play?.game.snapshot(),
@@ -293,6 +311,7 @@ export function createCrtScreen(stage, { onScore, volume } = {}) {
     },
     dispose() {
       disposed = true;
+      savedGame?.game.dispose();
       end(false);
       stage.crt.material.uniforms.signal.value = original;
       texture.dispose();

@@ -9,7 +9,7 @@ import { verifyDataCopy } from './work/index.js';
 const incomplete = '.miku-incomplete';
 const ephemeral = new Set(['server.json', 'server.lock', 'server.log', 'data-directory']);
 const paths = new Set(['cwd', 'ref', 'path', 'file', 'main', 'apiKeyFile', 'personaPath', 'filePath', 'source']);
-const lists = new Set(['attachments', 'directiveAttachments', 'files', 'createdDirectories', 'packages', 'skills', 'extensions', 'prompts', 'themes']);
+const lists = new Set(['attachments', 'directiveAttachments', 'writtenFiles', 'files', 'createdDirectories', 'packages', 'skills', 'extensions', 'prompts', 'themes']);
 
 function inside(root: string, path: string) {
   const part = relative(root, path);
