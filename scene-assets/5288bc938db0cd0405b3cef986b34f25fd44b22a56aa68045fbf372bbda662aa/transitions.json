@@ -1,0 +1,6 @@
+{
+  "bodyAndAccessories": {
+    "body": { "durationSeconds": 0.2, "curve": "smoothstep", "blend": "replace" },
+    "accessories": { "durationSeconds": 0.5, "curve": "smoothstep", "blend": "replace" }
+  }
+}

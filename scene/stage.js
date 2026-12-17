@@ -266,6 +266,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   document.addEventListener('visibilitychange', visibility);
   const draw = () => {
     if (resizePending) { resize(); resizePending = false; }
+    room.corner.cull(camera);
     renderer.render(scene, camera);
   };
   let frameBudget = 1000 / maxFps;

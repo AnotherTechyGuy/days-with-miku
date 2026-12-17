@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "bundle": "6db4fd1ed3d84e556fa6caacc5897afd34a139697d90768f7ae2114f6dd63239",
+  "bundle": "5288bc938db0cd0405b3cef986b34f25fd44b22a56aa68045fbf372bbda662aa",
   "artRevision": "54c89ec05be07d22cb668075eb24b6b8ba178b09",
   "sources": {
     "animation/actions/camera-achievements.blend": "009dcd27e05b6d53150e12cb79020a9d6e338249ff74ae880649272105bf0c21",
@@ -62,6 +62,7 @@
     "scripts/capture-exterior.py": "a3381194b7933b460d2def0d3ac23d2c0f59301f5fec13384f0ce7dfd8bf3982",
     "scripts/capture-room-surfaces.py": "f863cb97496a5c08c6bf9bef6a948adc9d8e5eedb1300e9dde3b74a7cf1f2587",
     "scripts/daylight_props.py": "1a0fa4a67f500ee3317a1ab038d1dd28389871c2c9a796bbb45807fdf762c8b5",
+    "scripts/export-listening-corner.py": "14e47b951bf5fcce1f6ef285d18f1fcf13132b6908256845335b73503781f990",
     "scripts/export-message-bubble.py": "6dfd08a74fdff808152403bd0285afa2c2a33c4a119f977d03837490434db285",
     "scripts/export-performance.py": "9e7e78919d533913be297f4c871a52d7685906761888b497bd68c1296997f675",
     "scripts/export-test-phone.py": "c24105996a1e15c77f1a63e297c0b151ade13a1e4b2a10a1b4124144751cb4bd",
@@ -138,6 +139,7 @@
     "lighting/night-cel/surface-1.webp": "6105e4319dbad301ff0ed90d6f76e9fa1929bd10c660427b45a732f72e8b1fb9",
     "lighting/night-cel/surface-2.webp": "b64fb20bf6b09800f4be58f7c721537457d3df41ed22928894c7dcaaebe28757",
     "lighting/night-cel/surface-3.webp": "793da0f137233ae08b359f93c1670e1dfc4b0dac2d8d310846742742fd611fe1",
+    "listening-corner.glb": "204af08b58daeb8a748806f4cc5c053e834607c43df7ee066347a76727ab0f88",
     "materials.json": "9c82f733b3f31f2ff6e610803bc309dae5064b5579a0245b48ffb77768161eab",
     "message-bubble.glb": "24f786d89c43717322a7646662b33d281419879cb0d97fbabf1e8d9b08e26a36",
     "performance.json": "f74454b2e2cf10768027833bd5dd2af888ba8d722e8b863d9577d1e04bd05091",

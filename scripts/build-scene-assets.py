@@ -27,7 +27,7 @@ args.add_argument("--lighting", type=Path, help="Directory containing newly bake
 def inputs():
     files = {root / name for name in ROOM_INPUTS}
     files.update(root / "scripts" / name for name in ("export-touches.py", "export-performance.py",
-                 "export-test-phone.py", "export-message-bubble.py", "fit_sleeves.py"))
+                 "export-test-phone.py", "export-message-bubble.py", "export-listening-corner.py", "fit_sleeves.py"))
     files.update(art / name for name in ("props/phone.blend", "characters/miku.blend", "characters/source.json",
                  "transitions.json", "phone-sequence.json", "library.lock.json", "tools/export-fufu-idle.py"))
     files.update(art / name for name in json.loads((art / "library.lock.json").read_text("utf8"))
@@ -159,6 +159,7 @@ def build(work, opt):
     blender(opt, "scene/dayswithmiku.blend", scripts / "capture-exterior.py", art, work / "room")
     blender(opt, None, scripts / "export-test-phone.py", art, out)
     blender(opt, None, scripts / "export-message-bubble.py", art, out)
+    blender(opt, None, scripts / "export-listening-corner.py", out)
     blender(opt, "scene/dayswithmiku.blend", scripts / "export-three-scene.py", "settings", work, out)
     blender(opt, "actions/typing.blend", scripts / "export-three-scene.py", "materials", extract_textures(opt.archive, work), out)
     blender(opt, "actions/fufu-idle.blend", art / "tools/export-fufu-idle.py", out / "fufu-idle.glb")
@@ -186,7 +187,7 @@ def publish(out, ident, lighting):
         payload.mkdir()
         for name in ("performer.glb", "performance.json", "greeting-cloth.png", "touches.json", "transitions.json",
                      "phone.glb", "message-bubble.glb", "fufu-idle.glb", "radio.json", "radio.png", "key-print.png",
-                     "crt-glass.png", "materials.json"):
+                     "crt-glass.png", "materials.json", "listening-corner.glb"):
             shutil.copyfile(out / name, payload / name)
         shutil.copytree(out / "textures", payload / "textures")
         fit_sleeves(payload / "performer.glb")

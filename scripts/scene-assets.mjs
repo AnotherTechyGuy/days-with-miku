@@ -16,7 +16,7 @@ export async function sceneAssets({ checkSources = false } = {}) {
   for (const required of ['lighting/daylight-exterior.json', 'materials.json', 'transitions.json', 'performer.glb',
     'greeting-cloth.png', ...['daylight','dusk','night-cel'].flatMap(period =>
       ['room.json','desk-surfaces.glb','keyboard-bare.webp'].map(name => 'lighting/' + period + '/' + name)),
-    'phone.glb', 'performance.json', 'touches.json', 'radio.json', 'fufu-idle.glb', 'message-bubble.glb']) {
+    'phone.glb', 'performance.json', 'touches.json', 'radio.json', 'fufu-idle.glb', 'message-bubble.glb', 'listening-corner.glb']) {
     if (!Object.hasOwn(lock.files, required)) throw Error('Missing scene asset in lock: ' + required);
   }
   for (const [name, expected] of entries) {

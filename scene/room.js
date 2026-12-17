@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {createCrtBody} from './crt-body.js';
+import {createListeningCorner} from './listening-corner.js';
 import {surfaceMaterial} from './materials.js';
 import {createSpeaker,isSpeakerPart} from './speaker.js';
 
@@ -261,7 +262,7 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
       if(mesh.material.map) resources.add(mesh.material.map);
     });
     const texturesToUpload=[...resources].filter(resource=>resource.isTexture);
-    return {info,root:room.scene,slots,effects,keys,clouds,textures:texturesToUpload,dispose(){
+    return {info,period,root:room.scene,slots,effects,keys,clouds,textures:texturesToUpload,dispose(){
       resources.forEach(resource=>resource.dispose());
       resources.clear();
       for (const texture of texturesToUpload) texture.image.close?.();
@@ -271,13 +272,16 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
   const layers=directory+'lighting/';
   const bitmaps=new T.ImageBitmapLoader();
   const cloudBitmaps=new T.ImageBitmapLoader().setOptions({premultiplyAlpha:'none',imageOrientation:'flipY'});
-  const [first,model,phone,meta,radio,radioMap,keyMap,glassMap,notification,messages,clothMap]=await Promise.all([
+  const [first,model,phone,meta,radio,radioMap,keyMap,glassMap,notification,messages,clothMap,listening]=await Promise.all([
     prepare(period),gltf.loadAsync(directory+'performer.glb'),
     gltf.loadAsync(directory+'phone.glb'),json(directory+'performance.json'),json(directory+'radio.json'),
     textures.loadAsync(directory+'radio.png'),textures.loadAsync(directory+'key-print.png'),
     textures.loadAsync(directory+'crt-glass.png'),gltf.loadAsync(directory+'message-bubble.glb'),json(new URL('./message-response.json',import.meta.url)),
     textures.loadAsync(directory+'greeting-cloth.png'),
+    gltf.loadAsync(directory+'listening-corner.glb'),
   ]);
+  const corner=createListeningCorner(listening.scene,period);
+  scene.add(listening.scene);
   const parts={};
   for (const mesh of first.slots.values()) (parts[mesh.userData.part]??=[]).push(mesh);
   let layer=first;
@@ -376,6 +380,7 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
       mesh.material=source.material;
     }
     crtBody.syncGeometry();
+    corner.light(next.period);
     caps.uniforms.base.value=next.keys;
     tube.material.uniforms.warm.value=!!next.info.sunsetWindow;
     scene.remove(layer.effects);
@@ -383,7 +388,7 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
     layer.dispose();
     layer=next;
   }
-  return {model,meta,caps,ink,cloth,light,prepare,applyLayer,info:first.info,tickClouds:dt=>layer.clouds(dt),messages,popBubble,tickBubble,bubble,faceShadowFade,speaker,crt:tube,crtBody,deskOccluders,
+  return {model,meta,caps,ink,cloth,light,prepare,applyLayer,info:first.info,tickClouds:dt=>layer.clouds(dt),messages,popBubble,tickBubble,bubble,faceShadowFade,speaker,crt:tube,crtBody,deskOccluders,corner,
     props:{phone:phone.scene,base,seat,hinge,phoneHinge,yawn:back,handheld,phonePivot,gamePivot,greeting}};
 }
 

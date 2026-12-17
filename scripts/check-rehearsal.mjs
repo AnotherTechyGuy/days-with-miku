@@ -3,11 +3,12 @@ import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {sceneAssets} from './scene-assets.mjs';
 import {mock} from 'node:test';
-import {AnimationMixer, BoxGeometry, Mesh, Object3D, Quaternion, Vector3} from 'three';
+import {AnimationMixer, BoxGeometry, Mesh, Object3D, PerspectiveCamera, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {cameraPlayer, pose, trimRoute} from '../scene/camera.js';
 import {actionRoutes, performancePlayer} from '../scene/performance.js';
 import {createCrtBody} from '../scene/crt-body.js';
+import {createListeningCorner} from '../scene/listening-corner.js';
 import {touchLayer} from '../scene/touch.js';
 import {lightingAt} from '../scene/stage.js';
 import {Director} from '../web/director/director.js';
@@ -85,6 +86,44 @@ async function glb(name){
   return new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
 }
 const model=await glb('performer');
+{
+  const {scene}=await glb('listening-corner');
+  const corner=createListeningCorner(scene,'daylight');
+  assert.equal(scene.children.length,2);
+  assert.equal(scene.getObjectByName('Contacts').material.depthWrite,false);
+  const props=scene.children.find(mesh=>mesh.material.isShaderMaterial);
+  const levels=props.geometry.getAttribute('_light');
+  assert.equal(levels.itemSize,3);
+  assert.equal(levels.count,props.geometry.getAttribute('position').count);
+  assert.ok(levels.array.every(value=>value>=0 && value<=1));
+  for (const {geometry} of scene.children) {
+    const colours=[];
+    for (const [index,period] of ['daylight','dusk','night-cel','daylight'].entries()) {
+      corner.light(period);
+      assert.deepEqual(props.material.uniforms.phase.value.toArray(),[0,1,2].map(channel=>Number(channel===index%3)));
+      const colour=geometry.getAttribute('color');
+      assert.equal(colour.count,geometry.getAttribute('position').count);
+      assert.equal(colour.itemSize,3);
+      assert.ok(colour.array.every(value=>value>=0 && value<=1));
+      colours.push(colour.array);
+    }
+    assert.notDeepEqual(colours[0],colours[1]);
+    assert.notDeepEqual(colours[1],colours[2]);
+    assert.strictEqual(colours[0],colours[3]);
+  }
+  const camera=new PerspectiveCamera();
+  const info=await json(path+'lighting/daylight/room.json');
+  camera.projectionMatrix.set(...info.camera.projection.flat());
+  pose(meta.cameras['phone-camera-in'].poses,1,camera);
+  const player=cameraPlayer(camera,meta.cameras,{value:0});
+  for (const target of ['main','portrait','phone','portrait','crt','board','main']) {
+    player.set(target);
+    player.elapse(300);
+    camera.updateMatrixWorld();
+    corner.cull(camera);
+    assert.equal(scene.visible,target==='portrait',target+' listening corner');
+  }
+}
 const touches=await json(path+'touches.json');
 assert.deepEqual(Object.keys(touches).sort(),['handheld-play','phone-reading','seated-idle','typing']);
 {
