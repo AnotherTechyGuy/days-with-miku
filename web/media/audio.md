@@ -2,7 +2,7 @@
 
 ## 界面
 
-七个 WAV 来自 [Nintendo Switch 系统音效整理](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)，原音效归 Nintendo 所有。番茄钟用现有的 `on.wav` 与 `receive.wav` 组合播放，休息时两声下行，开始下一轮时两声上行，整组完成时三声上行。播放前短暂降低音乐音量。
+九个 WAV 来自 [Nintendo Switch 系统音效整理](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)，原音效归 Nintendo 所有。番茄钟按原速播放独立的提示音，休息与整组结束共用一个提示音，重新专注使用另一个。播放前短暂降低音乐音量。
 
 | 文件 | 原始名称 |
 | --- | --- |
@@ -13,6 +13,8 @@
 | ui/off.wav | SeCheckboxOff |
 | ui/send.wav | SeSelectFocus |
 | ui/receive.wav | EntNso |
+| ui/SeDeviceFound_Dtt.wav | SeDeviceFound_Dtt |
+| ui/SeDialogOpen_Accent.wav | SeDialogOpen_Accent |
 
 ## 动作语音
 

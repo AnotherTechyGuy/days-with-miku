@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 
 const interval = 6 * 60 * 60 * 1000;
 
-export function releaseUpdates(updater, prefs, savePrefs, changed) {
+export function releaseUpdates(updater, prefs, savePrefs, changed, lifecycle = updater) {
   let state = { phase: 'idle' }, download, busy = false;
   const publish = next => { state = next; changed(state); return state; };
   updater.autoDownload = false;
@@ -63,7 +63,7 @@ export function releaseUpdates(updater, prefs, savePrefs, changed) {
         return publish({ phase: 'error' });
       } finally { busy = false; }
     },
-    async install(stop) {
+    async install(stop, prepareExit = () => {}) {
       if (busy || state.phase !== 'ready' || !download) throw Error('请先下载更新。');
       busy = true;
       try {
@@ -77,7 +77,30 @@ export function releaseUpdates(updater, prefs, savePrefs, changed) {
           throw Error('安装包校验失败，请重新检查更新。');
         }
         await stop();
-        updater.quitAndInstall(false, true);
+        // electron-updater reports failures by event and returns void even on
+        // failure. Arm the exit only when Electron starts its update quit.
+        await new Promise((resolve, reject) => {
+          function cleanup() {
+            clearTimeout(timer);
+            lifecycle.off('before-quit-for-update', quitting);
+            updater.off('error', failed);
+          }
+          function quitting() {
+            cleanup();
+            prepareExit();
+            resolve();
+          }
+          function failed() {
+            cleanup();
+            download = undefined;
+            publish({ phase: 'error' });
+            reject(Error('未能启动安装程序，请重新检查更新。'));
+          }
+          const timer = setTimeout(failed, 15000);
+          lifecycle.once('before-quit-for-update', quitting);
+          updater.once('error', failed);
+          try { updater.quitAndInstall(false, true); } catch { failed(); }
+        });
       } finally { busy = false; }
     },
   };

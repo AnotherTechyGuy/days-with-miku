@@ -84,6 +84,7 @@ function chipLinks(renderFile, cwd, resolveFile) {
   return (label, rawHref, embed) => {
     const target = linkPath(rawHref, cwd, resolveFile);
     // Reported files are matched by absolute path, so a link relative to her directory finds them too.
+    if (target === null) return esc(label || rawHref);
     const delivered = renderFile?.(label, target, embed);
     if (delivered !== undefined || embed === undefined || embed) return delivered;
     const href = target === rawHref || !absolute.test(target) ? rawHref : target;
@@ -160,7 +161,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
 
   // ---- transcript ----
   function herReply(list, key, text, done, run, at, history, documents) {
-    const ctx = run ? deliveryContext(store, run) : {};
+    const ctx = run ? deliveryContext(store, run, path => checkOriginal(run, path)) : {};
     const cwd = store.state.sessions.get(store.state.companionId)?.cwd;
     const md = source => bareUrls(markdown(source, chipLinks(ctx.renderFile, cwd, ctx.resolveFile)));
     const { parts: all, pending } = segments(text, done);
@@ -169,7 +170,8 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     const bodies = parts.map(part => {
       if (!part.href) return part.kind === 'sticker' ? '' : md(part.text);
       const path = linkPath(part.href, cwd, ctx.resolveFile);
-      const match = ctx.deliveryFile?.(path) || ctx.deliveryFile?.(part.href);
+      if (path === null) return '';
+      const match = ctx.deliveryFile?.(path);
       return match?.attrs || `data-href="${esc(path)}"`;
     });
     // An inline card can contain any remaining task entries. A document opens its own result panel.
@@ -180,7 +182,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
       let html, card, documentPath;
       if (part.href) {
         // A draft link can arrive before the write tool. Wait for the turn to finish.
-        if (!documents) return;
+        if (!documents || !bodies[i]) return;
         const target = linkPath(part.href, cwd, ctx.resolveFile);
         const id = target.replaceAll('\\', '/').toLowerCase();
         if (documents.has(id)) return;
@@ -212,7 +214,21 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     return shownAt.get(key);
   };
   // Store replaces changed runs. Reuse settled bubbles until their run or delivery changes.
-  const settled = new WeakMap();
+  const settled = new WeakMap(), originals = new WeakMap();
+  // Probe only if a unique candidate would replace a relative link.
+  function checkOriginal(run, path) {
+    if (!originals.has(run)) originals.set(run, new Map());
+    const cache = originals.get(run);
+    if (!cache.has(path)) {
+      cache.set(path, undefined);
+      desktop.preview.missing(path).catch(() => false).then(missing => {
+        cache.set(path, missing);
+        settled.delete(run);
+        frame ??= requestAnimationFrame(() => render(store.state));
+      });
+    }
+    return cache.get(path);
+  }
   function items(state, older) {
     const list = [];
     const user = (key, input, message, recorded, history) => {

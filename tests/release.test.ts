@@ -126,7 +126,7 @@ test('release update is opt-in, checks cached bytes, and waits for a successful 
       writeFileSync(installer, 'fixture');
       updater.emit('update-downloaded', { ...info, downloadedFile: installer });
     },
-    quitAndInstall() { events.push('install'); },
+    quitAndInstall() { events.push('install'); updater.emit('before-quit-for-update'); },
   });
   const updates = releaseUpdates(updater, () => prefs, (value: object) => Object.assign(prefs, value), () => {});
   try {
@@ -141,11 +141,20 @@ test('release update is opt-in, checks cached bytes, and waits for a successful 
     writeFileSync(installer, 'tampered');
     const stop = async () => { events.push('stop'); };
     await assert.rejects(updates.install(stop), /校验失败/);
-    assert.deepEqual(events, []);
+    assert.equal(events.length, 0);
     await updates.action('check');
     await updates.action('download');
-    await updates.install(stop);
-    assert.deepEqual(events, ['stop', 'install']);
+    const install = updater.quitAndInstall;
+    updater.quitAndInstall = () => { setImmediate(() => updater.emit('error', Error('failed'))); };
+    await assert.rejects(updates.install(stop, () => events.push('exit')), /安装程序/);
+    assert.deepEqual(events, ['stop']);
+    assert.equal(updates.get().phase, 'error');
+    assert.equal(updater.listenerCount('before-quit-for-update'), 0);
+    updater.quitAndInstall = install;
+    await updates.action('check');
+    await updates.action('download');
+    await updates.install(stop, () => events.push('exit'));
+    assert.deepEqual(events, ['stop', 'stop', 'install', 'exit']);
     info.files[0]!.url = 'https://invalid.example/other.exe';
     const other = releaseUpdates(updater, () => ({}), () => {}, () => {});
     assert.equal((await other.action('check')).phase, 'error');

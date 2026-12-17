@@ -49,28 +49,35 @@ function sparkle(stage, action) {
   const burst = document.createElement('div');
   burst.className = 'touch-sparkle';
   burst.setAttribute('aria-hidden', 'true');
-  const phone = action === 'phone-reading', gaming = action === 'handheld-play';
-  const colors = phone || action === 'typing' ? ['#98fff1','#fffbea','#ffe198'] : ['#ffda78','#fff6d9','#9dfbee'];
+  const phone = action === 'phone-reading', gaming = action === 'handheld-play', typing = action === 'typing';
+  const colors = typing ? ['#98fff1','#fffbea'] : phone ? ['#88fff1','#ffda78','#fffbea'] : ['#ffda78','#fff6d9','#9dfbee'];
+  const spread = gaming ? .52 : typing ? .18 : .31;
+  const jitter = () => (Math.random() - .5) * .12;
   const stars = [[-.74,-.84,.30],[.74,-.82,.22],[-.35,-1.08,.14],[.44,-1.13,.11],[-.99,-.55,.09],[.97,-.53,.13]];
+  if (typing) stars.length = 4;
+  const count = stars.length;
+  stars.push([-.56,-.98,.042],[.85,-.67,.053],[.17,-1.14,.035]);
   for (const [i,[x,y,size]] of stars.entries()) {
-    if (action === 'typing' && i >= 4) break;
+    const dot = i >= count;
     const star = document.createElement('span');
-    star.style.cssText = 'left:'+ x +'em;top:'+ y +'em;width:'+size+'em;color:'+colors[i%3];
-    star.innerHTML = '<svg viewBox="-20 -24 40 48"><path fill="currentColor" stroke="#fff9df" stroke-width="1.5" d="M0-22Q2-3 18 0Q2 3 0 22Q-2 3-18 0Q-2-3 0-22"/><path fill="white" d="M0-12L3-2L9 0L2 3L0 12L-2 2L-9 0L-2-2Z"/></svg>';
+    star.style.cssText = 'left:'+ (x+jitter()) +'em;top:'+ (y+jitter()) +'em;width:'+size+'em;color:'+colors[i%colors.length];
+    if (dot) star.className = 'spark-dot';
+    else star.innerHTML = '<svg viewBox="-20 -24 40 48"><path fill="currentColor" stroke="#fff9df" stroke-width="1.5" d="M0-22Q2-3 18 0Q2 3 0 22Q-2 3-18 0Q-2-3 0-22"/><path fill="white" d="M0-12L3-2L9 0L2 3L0 12L-2 2L-9 0L-2-2Z"/></svg>';
     burst.append(star);
-    const drift = 'translate('+x*(gaming ? .48 : .28)+'em,-.28em)';
+    const drift = 'translate('+(x*spread+jitter())+'em,'+((typing ? -.18 : gaming ? -.35 : -.28)+jitter())+'em)';
+    const twist = Math.round((Math.random() - .5) * 70);
     star.animate([
       {transform:'scale(0) rotate(-35deg)',opacity:0},
       {transform:'scale(1.18) rotate(8deg)',opacity:1,offset:.23},
       {transform:'translateY(-.08em) scale(.89)',opacity:1,offset:.42},
-      {transform:drift+' scale(0) rotate(32deg)',opacity:0},
-    ], { duration: 720, delay:i*30, fill:'both', easing:'ease-out' });
+      {transform:drift+' scale(0) rotate('+twist+'deg)',opacity:0},
+    ], { duration: (typing ? 570 : 700) + Math.random()*70, delay: (phone ? i%2*85 + Math.floor(i/2)*15 : i*16) + Math.random()*30, fill:'both', easing:'ease-out' });
   }
   document.body.append(burst);
   const start = performance.now();
   function follow(now) {
     const head = stage.head();
-    if (!head || now - start > 890 || document.hidden || !stage.state().camera.arrived) return burst.remove();
+    if (!head || now - start > 950 || document.hidden || !stage.state().camera.arrived) return burst.remove();
     const scale = Math.min(head.r, innerHeight * .24);
     burst.style.fontSize = scale + 'px';
     burst.style.transform = 'translate('+head.x+'px,'+Math.max(scale*1.36,head.y-head.r*.27)+'px)';

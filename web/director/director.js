@@ -3,9 +3,9 @@
 // legal exit when the performer is ready. Single commands are never queued.
 
 const MIN = 60_000;
-/** @type {{touchCooldown:number, quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
+/** @type {{touchCooldown:number, handheldCooldown:number, quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
 export const timing = {
-  touchCooldown: 2_500,
+  touchCooldown: 2_500, handheldCooldown: 3_000,
   // Phone: how long she holds it after her last bubble shows (a chat with the user, a turn she started, the focus start)
   quietChat: 18_000, afterOwn: 5_000, afterFocusStart: 2_000, afterDelegation: 2_000,
   // Idle life
@@ -74,7 +74,7 @@ export class Director {
     const scene = stage.state();
     if (!this.canTouch(scene, now)) return false;
     if (!stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
-    this.nextTouch = Infinity;
+    this.nextTouch = now + (scene.action === 'handheld-play' ? timing.handheldCooldown : timing.touchCooldown);
     return true;
   }
 
@@ -124,7 +124,6 @@ export class Director {
    */
   step(f, scene) {
     const p = this.prev, now = f.now;
-    if (this.nextTouch === Infinity && !scene.touching) this.nextTouch = now + timing.touchCooldown;
     const target = scene.camera.target;
     // She types while a worker or her own time runs, and through a focus phase.
     const working = f.workers > 0 || !!f.ownTime || !!f.focusing;
@@ -136,6 +135,7 @@ export class Director {
     }
     // She reports the last finished work, or reaches out on her own: phone, without the close-up.
     if (f.companionRunId && f.companionRunId !== p.companionRunId && !this.phone && f.workers === 0
+      && !(f.focusing && f.companionTrigger === 'focus-start' && scene.action === 'sleep-breathing')
       && (f.outreach || (f.companionRunning && f.companionSource === 'notification'))) {
       this.phone = { user: false, since: now, last: now, delegated: false, trigger: f.companionTrigger };
     }
@@ -196,6 +196,9 @@ export class Director {
     }
     if (!scene.ready) return out;
     if (this.returnGreeting && scene.action === 'seated-idle') return { ...out, greet: true };
+    if (f.focusing && scene.action === 'sleep-breathing' && want === 'typing') {
+      return { ...out, perform: 'sleep-message/typing', quiet: true };
+    }
     out.perform = this.exit(scene.action, want, now);
     // Only the user's message arrives as a bubble; when she reaches out or reports, she just picks it up.
     if (want === 'phone-reading' && out.perform && !this.phone.user) out.quiet = true;

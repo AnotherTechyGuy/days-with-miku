@@ -1,6 +1,6 @@
 // Windows shell. Owns the window, starts or joins the user's backend, and relays the
 // product protocol to the page. The page never sees the backend token.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Tray, Notification, net, protocol, session, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Tray, Notification, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { constants, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { releaseUpdates } from './updates.js';
 import { closePreview, openPreview, resultOpenPath, servePreview } from './preview.js';
 import { desktopPomodoro } from './pomodoro.js';
 import { desktopPresence } from './presence.js';
-import { isMusicFile, musicDirectory, playlists } from './music-folder.js';
+import { isMusicFile, musicDirectory, musicTags, playlists } from './music-folder.js';
 import { events, request, sendRoomAction, sendTyping } from '../dist/client.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -67,7 +67,7 @@ async function requestExit() {
     exiting = true;
     mainWindow?.destroy();
   } catch (error) {
-    dialog.showErrorBox('未能确认后台退出', error.message);
+    dialog.showErrorBox('未能确认后台退出', error.message.includes('npm run cli') ? '后台连接已断开，请重新选择退出。' : error.message);
   } finally { maintaining = false; }
 }
 
@@ -86,12 +86,18 @@ function savePrefs(value) {
 }
 const bundledMusic = join(root, 'music');
 const musicFolder = () => prefs().musicFolder || bundledMusic;
-let playableFolder;
+let playableFolder, activeFiles = [], tags;
+
 function musicChanged() {
+  tags = undefined;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('music:changed');
 }
 const music = musicDirectory(musicChanged);
 const albums = () => playlists(prefs(), bundledMusic);
+function migrateMusicFolder() {
+  const old = prefs();
+  if (old.musicFolder && !old.playlists) savePrefs({ playlists: playlists(old, bundledMusic).slice(1) });
+}
 
 // A terminal may already have started a backend for this profile.
 async function ensureBackend() {
@@ -195,8 +201,15 @@ handle('api:request', async (_event, path, body) => {
 handle('music:list', async () => {
   const folder = musicFolder();
   const listing = await music.list(folder);
-  if (folder === musicFolder() && !listing.unavailable) playableFolder = folder;
+  if (folder === musicFolder() && !listing.unavailable) {
+    playableFolder = folder;
+    activeFiles = listing.files;
+  }
   return { ...listing, playlists: albums() };
+});
+handle('music:tags', (_event, folder) => {
+  if (folder !== playableFolder || folder !== musicFolder() || folder === bundledMusic) return [];
+  return tags ??= musicTags(folder, activeFiles);
 });
 handle('music:counts', async () => Promise.all(albums().map(async ({ folder }) =>
   ({ folder, count: (await music.scan(folder)).files?.length }))));
@@ -216,7 +229,7 @@ handle('music:edit', async (_event, action, folder, name) => {
   const item = items.find(p => p.folder === folder);
   if (!item) throw Error('歌单已变化，请重新选择。');
   if (action === 'select') {
-    savePrefs({ musicFolder: item.bundled ? '' : folder });
+    savePrefs({ musicFolder: item.bundled ? '' : folder, playlists: items.slice(1) });
     music.select(folder);
   } else {
     if (item.bundled) throw Error('内置歌单不能修改。');
@@ -253,6 +266,12 @@ async function openResultPath(taskId, file, runId, reveal) {
   if (error) throw Error(error);
 }
 // Never probe a network path automatically from a message.
+handle('preview:missing', async (_event, path) => {
+  // Only a confirmed missing local file permits a same-turn correction.
+  if (typeof path !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path)) return false;
+  try { await stat(path); return false; }
+  catch (error) { return error.code === 'ENOENT' || error.code === 'ENOTDIR'; }
+});
 handle('preview:document', async (_event, path) => {
   if (typeof path !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path) || !/\.(?:md|markdown)$/i.test(path)) return false;
   try {
@@ -398,6 +417,7 @@ async function open() {
     if (maintaining) return;
     if (!tray || tray.isDestroyed()) return void requestExit();
     window.hide();
+    presence.toTray();
     if (!prefs().trayHint && Notification.isSupported()) {
       try {
         const hint = new Notification({ title: app.getName(), body: '仍在后台运行。可从系统托盘打开或退出。', silent: true });
@@ -437,13 +457,14 @@ async function open() {
 app.whenReady().then(async () => {
   config = await startupConfig();
   if (!config) return app.quit();
+  migrateMusicFolder();
   serve();
   if (app.isPackaged && process.platform === 'win32') {
     app.setAppUserModelId('freezinlove.DaysWithMiku');
     const { default: updater } = await import('electron-updater');
     updates = releaseUpdates(updater.autoUpdater, prefs, savePrefs, state => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:update-state', state);
-    });
+    }, autoUpdater);
     updates.start();
   }
   // Keep Electron's development notification identity separate from the window's taskbar ID.

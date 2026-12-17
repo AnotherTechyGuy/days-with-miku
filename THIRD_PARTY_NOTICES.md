@@ -29,7 +29,7 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 | [Part 3](https://karent.jp/album/3852) | 11 フォニイ |
 
 - 欢迎语 `welcome.wav` 取自 [rinrin 的《ミクVoice vol.1》](https://piapro.jp/t/8w6J) 第 21 条，调低音高并柔化高频。
-- 七个界面音效归 Nintendo 所有，来自 [TOM-BadEN 整理的 Nintendo Switch Sounds Effect](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)。对应的原始音效名称见 [声音素材表](web/media/audio.md)。
+- 九个界面音效归 Nintendo 所有，来自 [TOM-BadEN 整理的 Nintendo Switch Sounds Effect](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)。对应的原始音效名称见 [声音素材表](web/media/audio.md)。
 
 ## 随源码提供的第三方内容
 
@@ -42,12 +42,17 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 | [Nunito](https://github.com/googlefonts/nunito) | 拉丁字形 | [SIL OFL 1.1](web/fonts/Nunito-OFL.txt) |
 | [小赖字体](https://github.com/lxgw/kose-font) | 导览手写标题，按使用字符提取子集 | [SIL OFL 1.1](web/fonts/Xiaolai-OFL.txt) |
 
+## Windows 安装版
+
+安装版内置 [Python 3.13.12 Windows 嵌入式发行版（64 位）](https://www.python.org/downloads/release/python-31312/)，用于 Skill 扫描和编辑。许可与版权声明见安装目录中的 `resources/python/LICENSE.txt`。
+
 ## 通过 npm 安装的直接依赖
 
 具体版本见 [package.json](package.json)。[package-lock.json](package-lock.json) 记录完整依赖树。各包的许可全文和版权声明随上游软件提供。
 
 | 许可 | 项目 |
 | --- | --- |
+| MIT | [electron-updater](https://github.com/electron-userland/electron-builder/tree/master/packages/electron-updater)（应用更新）、[electron-builder](https://github.com/electron-userland/electron-builder/tree/master/packages/electron-builder)（Windows 打包）、[@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)（构建安装器界面） |
 | MIT | [Pi 的 pi-ai、pi-coding-agent 与 pi-tui](https://github.com/earendil-works/pi)、[pi-web-access](https://github.com/nicobailon/pi-web-access)、[Three.js](https://github.com/mrdoob/three.js)、[Croner](https://github.com/Hexagon/croner)、[Papa Parse](https://github.com/mholt/PapaParse)、[parse5](https://github.com/inikulin/parse5)、[TypeBox](https://github.com/sinclairzx81/typebox)、[Electron](https://github.com/electron/electron)、[tsx](https://github.com/privatenumber/tsx)、[@types/node](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node) |
 | Apache-2.0 | [Photon](https://github.com/silvia-odwyer/photon)、[Video.js](https://github.com/videojs/video.js)、[PDF.js](https://github.com/mozilla/pdf.js)、[TypeScript](https://github.com/microsoft/TypeScript) |
 | BSD-3-Clause | [Highlight.js](https://github.com/highlightjs/highlight.js)、[jsdiff](https://github.com/kpdecker/jsdiff) |

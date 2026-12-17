@@ -25,6 +25,7 @@ if (desktopPage) contextBridge.exposeInMainWorld('miku', {
   onRoomVisibility: callback => listen('room:visibility', callback),
   roomParked: () => ipcRenderer.invoke('room:parked'),
   music: { list: () => ipcRenderer.invoke('music:list'), choose: () => ipcRenderer.invoke('music:choose'),
+    tags: folder => ipcRenderer.invoke('music:tags', folder),
     counts: () => ipcRenderer.invoke('music:counts'),
     edit: (action, folder, name) => ipcRenderer.invoke('music:edit', action, folder, name),
     onChanged: callback => listen('music:changed', callback) },
@@ -32,7 +33,8 @@ if (desktopPage) contextBridge.exposeInMainWorld('miku', {
     // Dropped files carry their path only through webUtils; main tells files from folders.
     dropped: files => ipcRenderer.invoke('files:kinds', [...files].map(file => webUtils.getPathForFile(file)).filter(Boolean)),
     capture: rect => ipcRenderer.invoke('files:capture', rect) },
-  preview: { document: path => ipcRenderer.invoke('preview:document', path),
+  preview: { missing: path => ipcRenderer.invoke('preview:missing', path),
+    document: path => ipcRenderer.invoke('preview:document', path),
     open: (taskId, file, runId) => ipcRenderer.invoke('preview:open', taskId, file, runId), openPath: (taskId,file,runId,folder) => ipcRenderer.invoke('preview:open-path',taskId,file,runId,folder), close: url => ipcRenderer.invoke('preview:close', url),
     onChanged: callback => listen('preview:changed', callback) },
   chatLinkMenu: target => ipcRenderer.invoke('chat:link-menu', target).catch(error => {

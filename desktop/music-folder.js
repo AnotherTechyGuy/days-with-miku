@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { watch } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
@@ -14,6 +15,40 @@ export function playlists({ musicFolder, playlists = [] }, bundled) {
   return items;
 }
 
+// Use the Windows property system in one background batch. Folder and names
+// travel as JSON on stdin, never as PowerShell source. Missing tags are fine.
+const readTags = `
+[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$data = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$directory = (New-Object -ComObject Shell.Application).NameSpace($data.folder)
+foreach ($file in $data.files) {
+  try {
+    $item = $directory.ParseName($file)
+    $title = $item.ExtendedProperty('System.Title')
+    $artist = $item.ExtendedProperty('System.Music.Artist') -join ', '
+    if ($title -or $artist) {
+      [ordered]@{ file=$file; title=[string]$title; artist=$artist } | ConvertTo-Json -Compress
+    }
+  } catch { continue }
+}`;
+export function musicTags(folder, files) {
+  if (!files.length || process.platform !== 'win32') return Promise.resolve([]);
+  return new Promise(resolve => {
+    const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const processTags = execFile(shell, ['-NoProfile','-NonInteractive','-EncodedCommand', Buffer.from(readTags,'utf16le').toString('base64')],
+      { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_err, stdout) => {
+        const entries = [];
+        for (const line of stdout.split('\n')) {
+          try { if (line.trim()) entries.push(JSON.parse(line)); } catch { /* unreadable tag */ }
+        }
+        resolve(entries);
+      });
+    processTags.stdin.on('error', () => {});
+    processTags.stdin.end(JSON.stringify({folder, files}));
+  });
+}
+
+const natural = new Intl.Collator(undefined, { numeric:true });
 export function musicDirectory(changed) {
   let folder, watcher, parent, timer, pending;
   function stopWatchingFolder() {
@@ -72,9 +107,9 @@ export function musicDirectory(changed) {
   async function scan(path) {
     try {
       const files = (await readdir(path, { withFileTypes: true }))
-        .filter(entry => entry.isFile() && isMusicFile(entry.name)).map(entry => entry.name).sort();
+        .filter(entry => entry.isFile() && isMusicFile(entry.name)).map(entry => entry.name).sort(natural.compare);
       const playlist = await readFile(join(path, 'playlist.m3u8'), 'utf8').catch(error => {
-        if (error.code === 'ENOENT') return '';
+        if (['ENOENT','EISDIR','EACCES'].includes(error.code)) return '';
         throw error;
       });
       const remaining = new Set(files);

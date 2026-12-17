@@ -310,8 +310,9 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
 .general-section .i{width:1em;height:1em}
 .album-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-label)}
 .album-name{min-width:0;width:12em;max-width:100%}
-[data-album-menu]{letter-spacing:.05em;font-family:var(--f-mono)}
-.album .settings-actions{gap:var(--space-1)}
+[data-album-menu] .i{width:1.2rem;height:1.2rem}
+.album-menu{inset:auto;margin:var(--space-1) 0;position-area:bottom span-left;justify-self:end;position-try-fallbacks:flip-block;min-width:10rem;font-size:var(--text-label)}
+.album-menu [data-remove-album]{color:var(--rose)}
 .set [data-music-error]{color:var(--rose)}
 .set [data-note]:empty{display:none}
 .setting-expand{list-style:none;width:fit-content}
@@ -369,6 +370,7 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
 #maintenance::backdrop{background:rgba(8,11,20,.32)}
 .touch-sparkle{position:fixed;left:0;top:0;pointer-events:none;z-index:3}
 .touch-sparkle span{position:absolute;translate:-50% -50%;filter:drop-shadow(0 0 4px currentColor)}
+.touch-sparkle .spark-dot{aspect-ratio:1;background:currentColor;border-radius:50%}
 .touch-sparkle svg{display:block;width:100%}
 .room-hint{
   position:fixed;z-index:5;pointer-events:none;display:flex;align-items:center;gap:var(--space-3);
@@ -384,7 +386,7 @@ body:has(.control-tip) .annotation-hint{visibility:hidden}
     right var(--duration-normal) var(--ease-out),top var(--duration-normal) var(--ease-out)
 }
 #hint .i{color:var(--teal-ink)}
-#hint::after,#focus-hint:not(.by-player)::after{
+#hint::after,#focus-hint::after{
   content:"";position:absolute;left:50%;top:100%;width:.76em;height:.76em;
   background:inherit;border-radius:0 0 .22em 0;transform:translate(-50%,-65%) rotate(45deg)
 }
@@ -1027,6 +1029,21 @@ body.chat-full #pomodoro,body[data-shot=crt] #pomodoro{display:none}
 .skill-settings label{display:flex;min-height:var(--hit-min);align-items:center;justify-content:space-between;gap:var(--space-6);font-size:var(--text-body);cursor:pointer}
 .skill-settings .bad:empty{display:none}
 
+.li[data-method] .mt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;line-height:1.55}
+.skill-history,.skill-group{border-top:1px solid var(--paper-line);padding-top:var(--space-3);min-width:0}
+.skill-history{margin:var(--space-6) var(--space-10)}
+.skill-group summary,.skill-history summary{cursor:pointer;padding:var(--space-3) 0;font-weight:var(--weight-medium)}
+.skill-group small,.skill-history small{font-size:var(--text-label);color:var(--paper-faint);white-space:nowrap}
+.skill-history .review-line{white-space:normal;padding:var(--space-2) 0}
+.skill-change{display:flex;align-items:baseline;width:100%;gap:var(--space-4);padding:var(--space-4) 0;text-align:left;font-size:var(--text-label)}
+.skill-change span{flex:1;min-width:0;overflow-wrap:anywhere}
+.skill-change:hover,.skill-group summary:hover{color:var(--teal-ink)}
+.wh:has(+ .wb .method) .tb b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.wh:has(+ .wb .method) .tb span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.method .doc{padding:0;overflow-wrap:anywhere;min-width:0}
+.method .doc pre,.skill-support pre{overflow:auto;max-width:100%;padding:var(--space-4);background:var(--paper-selected);border-radius:var(--radius-control);user-select:text}
+.skill-support{padding-left:var(--space-4);font-size:var(--text-label);overflow-wrap:anywhere}
+[data-method-error]:empty{display:none}
 .skill-pin{cursor:pointer;color:var(--paper-mid)}
 .skill-pin input{margin-right:var(--space-2)}
 .gh.fold{width:100%;margin-top:var(--space-3);cursor:pointer;text-align:left}
@@ -1035,7 +1052,6 @@ body.chat-full #pomodoro,body[data-shot=crt] #pomodoro{display:none}
 .gh.fold[aria-expanded=true] .i{transform:rotate(-90deg)}
 .li.arch{cursor:default}
 
-.skill-detail [data-pin-error]:empty{display:none}
 .li.arch .rt .b2{font-size:var(--text-label)}
 #skill-archive .bad:empty{display:none}
 #skill-archive .bad{padding:var(--space-2) var(--space-10)}

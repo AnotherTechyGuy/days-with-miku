@@ -32,7 +32,7 @@ export function contents(path: string): string | null {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
 }
 
-type Manifest = Pick<SkillEntry, 'name' | 'description'> & { path: string };
+type Manifest = Pick<SkillEntry, 'name' | 'description' | 'title'> & { path: string; main?: string };
 interface Activity {
   name: string; path: string; usedAt: string | null; touchedAt: string | null;
   managed: number; managedAt: string | null; pinned: number; archivedAt: string | null; archivePath: string | null;
@@ -72,10 +72,12 @@ export class Curator {
   private manifest(file: string): Manifest | undefined {
     checkedFile(file);
     if (!stat(file)?.isFile()) return;
-    const { name, description } = header(contents(file));
+    const raw = contents(file);
+    const { name, description } = header(raw);
+    const title = raw?.match(/^#\s+([^\r\n]+)/m)?.[1]?.trim();
     if (basename(file) !== 'SKILL.md' && !(typeof description === 'string' && description.trim())) return;
     const path = dirname(file);
-    return { path, name: typeof name === 'string' && name ? name : basename(path),
+    return { path, main: file, title, name: typeof name === 'string' && name ? name : basename(path),
       description: typeof description === 'string' && description.trim() ? description : undefined };
   }
 
@@ -116,7 +118,7 @@ export class Curator {
 
   private entry(skill: Manifest, row?: Activity): SkillEntry {
     const { name, description } = skill;
-    return { name, description, usedAt: row?.usedAt ?? undefined, managed: !!row?.managed, pinned: !!row?.pinned,
+    return { name, ...(skill.title && { title: skill.title }), description, usedAt: row?.usedAt ?? undefined, managed: !!row?.managed, pinned: !!row?.pinned,
       archivedAt: row?.archivedAt ?? undefined };
   }
 
@@ -131,6 +133,31 @@ export class Curator {
     const skill = this.manifest(join(row.archivePath, 'SKILL.md'));
     if (!skill) throw new Error('归档 Skill 文件不存在');
     return { ...skill, name: row.name };
+  }
+
+  // Read the current skill, independent of the number and order of review patches.
+  document(name: string, file?: string | null) {
+    const matches = this.active().filter(skill => skill.name === name);
+    if (matches.length !== 1 || !matches[0]?.main) throw Error('找不到唯一的在用做法');
+    const { main, path } = matches[0];
+    const files: string[] = [];
+    function visit(dir: string) {
+      if (!stat(dir)?.isDirectory()) return;
+      for (const item of readdirSync(checkedFile(dir), { withFileTypes: true })) {
+        if (hidden(item.name)) continue;
+        const child = join(dir, item.name);
+        if (item.isDirectory()) visit(child);
+        else if (item.isFile()) files.push(relative(path, child).split(sep).join('/'));
+      }
+    }
+    if (basename(main) === 'SKILL.md') {
+      for (const folder of ['references','scripts','templates']) visit(join(path, folder));
+    }
+    if (file && !files.includes(file)) throw Error('找不到此做法的配套文件');
+    const text = contents(file ? join(path, file) : main);
+    if (text === null) throw Error('文件已移除');
+    return { ...this.activeEntry(matches[0]), files, text: file ? text :
+      text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').trim() };
   }
 
   list(): SkillEntry[] {
@@ -201,17 +228,30 @@ export class Curator {
         if (!within(this.root, row.path) || !stat(row.path)) continue;
         const skill = this.activeManifest(join(row.path, 'SKILL.md'));
         if (skill?.name !== row.name || !skillIdentifier.test(row.name) || !safeSegment(row.name)) continue;
-        mkdirSync(checkedFile(this.archive), { recursive: true });
-        let dest = join(this.archive, row.name);
-        for (let collision = now; stat(dest); collision += 1000) {
-          dest = join(this.archive, row.name + '-' + iso(collision).slice(0, 19).replace(/[-T:]/g, ''));
-        }
-        this.move(row.path, dest, () => this.db.prepare('UPDATE skill_activity SET archivedAt=?,archivePath=? WHERE name=?')
-          .run(at, dest, row.name));
+        this.shelve(row, now);
         moved = true;
       } catch (error) { warn(error); }
     }
     if (moved) this.changed();
+  }
+
+  private shelve(row: Activity, now: number) {
+    mkdirSync(checkedFile(this.archive), { recursive: true });
+    let dest = join(this.archive, row.name);
+    for (let collision = now; stat(dest); collision += 1000) {
+      dest = join(this.archive, row.name + '-' + iso(collision).slice(0, 19).replace(/[-T:]/g, ''));
+    }
+    this.move(row.path, dest, () => this.db.prepare('UPDATE skill_activity SET archivedAt=?,archivePath=? WHERE name=?')
+      .run(iso(now), dest, row.name));
+  }
+
+  archiveSkill(name: string) {
+    this.validateName(name);
+    const row = this.row(name);
+    if (!row?.managed || row.archivedAt || this.activeManifest(join(row.path, 'SKILL.md'))?.name !== name)
+      throw Error('无法移除此做法');
+    this.shelve(row, this.now());
+    this.changed();
   }
 
   private move(from: string, to: string, save: () => void) {

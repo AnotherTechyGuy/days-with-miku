@@ -6,7 +6,8 @@ import { powerMonitor } from 'electron';
 export function desktopPresence(report, delay = 5000) {
   let window, visible = false, locked = false, asleep = false, sent, timer;
   const current = () => window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && visible && !locked && !asleep ? 'here' : 'away';
-  const grace = 60_000;
+  // A tray close shortens this absence's deadline, including when already minimized.
+  let grace = 60_000;
   let hiddenAt, sleepTimer, lastMode;
   // A hidden Chromium window can stop compositing even though WebGL still
   // draws. Request a swap without reading back the whole room or changing
@@ -25,7 +26,7 @@ export function desktopPresence(report, delay = 5000) {
     const page = window.webContents, hidden = current() === 'away', now = Date.now();
     if (hidden) hiddenAt ??= now;
     const elapsed = now - (hiddenAt ?? now);
-    const paused = hidden && (locked || asleep || !window.isVisible() && !window.isMinimized() || elapsed >= grace);
+    const paused = hidden && (locked || asleep || elapsed >= grace);
     const mode = paused ? 'paused' : hidden ? 'background' : 'visible';
     if (mode !== lastMode) {
       lastMode = mode;
@@ -33,7 +34,7 @@ export function desktopPresence(report, delay = 5000) {
       if (mode === 'background') frames = setInterval(present, 1000 / 60);
       page.send('room:visibility', { mode, long: elapsed >= grace, awayMs: elapsed });
     }
-    if (!hidden) hiddenAt = undefined;
+    if (!hidden) { hiddenAt = undefined; grace = 60_000; }
     else if (!paused) sleepTimer = setTimeout(room, grace - elapsed);
   }
 
@@ -66,6 +67,7 @@ export function desktopPresence(report, delay = 5000) {
       for (const name of ['minimize', 'restore', 'show', 'hide']) window.on(name, update);
       window.webContents.on('did-finish-load', () => { lastMode = undefined; update(); });
     },
+    toTray() { grace = 10_000; update(); },
     /** The page's document.visibilityState, through the preload bridge. */
     visible(value) { visible = !!value; update(); },
     // A request started before the renderer covered the scene may still

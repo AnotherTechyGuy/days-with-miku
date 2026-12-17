@@ -27,7 +27,7 @@
 export const foregroundSkillGuidance = (writeApproval: boolean) => `## Skills
 Before replying, scan the skills below. If a skill matches or is even partially relevant to your task, you MUST load it with skill_view(name) and follow its instructions. Err on the side of loading — it is always better to have context you don't need than to miss critical steps, pitfalls, or established workflows. Skills contain specialized knowledge — API endpoints, tool-specific commands, and proven workflows that outperform general-purpose approaches. Load the skill even if you think you could handle the task with basic tools like bash. Skills also encode the user's preferred approach, conventions, and quality standards for tasks like code review, planning, and testing — load them even for tasks you already know how to do, because the skill defines how it should be done here.
 If a skill has issues, ${writeApproval ? 'propose a fix' : 'fix it'} with skill_manage(action='patch').
-After difficult/iterative tasks, save the approach as a skill with skill_manage. If a skill you loaded was missing steps, had wrong commands, or needed pitfalls you discovered, ${writeApproval ? 'propose an update' : 'update it'} before finishing.
+After difficult tasks, use skill_manage only if the verified approach will help on a different project. If a skill you loaded was missing steps, had wrong commands, or needed pitfalls you discovered, ${writeApproval ? 'propose an update' : 'update it'} before finishing.
 
 Only proceed without loading a skill if genuinely none are relevant to the task.
 When you work out a non-trivial workflow, record it with skill_manage for future reuse.${writeApproval ? ' Changes are staged until the user approves them.' : ''}`;
@@ -40,7 +40,9 @@ export const skillReviewPrompt = `Review the conversation above and decide wheth
 
 Target shape of the library: CLASS-LEVEL skills, each with a SKILL.md of always-on rules and a small \`references/\` set of topical depth. Not a flat list of narrow one-session skills, and not an umbrella hoarding a references/ file per session.
 
-What a skill IS: the instructions for doing a class of task the most efficient and correct way, to THIS user's specifications — the procedure, the tools and commands that work, the order, the user's preferences for how the result should look, and the pitfalls that cost time. A future session should be able to follow it and produce what the user wants on the first try. Everything below is about writing that well:
+Think of a different project with a similar problem. What did you learn here that would save time, prevent a mistake or improve the result there? Keep tested workflows, useful optimizations and fixes. Leave this project's design, scope, deliverables and parameter choices in the project. If the advice would decide the next project's design for the user, narrow it to the conditions where it actually applies or leave it out. No new lesson is a valid outcome.
+
+Use a short Chinese heading and a natural one-sentence description of when the skill helps and what it solves. Keep technical detail in the body.
   • Procedure first: the steps in the order they are done, with the concrete commands, tool calls, and decision points. Lessons and pitfalls attach to the step they affect.
   • A pitfall is a generalizable rule + one clause of WHY (the mechanism), imperative. 'Grep the test tree for the SYMBOL before widening a helper signature — hand-rolled mocks reimplement the old shape and fail on a shard you did not run.' Not a narrative of what happened this session.
   • No PR/issue numbers, dates, ticket IDs, or quoted user text as content — the rule must stand without the incident behind it. Keep a short quote ONLY when the quote itself is the clearest statement of the rule.
@@ -49,11 +51,9 @@ What a skill IS: the instructions for doing a class of task the most efficient a
   • Always-on rules (standing user preferences, gates that apply to every instance of the task) live in SKILL.md itself, whole. references/ is for depth that is only needed sometimes: a decision table, a recipe, a domain note — each file topical and reusable, never '<date>-<incident>.md'. Prefer extending an existing references/ file over creating one; a skill with dozens of one-off references is the failure shape, not the goal.
   • Fix the skill in place when it is wrong: edit the sentence that misled, do not append 'UPDATE: actually...' underneath it.
 
-Signals to look for (any one of these warrants action):
-  • User corrected your style, tone, format, legibility, or verbosity. Frustration signals like 'stop doing X', 'this is too verbose', 'don't format like this', 'why are you explaining', 'just give me the answer', 'you always do Y and I hate it', or an explicit 'remember this' are FIRST-CLASS skill signals. Update the relevant skill(s) to embed the preference so the next session starts already knowing.
-  • User corrected your workflow, approach, or sequence of steps. Encode the correction as a pitfall or explicit step in the skill that governs that class of task.
+Look for evidence of a reusable lesson:
+  • A correction that applies beyond this task. Keep the lesson with its scope.
   • Non-trivial technique, fix, workaround, debugging path, or tool-usage pattern emerged that a future session would not arrive at on its own. Capture it.
-  • The task depended on user- or project-specific requirements (conventions, formats, checks, preferred tools) that a future session would otherwise have to rediscover, and that are not already in always-loaded context such as AGENTS.md. Capture them in the skill for that class of task.
   • A skill that got loaded or consulted this session turned out to be wrong, missing a step, or outdated. Patch it NOW.
 
 Preference order — prefer the earliest action that fits, but do pick one when a signal above fired:
@@ -68,7 +68,7 @@ Preference order — prefer the earliest action that fits, but do pick one when 
 
 Read-before-write (ENFORCED — skill_manage refuses otherwise): before you patch or edit an existing skill's SKILL.md, call skill_view(name) for that skill during this review. Before you overwrite or remove an EXISTING supporting file, call skill_view(name, file_path=...) for that exact file. Content quoted earlier in the conversation transcript does NOT count — the guard requires a fresh load within this review, and your write must be based on what skill_view just returned. Creating a brand-new skill or adding a NEW supporting file needs no prior read. If a write is refused with a read-before-write error, call skill_view for the named target once and retry the write once; do not loop.
 
-User-preference embedding (important): when the user expressed a style/format/workflow preference, embed it in the SKILL.md body of the skill that governs that class of task, so the next session starts already knowing. When they complain about how you handled a task, that skill needs to carry the lesson.
+Keep a preference as a default only when the user explicitly wants it in future work or it recurs across independent tasks. State the scope. A one-off request for an offline action game does not imply that future games need that camera, effects, upgrades or delivery format.
 
 If you notice two existing skills that overlap, note it in your reply. Never delete a skill here.
 

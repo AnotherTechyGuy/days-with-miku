@@ -78,7 +78,7 @@ export async function checkDesktopWrite(window, profile, capture) {
     if (last?.role === 'user' && user.includes('PLAN_LINK_CHECK')) {
       result = tool('write', { path: join(cwd, 'PLAN.md'), content: '# 方案落盘验收' });
     } else if (last?.role === 'tool' && user.includes('PLAN.md')) {
-      result = '方案写好了：[方案草案](write-project/PLAN.md)';
+      result = '方案写好了：[方案草案](write-project/PLAN.md) 和 [私人笔记](PLAN.md)\n\n[私人笔记卡片](PLAN.md)';
     }
     answer(res, result, ++sequence);
   });
@@ -224,9 +224,15 @@ export async function checkDesktopWrite(window, profile, capture) {
     await click(card);
     await until(() => read("document.querySelector('#ws .doc')?.innerText.includes('更新后的正文')"), 'card opens latest version');
     await click('#ws [data-nav=close]');
+    const privatePlan = join(dir, 'companion-workspace', 'PLAN.md');
+    writeFileSync(privatePlan, '# 私人笔记应保持原路径');
     await send('PLAN_LINK_CHECK');
     await until(() => read("!!document.querySelector('#stream a[data-href$=\"PLAN.md\"]')"), '链接纠正');
-    const link = '#stream a[data-href$="PLAN.md"]';
+    await until(() => read("document.querySelectorAll('#stream a[data-href$=\"PLAN.md\"]').length === 2"), '两处行内链接');
+    const link = '#stream a[data-href$="write-project/PLAN.md"]';
+    await until(() => read("!!document.querySelector('#stream button.card[data-href$=\"PLAN.md\"]:enabled')"), '独立卡片');
+    const local = await read(`[...document.querySelectorAll('#stream [data-href$="PLAN.md"]')].filter(el=>el.textContent.includes('私人笔记')).map(el=>el.dataset.href)`);
+    assert.deepEqual(local.map(path=>realpathSync(path)), [privatePlan, privatePlan]);
     assert.equal(realpathSync(await read(`document.querySelector('${link}').dataset.href`)), join(cwd, 'PLAN.md'));
     await click(link);
     await until(() => read("document.querySelector('#ws .doc')?.innerText.includes('方案落盘验收')"), '项目方案可从气泡打开');

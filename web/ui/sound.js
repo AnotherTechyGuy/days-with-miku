@@ -1,5 +1,6 @@
 // Decode bundled samples once. Nothing is scheduled while waiting for a file.
 const ui = { click: .37, open: 1, close: .44, on: .45, off: 2, send: 1.7, receive: .50 };
+const alerts = { SeDeviceFound_Dtt: 4.75, SeDialogOpen_Accent: 2.8 };
 const voice = { startup: .6, welcome: .6 * .81 };
 
 export function createSounds({ volume, startupVoice }) {
@@ -10,37 +11,34 @@ export function createSounds({ volume, startupVoice }) {
   output.connect(ctx.destination);
   master.connect(output);
   let manualMute = false, autoMute = false, background = false, timer;
+  let fadingTo;
   function fade() {
-    clearTimeout(timer);
     const silent = manualMute || autoMute && background;
+    if (fadingTo === silent) return;
+    fadingTo = silent;
+    clearTimeout(timer);
     const apply = () => {
       const now = ctx.currentTime;
       output.gain.cancelAndHoldAtTime(now);
+      // cancelAndHold may leave an old, already finished ramp as the last event.
+      output.gain.setValueAtTime(output.gain.value, now);
       output.gain.linearRampToValueAtTime(silent ? 0 : 1, now + (silent ? .45 : .65));
     };
     if (silent && !manualMute) timer = setTimeout(apply, 150);
     else apply();
   }
   function chime(kind) {
-    if (manualMute) return;
-    const notes = kind === 'complete' ? ['on', 'receive', 'on'] :
-      kind === 'work' ? ['receive', 'on'] : ['on', 'receive'];
+    const sample = samples.get(kind === 'work' ? 'SeDialogOpen_Accent' : 'SeDeviceFound_Dtt');
+    if (manualMute || !sample) return false;
     void ctx.resume();
-    const level = ctx.createGain();
-    level.gain.value = 1.55;
-    level.connect(ctx.destination);
-    notes.forEach((key, i) => {
-      const sample = samples.get(key);
-      if (!sample) return;
-      const source = ctx.createBufferSource();
-      source.buffer = sample.buffer;
-      source.playbackRate.value = kind === 'work' ? .85 + .2*i : kind === 'complete' ? .8 + .15*i : 1 - .22*i;
-      source.connect(level);
-      source.start(ctx.currentTime + .12 + i * .23);
-    });
+    const source = ctx.createBufferSource();
+    source.buffer = sample.buffer;
+    source.connect(sample.level);
+    source.start(ctx.currentTime + .12);
+    return true;
   }
   const samples = new Map();
-  for (const [group, levels] of [['ui', ui], ['voice', voice]]) {
+  for (const [group, levels] of [['ui', ui], ['voice', voice], ['ui', alerts]]) {
     for (const [name, gain] of Object.entries(levels)) {
       if (group === 'voice' && name !== startupVoice) continue;
       const url = new URL('../media/' + group + '/' + name + '.wav', import.meta.url);
@@ -50,7 +48,7 @@ export function createSounds({ volume, startupVoice }) {
       }).then(data => ctx.decodeAudioData(data)).then(buffer => {
         const level = ctx.createGain();
         level.gain.value = gain;
-        level.connect(master);
+        level.connect(levels === alerts ? ctx.destination : master);
         samples.set(name, { buffer, level });
       }).catch(error => console.warn('音频加载失败', name, error));
     }

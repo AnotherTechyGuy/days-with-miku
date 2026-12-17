@@ -573,6 +573,15 @@ assert(Math.abs(chest.getWorldPosition(new Vector3()).y-breathingHeight)<.0005,'
 // Replay the same contact at several *reaction* phases, including a fractional
 // phase across the loop boundary. The click comes earlier by the bubble delay.
 until('typing');
+go('seated-idle'); until('seated-idle');
+go('fall-asleep/sleep-breathing'); until('sleep-breathing');
+const beforeFocus = bubbles;
+assert(player.trigger('sleep-message/typing', false, true));
+assert.equal(player.state().action,'sleep-message');
+assert.equal(bubbles,beforeFocus);
+until('typing');
+assert.equal(bubbles,beforeFocus);
+console.log('Focus wakes from sleep directly to typing without a message bubble.');
 for (const phase of [45, 225, 675, 900.5]) {
   for (const destination of ['typing', 'phone-reading']) {
     go(player.state().action==='phone-reading'?'phone-putdown/seated-idle':'seated-idle');

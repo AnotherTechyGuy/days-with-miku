@@ -8,7 +8,7 @@ function samePath(left,right,windows) {
   return windows ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-export function deliveryContext(store,run) {
+export function deliveryContext(store,run,missing) {
   const deliveries = (run?.taskIds || []).flatMap(id => {
     const task = store.task(id);
     if (!task) return [];
@@ -33,17 +33,19 @@ export function deliveryContext(store,run) {
         matches.set(windows ? file.toLowerCase() : file, file);
       }
     }
-    return matches.size === 1 ? [...matches.values()][0] : fallback;
+    if (matches.size !== 1) return fallback;
+    const absent = missing ? missing(fallback) : true;
+    if (absent === undefined) return null;
+    return absent ? matches.values().next().value : fallback;
   }
   const deliveryFile = href => {
-    let path = normalize(href);
-    try { path = normalize(decodeURIComponent(href)); } catch { /* Literal filename. */ }
+    const path = normalize(href);
     const matches = [];
     for (const delivery of deliveries) {
       const windows = /^(?:[a-z]:|\/\/)/i.test(delivery.cwd);
       for (const file of delivery.files) {
         const relative = normalize(file);
-        if (samePath(relative,path,windows) || samePath(delivery.cwd+'/'+relative,path,windows)) matches.push({delivery,file});
+        if (samePath(delivery.cwd+'/'+relative,path,windows)) matches.push({delivery,file});
       }
     }
     if (matches.length !== 1) return;

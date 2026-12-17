@@ -94,7 +94,7 @@ async function start() {
   const models = modelSettings({ store, api, onAvailability: ready => chat.setEnabled(ready, '', !ready) });
   $('connect').onclick = () => connectModel($('connection'), {api, desktop, models});
   chat.setEnabled(false, '正在读取模型设置…');
-  music = createMusic({ desktop, api, sounds, blockSwitch: () => blockDistraction(true), onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
+  music = createMusic({ desktop, api, sounds, onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
   // The desk speaker in the room follows the music.
   setInterval(() => {
     if (!stage || paused) return;
@@ -110,23 +110,22 @@ async function start() {
     subscribe(listener) { activityListeners.add(listener); return () => activityListeners.delete(listener); },
   };
   let focusPhase, hintUntil = 0;
-  function remind(player, text) {
+  function remind(text) {
     const hint = $('focus-hint');
-    const box = player ? $('music').getBoundingClientRect() : stage?.crtRect();
+    const box = stage?.crtRect();
     if (!box) return;
-    hint.classList.toggle('by-player', player);
     hint.textContent = text;
     const x = box.left + box.width / 2;
     hint.style.left = Math.max(8, Math.min(innerWidth - hint.offsetWidth - 8, x - hint.offsetWidth / 2)) + 'px';
-    hint.style.top = Math.max(8, player ? box.bottom + 12 : box.top - hint.offsetHeight - 12) + 'px';
+    hint.style.top = Math.max(8, box.top - hint.offsetHeight - 12) + 'px';
     hint.classList.add('on');
     setTimeout(() => hint.classList.remove('on'), 2000);
   }
-  function blockDistraction(player = false) {
+  function blockDistraction() {
     if (!activityFocus.active()) return false;
     if (Date.now() >= hintUntil) {
       hintUntil = Date.now() + 3000;
-      remind(player, '诶，说好一起专注的。');
+      remind('诶，说好一起专注的。');
     }
     return true;
   }
@@ -142,7 +141,7 @@ async function start() {
     if (activityFocus.active() && choosingMusic) {
       crt.parkGame();
       leaveCrt();
-      remind(false, '休息结束啦，我们继续吧。');
+      remind('休息结束啦，我们继续吧。');
     }
     crt?.update({ focus });
     if (paused) direct();
@@ -224,7 +223,8 @@ async function start() {
   // From her link: open the list, then the candidate, so back lands on the list.
   function openSkill(id) {
     if (nav.current()?.kind !== 'skills') nav.open('skills', {}, { replace: true });
-    nav.open('skill', { id });
+    const item = candidates.find(c => c.id === id);
+    nav.open('skill', item?.status === 'applied' && !item.name.includes(', ') ? {name:item.name} : {id});
   }
   function openSourceTask(sessionId) {
     const task = store.tasks().find(item => item.sessionId === sessionId);

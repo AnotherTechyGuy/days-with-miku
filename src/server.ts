@@ -139,6 +139,8 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/skills/sources') return json(response, 200, work.skills.sources());
       if (url.pathname === '/skills') return json(response, 200, { candidates: work.skills.list(), reviews: work.skills.status(),
         writeApproval: work.skills.writeApproval, skills: work.skills.library.list() } satisfies SkillsOverview);
+      if (parts[0] === 'skills' && parts[1] === 'library' && parts[2] && parts[3] === 'document')
+        return json(response, 200, work.skills.library.document(parts[2], url.searchParams.get('file')));
       if (parts[0] === 'skills' && parts[1] && parts[2] === 'diff') return json(response, 200, work.skills.diff(parts[1]));
       if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId, version, protocol: 1, pid: process.pid, desktopExit: true });
       if (url.pathname === '/pomodoro') return json(response, 200, pomodoro.snapshot());
@@ -362,6 +364,10 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         return json(response, 200, { writeApproval: work.skills.writeApproval } satisfies SkillsSettings);
       }
       if (parts[0] === 'skills' && parts[1] === 'library' && parts.length === 4) {
+        if (parts[3] === 'archive') {
+          work.skills.archive(parts[2]!);
+          return json(response, 200, { archived: true });
+        }
         if (parts[3] === 'restore') return json(response, 200, work.skills.restore(parts[2]!));
         if (parts[3] === 'pin') {
           if (typeof input.pinned !== 'boolean') throw new Error('pinned 必须为布尔值');

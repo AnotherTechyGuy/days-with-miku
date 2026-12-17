@@ -6,6 +6,9 @@ import { gamePoint } from '../scene/crt-screen.js';
 import { clickKey } from '../web/games/overlay.js';
 
 test('CRT uses the actual artist and title without the repeated album suffix', () => {
+  assert.deepEqual(trackFrom('01 - Title.wav'), {file:'01 - Title.wav',title:'Title',artist:''});
+  assert.equal(trackFrom('01. 夜明けと蛍.flac').title, '夜明けと蛍');
+  assert.deepEqual(trackFrom('123.mp3',{title:'曲名',artist:'歌手'}),{file:'123.mp3',title:'曲名',artist:'歌手'});
   const file = 'ツミキ,STUDY WITH MIKU - フォニイ - STUDY WITH MIKU ver. -.mp3';
   assert.deepEqual(trackFrom(file), { file, artist: 'ツミキ,STUDY WITH MIKU', title: 'フォニイ' });
   assert.equal(trackFrom('Someone - Track - Live.mix.wav').title, 'Track - Live.mix');

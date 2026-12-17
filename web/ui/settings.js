@@ -174,13 +174,16 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
             const key = JSON.stringify([folder, playlists]);
             if (key !== last) {
               last = key;
-              list.innerHTML = playlists.map(p => `<div class="album" data-album="${esc(p.folder)}">
+              const focused = document.activeElement?.closest('[data-album]')?.dataset.album;
+              list.innerHTML = playlists.map((p,i) => `<div class="album" data-album="${esc(p.folder)}">
                 <div class="general-line"><span title="${esc(p.folder)}" class="album-title" aria-current="${p.folder === folder}">${esc(p.name)}</span>
-                <small></small>${p.bundled ? `<button class="ib" data-album-open aria-label="打开内置歌单文件夹">${icon('folder')}</button>` :
-                  `<button class="ib" data-album-menu aria-expanded="false" aria-label="管理 ${esc(p.name)}">•••</button>`}</div>
-                <div class="settings-actions" hidden><button class="text-action" data-album-open>打开文件夹</button>
-                <button class="text-action" data-rename>重命名</button><button class="text-action" data-remove-album>移除歌单</button></div>
+                <small></small><button class="ib" data-album-menu popovertarget="album-actions-${i}" aria-label="管理 ${esc(p.name)}">${icon('dots')}</button></div>
+                <div class="menu album-menu" id="album-actions-${i}" popover>
+                  <button data-album-open>${icon('folder')}打开文件夹</button>
+                  ${p.bundled ? '' : `<button data-rename>${icon('edit')}重命名</button><button data-remove-album>${icon('trash')}移除歌单</button>`}
+                </div>
               </div>`).join('');
+              if (focused) [...list.children].find(row => row.dataset.album === focused)?.querySelector('[data-album-menu]').focus({preventScroll:true});
               void desktop.music.counts().then(counts => {
                 if (signal.aborted || key !== last) return;
                 for (const row of list.children) {
@@ -229,22 +232,26 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
           if (album) {
             const folder = album.dataset.album;
             const menu = album.lastElementChild;
-            if (t.hasAttribute('data-album-menu')) {
-              menu.hidden = !menu.hidden;
-              t.setAttribute('aria-expanded', String(!menu.hidden));
-            } else if (t.hasAttribute('data-album-open')) await desktop.shell.open(folder);
+            if (t.hasAttribute('data-album-menu')) return;
+            if (menu.matches(':popover-open')) menu.hidePopover();
+            if (t.hasAttribute('data-album-open')) {
+              const error = await desktop.shell.open(folder);
+              if (error) note(error);
+            }
             else if (t.hasAttribute('data-rename')) {
               const input = document.createElement('input');
               input.className = 'album-name';
               input.setAttribute('aria-label','歌单名称');
               input.value = album.querySelector('.album-title').textContent;
-              t.before(input);
-              t.hidden = true;
-              const close = () => { input.remove(); t.hidden = false; };
+              const label = album.querySelector('.album-title');
+              const trigger = album.querySelector('[data-album-menu]');
+              label.before(input);
+              label.hidden = true;
+              const close = () => { input.remove(); label.hidden = false; };
               input.onkeydown = e => {
                 if (e.isComposing) return;
-                if (e.key === 'Escape') { e.stopPropagation(); input.onblur = null; close(); t.focus(); }
-                if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+                if (e.key === 'Escape') { e.stopPropagation(); input.onblur = null; close(); trigger.focus(); }
+                if (e.key === 'Enter') { e.preventDefault(); trigger.focus(); }
               };
               input.onblur = () => {
                 close();
@@ -253,9 +260,11 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
               };
               input.focus(); input.select();
             } else if (t.hasAttribute('data-remove-album')) {
-              if (focus.active() && music.state().folder === folder) return note('专注结束后再移除当前歌单。');
+              const selected = music.state().folder === folder;
               await desktop.music.edit('remove', folder);
+              if (!current()) return;
               pg.querySelector('[data-folder]').focus();
+              note(selected ? '已移除歌单，切回内置歌单。原文件已保留。' : '已移除歌单，原文件已保留。', 'ok');
             }
             return;
           }

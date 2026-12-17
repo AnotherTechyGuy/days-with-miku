@@ -45,6 +45,8 @@ function removeAfterExit(dir) {
 const deadline = Date.now() + 90000;
 let stage = 'startup';
 const timeout = setTimeout(() => { console.error('Desktop check timed out during ' + stage); app.exit(1); }, process.argv.includes('--companion') ? 900000 : 300000);
+const methods = process.argv.includes('--methods') && await import('./check-desktop-methods.mjs');
+if (methods) await methods.prepareMethods(process.env.MIKU_HOME);
 const settings = process.argv.includes('--settings');
 const providerFixture = settings || process.argv.includes('--providers') ? await prepareProviderFixture(process.env.MIKU_HOME) : undefined;
 const settingsMusic = settings ? await prepareSettingsMusic(profile) : undefined;
@@ -106,7 +108,10 @@ app.once('browser-window-created', async (_event, window) => {
       await wait(100);
     }
     if (welcome) await page.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
-    if (process.argv.includes('--room')) {
+    if (methods) {
+      stage = '做法去重、正文、配套文件、归档和恢复';
+      await methods.checkMethods(window, capture);
+    } else if (process.argv.includes('--room')) {
       stage = '轻触、聊天、画质、静音、托盘和备份';
       const { checkRoom } = await import('./check-desktop-room.mjs');
       await checkRoom(window, profile, capture);

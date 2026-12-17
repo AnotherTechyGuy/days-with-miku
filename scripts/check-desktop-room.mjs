@@ -26,9 +26,12 @@ export async function checkRoom(window, profile, capture) {
       type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
     });
   };
+  await until('innerWidth===1280 && innerHeight===720 && !document.body.matches(".opening,.away,[data-intro]")');
+  await wait(400);
   await until('mikuCheck.scene().ready && mikuCheck.scene().camera.arrived && ["phone-reading","seated-idle","typing","handheld-play"].includes(mikuCheck.scene().action)', 30000);
   await touch();
   await until('!!document.querySelector(".touch-sparkle svg")');
+  assert.equal(await read('document.querySelectorAll(".touch-sparkle .spark-dot").length'),3);
   assert.ok(await read('document.body.classList.contains("chat-full")'));
   await wait(170);
   await capture('touch-stars');
@@ -83,7 +86,7 @@ export async function checkRoom(window, profile, capture) {
     window.alertSounds = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function(...args) {
-      window.alertSounds.push({ rate:this.playbackRate.value, time: args[0] });
+      window.alertSounds.push({ rate:this.playbackRate.value, duration:this.buffer.duration, time: args[0] });
       return start.apply(this, args);
     };
   })()`);
@@ -96,6 +99,9 @@ export async function checkRoom(window, profile, capture) {
   window.focus();
   await until('mikuCheck.audioGain()>0 && mikuCheck.audioGain()<1', 2000);
   await until('mikuCheck.audioGain()===1', 2000);
+  await read('window.roomModes = []; void miku.onRoomVisibility(v=>roomModes.push(v))');
+  window.minimize();
+  await wait(3200);
   window.close();
   await wait(1100);
   assert.equal(window.isVisible(), false);
@@ -104,8 +110,19 @@ export async function checkRoom(window, profile, capture) {
   page.send('pomodoro:chime', 'rest');
   await wait(850);
   const notes = await read("window.alertSounds");
-  assert.equal(notes.length, 2);
-  assert.ok(notes[0].rate > notes[1].rate && notes[1].time > notes[0].time);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].rate, 1);
+  assert.ok(Math.abs(notes[0].duration - .822) < .01);
+  page.send('pomodoro:chime', 'work');
+  await wait(400);
+  assert.ok(await read('alertSounds.length===2 && alertSounds[1].rate===1 && Math.abs(alertSounds[1].duration-.8)<.01'));
+  const beforeGrace = await read('mikuCheck.frames()');
+  await wait(500);
+  assert.ok(await read('mikuCheck.frames()') > beforeGrace, '托盘前十秒仍在渲染');
+  await until('roomModes.at(-1)?.mode==="paused"',6500);
+  const elapsed = await read('roomModes.at(-1).awayMs');
+  assert.ok(elapsed>=10000 && elapsed<12500, '托盘继承最小化时长 '+elapsed);
+  await wait(300);
   const count = await read('mikuCheck.frames()');
   await wait(350);
   assert.equal(await read('mikuCheck.frames()'), count);
@@ -113,6 +130,7 @@ export async function checkRoom(window, profile, capture) {
   await until('mikuCheck.audioGain()===1 && mikuCheck.frames()>' + count);
   assert.equal(await read('document.querySelector("#input").value'), '保留草稿');
   assert.equal(await read('document.querySelector("[data-volume]").value'), '50');
+  assert.ok(await read('roomModes.at(-1).long'));
   const home = process.env.MIKU_HOME;
   const before = (await request(home, '/health')).pid;
   const previous = [dialog.showOpenDialog,dialog.showMessageBox];

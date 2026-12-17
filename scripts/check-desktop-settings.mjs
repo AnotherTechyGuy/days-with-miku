@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile, copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { dialog } from 'electron';
@@ -171,6 +171,7 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   const tip = '#settings-help-tip:popover-open';
   const count = n => until(`mikuCheck.music().tracks.length === ${n} && ${query(help)}.dataset.help.includes('共有 ${n} 首')`);
   await count(10);
+  assert.deepEqual(await read('miku.prefs.get().then(p=>p.playlists.map(x=>x.folder))'), [folder], '旧目录已持久化');
   await move('[data-open-data]');
   await visible('.control-tip');
   await shot('08-icon-hover-1600');
@@ -305,10 +306,17 @@ export async function checkSettings(window, profile, folder, provider, capture) 
     assert.equal(await read('mikuCheck.music().folder'), folder, '添加不打断当前歌单');
     const added = '[data-album]:last-child';
     await click(added + ' [data-album-menu]');
+    await visible('.album-menu:popover-open');
+    await shot('settings-album-menu');
+    press('Escape');
+    await until("!document.querySelector('.album-menu:popover-open')");
+    await click(added + ' [data-album-menu]');
     await click(added + ' [data-rename]');
-    await read("document.querySelector('.album-name').value='另一份歌单';document.querySelector('.album-name').blur()");
+    await read("document.querySelector('.album-name').value='另一份歌单'");
+    press('Enter');
     await until('mikuCheck.music().playlists.at(-1).name === "另一份歌单"');
     await read("document.querySelector('[data-playlists]').scrollIntoView({block:'center'})");
+    await until("document.activeElement.matches('[data-album-menu]')");
     await shot('settings-playlists');
     await click('#ws [data-nav=close]');
     await read("mikuCheck.openCrt()");
@@ -334,9 +342,33 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await click('[data-album]:last-child [data-remove-album]');
   await until('mikuCheck.music().playlists.length===2 && mikuCheck.music().folder === mikuCheck.music().playlists[0].folder');
   await writeFile(join(alternate, 'folder-retained.txt'), 'still writable');
+  await read(`miku.music.edit('select', ${JSON.stringify(folder)})`);
+  await until(`mikuCheck.music().folder === ${JSON.stringify(folder)}`);
+  await count(12);
   await read("document.querySelector('[data-result-tour]').scrollIntoView({block:'center'})");
   await shot('settings-about');
 
+  // A numeric filename cannot supply either the title or the artist.
+  const mp3 = (await readdir('music')).find(file => file.endsWith('.mp3'));
+  const source = join('music',mp3);
+  await copyFile(source, join(folder,'9999999.mp3'));
+  await until("mikuCheck.music().tracks.some(t=>t.file==='9999999.mp3' && t.artist && t.title!=='9999999')");
+  await writeFile(join(alternate,'2.mp3'),'bad audio');
+  await writeFile(join(alternate,'10.wav'),wav);
+  dialog.showOpenDialog = async () => ({canceled:false, filePaths:[alternate]});
+  try {
+    await read('miku.music.choose()');
+    await until('mikuCheck.music().playlists.length === 3');
+  } finally { dialog.showOpenDialog = choose; }
+  await read(`miku.music.edit('select', ${JSON.stringify(alternate)})`);
+  await until("mikuCheck.music().tracks.length===2 && mikuCheck.music().index===1 && mikuCheck.music().playing");
+  assert.equal(await read('mikuCheck.music().tracks[0].file'),'2.mp3');
+  await rm(join(alternate,'10.wav'));
+  await until('mikuCheck.music().playbackError');
+  await wait(600);
+  assert.equal(await read('mikuCheck.music().playing'),false);
+  await writeFile(join(alternate,'3.wav'),wav);
+  await until("!mikuCheck.music().playbackError && mikuCheck.music().playing && mikuCheck.music().index===1");
   const notifications = new EventEmitter();
   const builtIn = musicDirectory(() => notifications.emit('change'));
   try {

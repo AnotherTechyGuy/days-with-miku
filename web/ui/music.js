@@ -3,17 +3,19 @@
 // tells the backend what is playing so she knows (memory only there).
 import { icon } from './panel.js';
 
-export function trackFrom(file) {
-  const name = file.replace(/\.[^.]+$/, '');
+export function trackFrom(file, tags) {
+  const raw = file.replace(/\.[^.]+$/, '');
+  const name = raw.replace(/^\d{1,3}(?:\.\s+|\s+-\s+|\s*_\s*)/, '') || raw;
   const cut = name.indexOf(' - ');
-  if (cut <= 0) return { file, artist: '', title: name };
+  if (cut <= 0) return { file, artist: tags?.artist?.trim() || '', title: tags?.title?.trim() || name };
   const artist = name.slice(0, cut).trim(), title = name.slice(cut + 3).trim();
   // Keep the real filename for playback. Hide the album credit repeated in the title.
   const short = /(?:^|,)STUDY WITH MIKU$/.test(artist) ? title.replace(/ - STUDY WITH MIKU ver\. -$/, '') : title;
-  return { file, artist, title: short || title || name };
+  return { file, artist: tags?.artist?.trim() || (tags?.title?.trim() === artist ? '' : artist),
+    title: tags?.title?.trim() || short || title || name };
 }
 
-export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwitch }) {
+export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
   const row = document.getElementById('music');
   const audio = new Audio();
   let volume = .5, playlists = [], muteAway = false;
@@ -21,20 +23,22 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
   const ducking = context.createGain();
   ducking.connect(output);
   function chime(kind) {
+    if (!sounds.chime(kind)) return;
     const gain = ducking.gain, now = context.currentTime;
     gain.cancelAndHoldAtTime(now);
+    gain.setValueAtTime(gain.value, now);
     gain.linearRampToValueAtTime(.25, now + .12);
-    gain.setValueAtTime(.25, now + .8);
-    gain.linearRampToValueAtTime(1, now + 1.45);
-    sounds.chime(kind);
+    gain.setValueAtTime(.25, now + .95);
+    gain.linearRampToValueAtTime(1, now + 1.60);
   }
   desktop.pomodoro.onChime(chime);
   const playingPreviews = new Set();
   const applyVolume = () => { audio.volume = volume * (playingPreviews.size ? .15 : 1); };
   let tracks = [], index = -1, folder = '', playableFolder = '', unavailable = false;
   let wantsPlayback = true, request = 0, initialized;
-  const listeners = new Set();
-  const state = () => ({ tracks, playlists, index, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder, unavailable });
+  const listeners = new Set(), failed = new Set();
+  let playbackError = false;
+  const state = () => ({ tracks, playlists, index, playbackError, playing: !audio.paused, progress: audio.duration ? audio.currentTime / audio.duration : 0, folder, unavailable });
   let reported = '';
   function report() {
     const track = tracks[index];
@@ -60,6 +64,13 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
     const track = tracks[index];
     row.hidden = !track;
     if (!track) return;
+    if (playbackError) {
+      title.textContent = title.title = '歌单中没有可播放的歌曲';
+      artist.hidden = true;
+      toggleButton.setAttribute('aria-label', '重试播放');
+      toggleButton.querySelector('use').setAttribute('href', '#play');
+      return;
+    }
     title.textContent = title.title = track.title;
     artist.textContent = artist.title = track.artist;
     artist.hidden = !track.artist;
@@ -84,6 +95,8 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
     }
   }
   function play(i) {
+    failed.clear();
+    playbackError = false;
     if (!tracks.length) return;
     wantsPlayback = true;
     const playing = select((i + tracks.length) % tracks.length);
@@ -92,6 +105,7 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
   }
   function toggle() {
     if (index < 0) return;
+    if (playbackError) return play(index);
     wantsPlayback = audio.paused;
     if (wantsPlayback) void audio.play().catch(() => {}); else audio.pause();
   }
@@ -120,11 +134,14 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
       select(-1);
     }
     if (playlistChanged) {
+      const retry = playbackError;
+      playbackError = false;
+      failed.clear();
       playableFolder = folder;
-      tracks = nextFiles.map(trackFrom);
+      tracks = nextFiles.map(file => trackFrom(file));
       const names = new Map(nextFiles.map((file, i) => [file, i]));
       const current = previous[previousIndex]?.file;
-      const surviving = sameFolder ? names.get(current) : undefined;
+      const surviving = sameFolder && !retry ? names.get(current) : undefined;
       if (surviving !== undefined) index = surviving;
       else if (!tracks.length) select(-1);
       else {
@@ -135,14 +152,32 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds, blockSwi
     }
     update();
     for (const listener of listeners) listener(state());
+    if (nextFiles?.length) void desktop.music.tags(folder).then(tags => {
+      if (ticket !== request || !tags.length) return;
+      const tagged = new Map(tags.map(item => [item.file, item]));
+      tracks = nextFiles.map(file => trackFrom(file, tagged.get(file)));
+      update();
+    }).catch(() => {}); // Tag lookup must never hold up playback or model selection.
   }
   desktop.music.onChanged(() => void reload().catch(() => {}));
   row.addEventListener('click', event => {
     const m = event.target.closest('[data-m]')?.dataset.m;
-    if ((m === 'next' || m === 'prev') && blockSwitch()) return;
     if (m === 'pp') toggle();
     if (m === 'next') void play(index + 1);
     if (m === 'prev') void play(audio.currentTime > 3 ? index : index - 1);
+  });
+  // Only finishing a track or retrying explicitly resets the skip cycle.
+  // A decoder may emit 'playing' before it discovers a corrupt frame.
+  audio.addEventListener('error', () => {
+    if (!audio.error || !tracks[index]) return;
+    failed.add(tracks[index].file);
+    for (let step = 1; step < tracks.length; step++) {
+      const next = (index + step) % tracks.length;
+      if (!failed.has(tracks[next].file)) { select(next); update(); return; }
+    }
+    playbackError = true;
+    audio.pause();
+    update();
   });
   audio.addEventListener('ended', () => void play(index + 1));
   audio.addEventListener('play', update);

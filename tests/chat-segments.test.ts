@@ -111,6 +111,9 @@ test('repair relative links using only unique successful writes and reported fil
     sessions: new Map([['worker', { cwd:'X:/work/other' }]]), runs: new Map([['report', { files:['PLAN.md', 'demo.html'] }]])
   }}, { writtenFiles:['X:\\work\\test2\\PLAN.md'], taskIds:['a'], reportedRuns:{a:'report'} });
   const fallback = 'X:/private/test2/PLAN.md';
+  const own = deliveryContext({}, { writtenFiles:['X:/elsewhere/test2/PLAN.md'] }, () => false);
+  assert.equal(own.resolveFile('test2/PLAN.md', fallback), fallback);
+  assert.equal(ctx.deliveryFile('PLAN.md'), undefined, 'cards cannot bypass ambiguous path resolution');
   assert.equal(ctx.resolveFile('test2/plan.md', fallback), 'X:/work/test2/PLAN.md');
   assert.equal(ctx.resolveFile('other/demo.html', fallback), 'X:/work/other/demo.html');
   for (const path of ['PLAN.md','../test2/PLAN.md','wrong/PLAN.md','Y:/test2/PLAN.md','https://example.org/demo.html']) {

@@ -73,6 +73,10 @@ export class WorkSkillReviews {
     if (forCompanion && !details.sources.every(s => this.allowed(s.sessionId))) throw new Error('这项候选的来源不支持复盘');
     return details;
   }
+  archive(name: string) {
+    this.library.archiveSkill(name);
+    this.revision++;
+  }
   restore(name: string) {
     const skill = this.library.restore(name);
     this.revision++;

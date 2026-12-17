@@ -1,6 +1,6 @@
 import { app, dialog } from 'electron';
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -66,10 +66,42 @@ export async function replaceLegacyBackend(dataDir) {
   return true;
 }
 
+// An interrupted shutdown can leave either marker. No lock removal or
+// termination here: the next backend launch owns stale-lock recovery.
+function backendGone(dir) {
+  try {
+    const pids = new Set();
+    const lock = join(dir, 'server.lock');
+    if (existsSync(lock)) pids.add(Number(readFileSync(lock, 'utf8')));
+    if (existsSync(join(dir, 'server.json'))) pids.add(connection(dir).pid);
+    for (const pid of pids) {
+      if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+      try { process.kill(pid, 0); return false; }
+      catch (error) { if (error.code !== 'ESRCH') return false; }
+    }
+    return true;
+  } catch { return false; }
+}
+
 export async function closeDesktop(window, dataDir, pomodoro, presence) {
-  if (!existsSync(join(dataDir, 'server.lock')) && !existsSync(join(dataDir, 'server.json'))) return true;
-  const { pid, desktopExit } = await request(dataDir, '/health');
-  if (!desktopExit || !Number.isSafeInteger(pid) || pid <= 0) throw Error('后台版本已变化，请先从对应版本关闭后台。');
+  let health;
+  while (!health) {
+    if (backendGone(dataDir)) return true;
+    try {
+      health = await request(dataDir, '/health', undefined, 3000);
+      if (!health?.desktopExit || !Number.isSafeInteger(health.pid) || health.pid <= 0) throw Error();
+    } catch {
+      health = undefined;
+      if (backendGone(dataDir)) return true;
+      const { response } = await dialog.showMessageBox(window.isVisible() && !window.isMinimized() ? window : null, {
+        type: 'warning', message: '无法确认后台状态',
+        detail: '仅退出桌面不会终止后台进程。仍在运行的任务可能继续执行。',
+        buttons: ['取消', '重试', '仅退出桌面'], defaultId: 0, cancelId: 0,
+      });
+      if (response !== 1) return response === 2;
+    }
+  }
+  const { pid } = health;
   const stop = confirmed => request(dataDir, '/maintenance', {
     action: 'desktop-exit', pid, confirmed, ...pomodoro.exitState(),
   });
@@ -115,8 +147,7 @@ export async function maintain(window, action, dataDir, updates, restart, prepar
   try {
     if (action === 'install') {
       if (!updates) throw Error('当前版本不支持自动更新。');
-      await updates.install(stop);
-      prepareExit();
+      await updates.install(stop, prepareExit);
       stopped = false;
       return;
     }

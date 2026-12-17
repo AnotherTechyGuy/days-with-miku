@@ -124,21 +124,19 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
     await a.until("document.querySelector('[data-focus=pause]')?.checkVisibility()");
     const song = await a.read('mikuCheck.music().index');
     await a.click('#music [data-m=next]');
-    await a.until("document.querySelector('#focus-hint.on')?.textContent==='诶，说好一起专注的。'");
-    assert.equal(await a.read('mikuCheck.music().index'), song);
+    await a.until('mikuCheck.music().index!==' + song);
+    assert.equal(await a.read("!!document.querySelector('#focus-hint.on')"), false);
     await a.read('mikuCheck.openCrt()');
-    await wait(400);
+    await a.until("document.querySelector('#focus-hint.on')?.textContent==='诶，说好一起专注的。'");
     assert.equal(await a.read('mikuCheck.shot()'), 'main');
-    await a.until("document.querySelector('#focus-hint').checkVisibility({visibilityProperty:true,opacityProperty:true})");
-    await shot('focus-reminder');
-    await wait(2900);
+    await wait(3100);
     const crt = await a.read(`(() => {
       for(let y=480;y<715;y+=16) for(let x=300;x<510;x+=16)
         if (mikuCheck.crtHit(x,y)) return {x,y};
     })()`);
     assert.ok(crt);
     for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({type,...crt,button:'left',clickCount:1});
-    await a.until("document.querySelector('#focus-hint.on:not(.by-player)')?.checkVisibility({visibilityProperty:true,opacityProperty:true})");
+    await a.until("document.querySelector('#focus-hint.on')?.checkVisibility({visibilityProperty:true,opacityProperty:true})");
     await wait(250);
     assert.equal(await a.read('mikuCheck.shot()'), 'main');
     await shot('focus-crt-reminder');

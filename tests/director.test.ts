@@ -27,7 +27,7 @@ test('a long return uses a silent seated greeting once, following legal exits', 
   assert.equal(director.step({...base,now:5},ready('seated-idle')).greet,undefined);
 });
 
-test('head touch stays local to stable loops and shares one cooldown after release', () => {
+test('head touch stays local to stable loops and measures cooldown from successful touch', () => {
   const d = new Director();
   const typing = { ...ready('typing'), camera: {target:'main', arrived:true} };
   const phone = { ...typing, action:'phone-reading', camera: {target:'phone', arrived:true} };
@@ -46,10 +46,14 @@ test('head touch stays local to stable loops and shares one cooldown after relea
   d.step({...base, now:900}, {...typing, touching:true});
   assert.equal(d.touch(stage, 1100),false);
   d.step({...base, now:1200},typing);
-  assert.equal(d.touch(stage, 3699),false);
-  assert.equal(d.canTouch(phone,3699),false);
-  assert.ok(d.touch({...stage, state:()=>phone},3700));
+  assert.equal(d.touch(stage, 2499),false);
+  assert.equal(d.canTouch(phone,2499),false);
+  assert.ok(d.touch({...stage, state:()=>phone},2500));
   assert.deepEqual(amounts,[.72,1]);
+  assert.ok(d.touch({...stage, state:()=>({...typing,action:'handheld-play'})},5000));
+  assert.equal(d.canTouch(phone,7999),false);
+  assert.equal(d.canTouch(typing,8000),true);
+  assert.equal(d.canTouch({...typing,touching:true},8000),false);
 });
 
 test('visible clips describe what she is doing, not the next camera or animation destination', () => {
@@ -228,7 +232,8 @@ test('while the user focuses she types the whole phase; a pause lets her sit bac
   assert.equal(out.perform, 'handheld-dock/seated-idle', 'Focus starting mid-game puts the handheld away');
   assert.equal(out.herPlay, undefined, 'A game cut short is not a finished session');
   out = d.step({ ...base, now: 2, focusing: true }, ready('sleep-breathing'));
-  assert.equal(out.perform, 'wake-up/seated-idle');
+  assert.equal(out.perform, 'sleep-message/typing');
+  assert.equal(out.quiet, true);
   out = d.step({ ...base, now: 3, focusing: false }, ready('typing'));
   assert.equal(out.perform, 'seated-idle', 'Paused or resting: back to idle');
 });
