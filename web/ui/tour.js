@@ -28,7 +28,7 @@ const cross = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4 Q9 10 1
 export function createTours(stage, free) {
   const dialog = document.getElementById('tour'), hint = document.getElementById('tour-hint');
   const key = 'room-tour';
-  let timer, index, steps;
+  let timer, index, steps, roomTourPending = false;
   const panelSize = new ResizeObserver(resized);
   // The room never waits for this local subset. Keep one typeface for the whole tour.
   let handReady = false;
@@ -37,7 +37,10 @@ export function createTours(stage, free) {
   const available = () => free() && stage.state().camera.arrived && !document.querySelector('dialog[open], :popover-open, .focus-panel:not([hidden]), #stream .ask')
     && !document.body.matches('.ui-hidden,.opening,.away');
   function finish() {
-    if (!dialog.classList.contains('result-guide')) localStorage.setItem(key, 'done');
+    if (!dialog.classList.contains('result-guide')) {
+      roomTourPending = false;
+      localStorage.setItem(key, 'done');
+    }
     dialog.close();
     dialog.replaceChildren();
     panelSize.disconnect();
@@ -201,6 +204,7 @@ export function createTours(stage, free) {
   // an unfinished visit, opens the room normally and keeps manual replay.
   const page = document.body.dataset;
   return {
+    blocksCrt: () => !!page.intro || roomTourPending,
     result(holder, kind) {
       return offerResultTour(holder,kind,{
         settled: () => stage.state().camera.arrived,
@@ -214,7 +218,7 @@ export function createTours(stage, free) {
         delete page.intro;
         return;
       }
-      page.intro = 'chat';
+      page.intro = open ? 'chat' : 'avatar';
       // available() waits for the last bubble in the normal chat queue.
       if (!open) schedule(() => {
         hint.toggleAttribute('data-hand', handReady);
@@ -231,10 +235,13 @@ export function createTours(stage, free) {
       } else if (manual) page.intro = 'returning';
     },
     roomArrived() {
+      // Reveal the controls for positioning, but keep the CRT locked through the invitation.
+      roomTourPending = true;
       delete page.intro;
       schedule(() => invite(stops.slice(1)), 800);
     },
     replay() {
+      roomTourPending = true;
       hint.hidden = true;
       schedule(() => begin(stops), 400);
     },

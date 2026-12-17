@@ -86,7 +86,7 @@ function sparkle(stage, action) {
   follow(start);
 }
 
-export function roomPointer({ stage, crt, director, chat, herNow, openCrt, select, focusing }) {
+export function roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt, select, focusing }) {
   const room = document.getElementById('stage');
   const radio = hint(document.getElementById('hint')), status = hint(document.getElementById('her-now'));
   let point, down;
@@ -113,7 +113,7 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, selec
     const head = stage.head();
     const overHead = head && Math.hypot(x - head.x, y - head.y) <= head.r;
     // The case stays put for the entire main shot, even during a press.
-    const overCrt = !overHead && target === 'main' && (point.radio ??= !!crt.hit(x, y, true));
+    const overCrt = !overHead && target === 'main' && !blocksCrt() && (point.radio ??= !!crt.hit(x, y, true));
     const kind = overHead ? 'head' : overCrt ? 'radio' : null;
     if (down && down.kind !== kind) down = null;
     stage.crtFeedback(overCrt, overCrt && !!down);

@@ -217,6 +217,15 @@ export async function checkWelcome(window, capture) {
     return [getComputedStyle(el).fontSize, el.offsetHeight];
   })`);
   const arrival = await read('window.firstMessagePose');
+  const checkAvatar = async highlighted => {
+    assert.deepEqual(await read(`(() => {
+      const hit = selector => {
+        const el = document.querySelector(selector), box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+      };
+      return [hit('#chat-open'), hit('#chat-peek'), hit('#stage'), document.querySelector('#chat-open .spot').checkVisibility()];
+    })()`), [true, false, false, highlighted]);
+  };
   assert.equal(arrival.prematureUI, false, '第一条消息前应只显示房间');
   const roomControls = 'Array.from(document.querySelectorAll("#music,#pomodoro,#rail-top,#rail-low")).filter(el => el.checkVisibility({visibilityProperty:true})).length';
   assert.equal(await read(roomControls), 0);
@@ -229,6 +238,20 @@ export async function checkWelcome(window, capture) {
   assert.equal(arrival.camera.target, 'main');
   console.log('初见消息显示时', arrival.action, '第', Math.round(arrival.frame), '帧');
   await capture('first-phone');
+  await checkAvatar(false);
+  if (process.argv.includes('--early-chat')) {
+    await click('#chat-open');
+    await until('document.querySelectorAll("#stream .say").length === 3');
+    await wait(700);
+    assert.ok(await read('document.body.matches(".chat-full") && document.querySelector("#tour-hint").hidden'));
+    await read('document.querySelector("#stage").dispatchEvent(new PointerEvent("pointerdown"))');
+    await until('!!document.querySelector("#tour[open] [data-go]")');
+    await click('#tour [data-go]');
+    await click('#tour [data-exit]');
+    await read('mikuCheck.openCrt()');
+    await until('mikuCheck.shot() === "crt"');
+    return;
+  }
   // Leave chat closed through the entire exchange, including putting the phone away.
   const bubbles = 'document.querySelectorAll("#stream .say").length';
   for (const n of [2, 3]) {
@@ -242,6 +265,7 @@ export async function checkWelcome(window, capture) {
   assert.equal(await read('document.querySelector("#chat-peek").textContent'), await read('document.querySelectorAll("#stream .say")[2].textContent.trim()'));
   await until('!document.querySelector("#tour-hint").hidden');
   await wait(300);
+  await checkAvatar(true);
   assert.equal(await read('document.querySelector("#ws").hidden'), true);
   assert.equal(await read(roomControls), 0);
   await capture('hello');
@@ -250,7 +274,15 @@ export async function checkWelcome(window, capture) {
   assert.ok(held >= 4500, '放下手机应从最后一个气泡计时');
   console.log('未展开聊天时已收到三条，最后一条后', held, 'ms 开始放下手机');
   await until('mikuCheck.scene().action === "seated-idle"');
-  await click('#chat-open');
+  const originalSize = window.getContentSize();
+  window.setContentSize(960,540);
+  await wait(350);
+  await checkAvatar(true);
+  await capture('hello-small');
+  assert.equal(await read('document.querySelector("#chat-open").focus(); document.activeElement.id'), 'chat-open');
+  for (const type of ['keyDown','char','keyUp']) window.webContents.sendInputEvent({type,keyCode:'Enter'});
+  await until('document.body.matches(".chat-full")');
+  window.setContentSize(...originalSize);
   assert.equal(await read(roomControls), 0);
   assert.ok(await read('document.querySelector("#tour-hint").hidden'));
   assert.equal(await read(bubbles), 3);
@@ -373,6 +405,7 @@ export async function checkWelcome(window, capture) {
     } finally { inspector.detach(); }
     await read('document.querySelector("#stage").dispatchEvent(new PointerEvent("pointerdown"))');
     await until(roomControls + ' === 4');
+    await read('mikuCheck.openCrt()');
     assert.ok(await read('mikuCheck.scene().camera.arrived && mikuCheck.shot() === "main"'));
     await wait(400);
     assert.equal(await read('document.querySelector("#tour").open'), false);
@@ -380,6 +413,8 @@ export async function checkWelcome(window, capture) {
     await until('!!document.querySelector("#tour[open] [data-go]")');
     await wait(350); await capture('invite');
     await click('#tour [data-go]');
+    await read('mikuCheck.openCrt()');
+    assert.equal(await read('mikuCheck.scene().camera.target'), 'main');
     const current = 'Array.from(document.querySelectorAll("#tour .tour-dots button")).findIndex(b => b.hasAttribute("aria-current")) + 1';
     assert.ok(await read(`document.querySelector('#tour').hasAttribute('data-hand') &&
       getComputedStyle(document.querySelector('#tour .tour-line p')).fontFamily === getComputedStyle(document.body).fontFamily`),
@@ -410,6 +445,10 @@ export async function checkWelcome(window, capture) {
       await click('#tour [data-next]');
     }
     await click('#tour [data-go]');
+    await read('mikuCheck.openCrt()');
+    await until('mikuCheck.shot() === "crt"');
+    await read('mikuCheck.leaveCrt()');
+    await until('mikuCheck.shot() === "main" && mikuCheck.scene().camera.arrived');
     // The two entry points use the same control sizes at the same viewport.
     window.setContentSize(...size);
     await click('[data-open=settings]');

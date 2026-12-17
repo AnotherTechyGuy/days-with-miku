@@ -258,7 +258,7 @@ async function start() {
   // ---- shots ----
   let shot = 'main', choosingMusic = false;
   function openCrt(tab = 'radio', gameId) {
-    if (!crt || blockDistraction()) return;
+    if (!crt || tour.blocksCrt() || blockDistraction()) return;
     choosingMusic = true;
     nav.close();
     crt.show(tab, gameId);
@@ -510,7 +510,7 @@ async function start() {
       void refreshBoard();
       direct();
       curtain.opening(stage, finishOpening);
-      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, select, focusing: activityFocus.active });
+      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt: tour.blocksCrt, select, focusing: activityFocus.active });
       loading.hidden = true;
       roomChanged(visibility);
       localStorage.setItem('miku-opening-day', opening.day);
