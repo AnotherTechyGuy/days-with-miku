@@ -74,11 +74,14 @@ export function resolveHere(target, cwd) {
 }
 
 // Links in her messages are chips: local files open in the panel, web links show their domain.
+function linkPath(href, cwd) {
+  try { href = decodeURIComponent(href); } catch { /* Literal filename. */ }
+  return resolveHere(href, cwd);
+}
+
 function chipLinks(renderFile, cwd) {
   return (label, rawHref, embed) => {
-    let target = rawHref;
-    try { target = decodeURIComponent(rawHref); } catch { /* Literal filename. */ }
-    target = resolveHere(target, cwd);
+    const target = linkPath(rawHref, cwd);
     // Reported files are matched by absolute path, so a link relative to her directory finds them too.
     const delivered = renderFile?.(label, target, embed);
     if (delivered !== undefined || embed === undefined || embed) return delivered;
@@ -95,11 +98,17 @@ function domain(url) {
 const bareUrls = html => html.replace(/<a data-href="(https?:[^"]+)">\1<\/a>/g,
   (_, url) => `<a class="lk" data-href="${url}" title="${url}">${esc(domain(url.replaceAll('&amp;', '&')))}</a>`);
 
-export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, onHer, currentAction, onExpand }) {
+export function documentMarkdown(text, file) {
+  const folder = file.slice(0, Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+  return bareUrls(markdown(text, chipLinks(undefined, folder)));
+}
+
+export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent, onLink, onHer, currentAction, onExpand }) {
   const $ = id => document.getElementById(id);
   const chat = $('chat'), stream = $('stream'), input = $('input'), ctxRow = $('ctx'), comp = $('comp');
   const opener = $('chat-open'), badge = opener.querySelector('.badge'), peek = $('chat-peek'), latest = $('chat-latest');
-  const nodes = new Map(), thumbs = new Map();
+  const nodes = new Map();
+  let interruptTimer;
   let context = null, pinned = true;
   const sendButton = $('send-btn');
   // Only explicit clicks awaiting an HTTP receipt. Never persist or replay these on reconnect.
@@ -149,28 +158,42 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
   }
 
   // ---- transcript ----
-  function herReply(list, key, text, done, run, at, history) {
+  function herReply(list, key, text, done, run, at, history, documents) {
     const ctx = run ? deliveryContext(store, run) : {};
     const cwd = store.state.sessions.get(store.state.companionId)?.cwd;
     const md = source => bareUrls(markdown(source, chipLinks(ctx.renderFile, cwd)));
     const { parts: all, pending } = segments(text, done);
     const parts = all.slice(0, reveal(key, all, history, run));
     const more = parts.length < all.length;
-    const bodies = parts.map(part => part.kind === 'sticker' ? '' : md(part.text));
-    // Entries into reported work go at the bottom of her last card, or after her last message.
+    const bodies = parts.map(part => {
+      if (!part.href) return part.kind === 'sticker' ? '' : md(part.text);
+      const path = linkPath(part.href, cwd);
+      const match = ctx.deliveryFile?.(path) || ctx.deliveryFile?.(part.href);
+      return match?.attrs || `data-href="${esc(path)}"`;
+    });
+    // An inline card can contain any remaining task entries. A document opens its own result panel.
     const entries = done && run && !more ? ctx.entries() : '';
-    const image = done && run && !more ? ctx.image() : undefined;
-    const lastCard = parts.findLastIndex(part => part.kind === 'card');
+    const lastCard = parts.findLastIndex(part => part.kind === 'card' && !part.href);
+    const image = lastCard >= 0 && done && run && !more ? ctx.image() : undefined;
     parts.forEach((part, i) => {
-      let html;
+      let html, card, documentPath;
+      if (part.href) {
+        // A draft link can arrive before the write tool. Wait for the turn to finish.
+        if (!documents) return;
+        const target = linkPath(part.href, cwd);
+        const id = target.replaceAll('\\', '/').toLowerCase();
+        if (documents.has(id)) return;
+        documents.add(id);
+        if (bodies[i].startsWith('data-href=')) documentPath = target;
+      }
       if (part.kind === 'sticker') html = stickerHtml(part.tag);
       else if (part.kind === 'bubble') html = `<div class="bub say md">${bodies[i]}</div>`;
       else {
         const own = i === lastCard;
-        const thumb = own && image ? `<button class="thumb" data-task="${esc(image.taskId)}" data-run="${esc(image.runId || '')}" data-file="${esc(image.file)}" aria-label="查看 ${esc(image.file)}"></button>` : '';
-        html = `<div class="card">${thumb}<div class="card-hd">${esc(part.title)}</div><div class="card-bd md">${bodies[i]}</div>${own && entries ? `<div class="card-acts">${entries}</div>` : ''}</div>`;
+        if (!part.href) card = { title: part.title, body: bodies[i], image: own && image, entries: own ? entries : '' };
+        html = `<button class="card" aria-controls="ws"${part.href ? ' ' + bodies[i] : ''}>${icon('file')}<span>${esc(part.title)}</span>${icon('back')}</button>`;
       }
-      list.push({ key: `${key}/${i}`, her: true, at, peek: plainLine(part), html: `<div class="av"></div>${html}` });
+      list.push({ key: `${key}/${i}`, her: true, at, card, documentPath, peek: plainLine(part), html: `<div class="av"></div>${html}` });
     });
     if (entries && lastCard < 0) list.push({ key: key + '/entries', her: true, at, html: `<div class="av"></div><div class="entries">${entries}</div>` });
     return { pending, more };
@@ -221,6 +244,7 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
       const started = Date.parse(run.queuedAt || run.startedAt) || 0;
       const preview = store.preview(run.id);
       const liveRun = store.isLive(run);
+      const documents = liveRun ? undefined : new Set();
       const outreachLike = run.source === 'review';
       if (run.source === 'user') user(run.id + '/in', run.input, run.taskMessages?.[0], started, history);
       const arrived = liveRun ? (outreachLike ? '' : preview?.text) : run.result;
@@ -236,12 +260,12 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
       for (let i = 0; i <= run.directives.length; i++) {
         if (i) user(`${run.id}/d${i}`, run.directives[i - 1], run.taskMessages?.[i], started, history);
         if (!waiting) run.earlierReplies?.forEach((item, n) => {
-          if (Math.min(item.after, run.directives.length) === i) more = herReply(list, `${run.id}/e${n}`, item.text, true, run.trigger ? run : undefined, seenAt(`${run.id}/e${n}`, started, history), history).more || more;
+          if (Math.min(item.after, run.directives.length) === i) more = herReply(list, `${run.id}/e${n}`, item.text, true, run.trigger ? run : undefined, seenAt(`${run.id}/e${n}`, started, history), history, documents).more || more;
         });
         if (after === i && text && !/^\s*NO_REPLY\s*$/.test(text)) {
           split = list.length;
           const key = run.id + '/e' + (run.earlierReplies?.length ?? 0);
-          const shown = herReply(list, key, text, !liveRun || !!preview?.textDone, run, seenAt(key, Date.parse(run.endedAt) || started, history), history);
+          const shown = herReply(list, key, text, !liveRun || !!preview?.textDone, run, seenAt(key, Date.parse(run.endedAt) || started, history), history, documents);
           pending = shown.pending; more = shown.more || more;
         }
       }
@@ -250,7 +274,15 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
       if (waiting || more) revealing = true;
       // While a sent message waits for the user to stop writing, she has not started: no dots yet.
       if (waiting || more || run.status === 'running' && (!text || pending || preview?.textDone) && !outreachLike) {
-        list.push({ key: run.id + '/typing', her: true, html: `<div class="av"></div><div class="bub">${dots}</div>` });
+        // Only a live turn can be interrupted. Paced history and queued input also show dots.
+        let interrupt = '';
+        if (run.status === 'running' && !run.trigger && !run.stopRequested && !waiting && !more) {
+          const shell = preview?.tool === 'bash' || preview?.tool === 'powershell';
+          const remaining = shell ? 0 : Date.parse(run.startedAt) + 10000 - Date.now();
+          if (remaining > 0) interruptTimer = setTimeout(() => render(store.state), remaining);
+          else interrupt = `<button class="ib interrupt" data-interrupt="${esc(run.id)}" aria-label="停止当前回复" title="停止当前回复">${icon('stop')}</button>`;
+        }
+        list.push({ key: run.id + '/typing', her: true, html: `<div class="av"></div><div class="bub writing">${dots}${interrupt}</div>` });
         // Model retries and waits are system facts, shown in plain text.
         if (preview?.activity) list.push({ key: run.id + '/activity', sys: true, html: esc(preview.activity) });
       }
@@ -259,14 +291,16 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
         if (notice.link) list.push({ key: `${run.id}/n${n}`, sys: true, urgent: true, text: notice.text,
           html: `${esc(notice.text)} <a href="#" data-href="${esc(notice.link)}">去查看</a>` });
       });
-      const failure = run.error || failed[run.status];
+      if (run.stopError) list.push({ key: run.id + '/stop-error', sys: true, urgent: true, text: '停止失败：' + run.stopError, html: esc('停止失败：' + run.stopError) });
+      const runError = run.status === 'stopped' ? undefined : run.error;
+      const failure = runError || failed[run.status];
       // A failure is one plain line; the full text (stacks, paths) stays in the tooltip.
-      const firstLine = run.error?.split(/\r?\n/)[0].replace(/\s+Require stack:.*$/, '');
+      const firstLine = runError?.split(/\r?\n/)[0].replace(/\s+Require stack:.*$/, '');
       // Limits, images and keys rejected by the service are fixed in model settings.
-      const fix = run.error && modelFixable.test(run.error) ? ' <a href="#" data-href="miku:settings/model">去模型设置</a>' : '';
+      const fix = runError && modelFixable.test(runError) ? ' <a href="#" data-href="miku:settings/model">去模型设置</a>' : '';
       if (failure && run.source !== 'review') list.push({ key: run.id + '/err', sys: true, urgent: true,
-        text: run.error ? '出错了：' + firstLine : failure,
-        html: run.error ? `<span title="${esc(run.error)}">${esc('出错了：' + firstLine)}</span>${fix}` : esc(failure) });
+        text: runError ? '出错了：' + firstLine : failure,
+        html: runError ? `<span title="${esc(runError)}">${esc('出错了：' + firstLine)}</span>${fix}` : esc(failure) });
       const mine = list.splice(begin), hers = mine.splice(split - begin);
       if (history) for (const item of [...mine, ...hers]) {
         item.history = true;
@@ -358,10 +392,11 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
   function render(state, older) {
     if (frame) { cancelAnimationFrame(frame); frame = undefined; }
     const anchor = older && expanded && !pinned && readingAnchor();
+    clearTimeout(interruptTimer);
     const list = items(state, older);
     if (pageError) list.unshift({key:'history-error',sys:true,html:'<button data-retry-history>未能加载更早的消息，点击重试</button>'});
     const keep = new Set(list.map(item => item.key));
-    for (const [key, el] of nodes) if (!keep.has(key)) { el.remove(); nodes.delete(key); dropThumb(key); }
+    for (const [key, el] of nodes) if (!keep.has(key)) { el.remove(); nodes.delete(key); }
     let previous = null;
     list.forEach((item, i) => {
       let el = nodes.get(item.key);
@@ -374,7 +409,24 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
       // Her consecutive messages share one avatar, shown beside the last of them.
       const cls = item.time ? 'ts' : item.sys ? 'sys' : item.me ? 'm me' + (list[i + 1]?.me ? '' : ' tail') : 'm her' + (list[i + 1]?.her ? '' : ' tail');
       if (el.className !== cls) el.className = cls;
-      if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; fillThumb(item.key, el); }
+      if (el.dataset.html !== html) {
+        el.innerHTML = html; el.dataset.html = html;
+        if (item.documentPath && desktop.preview?.document) {
+          const button = el.querySelector('.card');
+          button.disabled = true;
+          desktop.preview.document(item.documentPath).catch(() => false).then(ok => {
+            if (ok) { button.disabled = false; return; }
+            const note = document.createElement('span');
+            note.className = 'bub say';
+            note.textContent = button.textContent.trim() + '（文件暂不可用）';
+            button.replaceWith(note);
+          });
+        }
+      }
+      if (item.card) {
+        const button = el.querySelector('.card');
+        button.onclick = () => onOpenCard({ ...item.card, opener: button });
+      }
       if (previous ? previous.nextSibling !== el : stream.firstChild !== el) (previous ? previous.after(el) : stream.prepend(el));
       // Animate only new bubbles without changing the scroll anchor.
       if (arriving) animate(el, [{ opacity: .28, translate: '0 .35rem' }, { opacity: 1, translate: '0 0' }]);
@@ -384,26 +436,6 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
     if (pinned) stream.scrollTop = stream.scrollHeight;
     else if (anchor && anchor.el.isConnected) stream.scrollTop += anchor.el.getBoundingClientRect().top - anchor.top;
     checkHistory();
-  }
-
-  // A card's preview image comes from the task's own output through the result preview.
-  function fillThumb(key, el) {
-    const button = el.querySelector('.thumb');
-    if (!button) return dropThumb(key);
-    const { task, run, file } = button.dataset;
-    const cached = thumbs.get(key);
-    const show = url => { if (button.isConnected) button.innerHTML = `<img alt="" src="${esc(url)}">`; };
-    if (cached?.file === file) return cached.url.then(show, () => {});
-    dropThumb(key);
-    const url = desktop.preview.open(task, file, run || undefined);
-    thumbs.set(key, { file, url });
-    url.then(show, () => { button.remove(); });
-  }
-  function dropThumb(key) {
-    const cached = thumbs.get(key);
-    if (!cached) return;
-    thumbs.delete(key);
-    cached.url.then(url => desktop.preview.close(url), () => {});
   }
 
   // ---- collapsed: her avatar, an unread count and a one-line peek ----
@@ -481,23 +513,32 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
   }).observe(stream);
   latest.onclick = () => { pinned = true; stream.scrollTop = stream.scrollHeight; latest.hidden = true; };
 
-  stream.addEventListener('click', async event => {
-    if (event.target.closest('[data-retry-history]')) return loadOlder();
+  function openLink(event) {
+    const opener = event.target.closest('button.card');
     const task = event.target.closest('[data-task]');
-    if (task) return onOpenTask({id:task.dataset.task,file:task.dataset.file,runId:task.dataset.run,
+    if (task) return onOpenTask({opener,id:task.dataset.task,file:task.dataset.file,runId:task.dataset.run,
       changes:task.hasAttribute('data-changes'),listFiles:task.hasAttribute('data-list-files')});
     const link = event.target.closest('[data-href]');
-    if (link) { event.preventDefault(); return onLink(link.dataset.href); }
-    const ask = event.target.closest('[data-ask]');
-    if (ask) {
-      const button = event.target.closest('[data-answer], [data-answer-field]');
-      if (!button) return;
-      const raw = button.hasAttribute('data-answer-field') ? ask.querySelector('[data-field]').value : button.dataset.answer;
-      const value = raw === 'true' ? true : raw === 'false' ? false : raw === '' ? undefined : raw;
-      await api(`/sessions/${encodeURIComponent(ask.dataset.session)}/answer`, { id: ask.dataset.ask, value }).catch(error => system(error.message));
+    if (link) { event.preventDefault(); return onLink(link.dataset.href, opener); }
+  }
+  stream.addEventListener('click', async event => {
+    if (event.target.closest('[data-retry-history]')) return loadOlder();
+    const interrupt = event.target.closest('[data-interrupt]');
+    if (interrupt) {
+      interrupt.disabled = true;
+      try { await api('/messages/interrupt', { runId: interrupt.dataset.interrupt }); }
+      catch (error) { interrupt.disabled = false; system(error.message); }
+      return;
     }
+    const ask = event.target.closest('[data-ask]');
+    if (!ask) return openLink(event);
+    const button = event.target.closest('[data-answer], [data-answer-field]');
+    if (!button) return;
+    const raw = button.hasAttribute('data-answer-field') ? ask.querySelector('[data-field]').value : button.dataset.answer;
+    const value = raw === 'true' ? true : raw === 'false' ? false : raw === '' ? undefined : raw;
+    await api(`/sessions/${encodeURIComponent(ask.dataset.session)}/answer`, { id: ask.dataset.ask, value }).catch(error => system(error.message));
   });
-  stream.addEventListener('contextmenu', async event => {
+  async function linkMenu(event) {
     const delivery = event.target.closest('[data-task][data-file]');
     const href = event.target.closest('[data-href]')?.dataset.href;
     const file = delivery?.dataset.file ?? (href && chatFilePath(href));
@@ -512,7 +553,8 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
         else onLink(href);
       }
     } catch (error) { system(error.message); }
-  });
+  }
+  stream.addEventListener('contextmenu', linkMenu);
 
   // Report only the current composer facts. Retries reuse the original interaction times.
   let typing = { draft:false }, clearedAt, pickerAt;
@@ -821,6 +863,7 @@ export function createChat({ store, api, desktop, onOpenTask, onSent, onLink, on
   document.addEventListener('visibilitychange', () => render(store.state));
 
   return {
+    openLink, linkMenu,
     // Start the unread preview when the user leaves the CRT.
     setHidden(hidden) {
       if (chat.hidden === hidden) return;

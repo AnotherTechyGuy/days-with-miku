@@ -523,7 +523,9 @@ test('two unanswered ordinary messages pause musing, not stories, and a long ret
     f.tick(45 * min); await f.finishMain();
     assert.match(f.factory.inputs.at(-1)!.text, /现在 12 月 9 日 00:44/);
     assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /还没回/);
-    assert.match(f.factory.opened.at(-1)!.rolePrompt ?? '', /还不睡呀[^。]*一晚最多一次/);
+    const prompt = f.factory.opened.at(-1)!.rolePrompt ?? '';
+    assert.match(prompt, /时间是用户设备的本地时间/);
+    assert.doesNotMatch(prompt, /还不睡呀|一晚最多一次/);
     f.tick(90 * min); await f.finishMain();
     assert.match(f.factory.inputs.at(-1)!.text, /连续 1 次/);
     f.tick(4 * hour); assert.equal(f.factory.inputs.length, 3);

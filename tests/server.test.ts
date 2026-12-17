@@ -245,3 +245,35 @@ test('model selection persists through delayed opening and restart without chang
     factory.finish(id); await backend.work.wait(id);
   } finally { release(); await backend.close(); tmp.cleanup(); }
 });
+
+test('interrupting the visible chat turn preserves queued user messages and independent work', async () => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state')), factory = new ControlledFactory();
+  let now = Date.now();
+  const app = await startServer(config, factory, () => now);
+  const work = app.work, main = work.companionId;
+  work.setOwnTimeLevel('off');
+  const tick = () => { now += 3000; work.backgroundTick(); };
+  const post = (text: string) => request<MessageReceipt>(config.dataDir, '/messages', { text });
+  const interrupt = (runId: string) => request<{ message: string }>(config.dataDir, '/messages/interrupt', { runId });
+  try {
+    const task = work.delegate('background', 'independent', tmp.dir('project'));
+    const first = await post('long lookup');
+    tick();
+    await until(() => factory.pending.has(main) && factory.pending.has(task.sessionId));
+    const next = await post('keep this');
+    await assert.rejects(interrupt(task.runId), /无法中断/);
+    await assert.rejects(request(config.dataDir, '/messages/interrupt', {}), /runId/);
+    assert.equal(work.getRun(first.runId).status, 'running');
+    assert.equal((await interrupt(first.runId)).message, '已请求停止');
+    await until(() => work.getRun(first.runId).status === 'stopped');
+    assert.equal(work.getRun(next.runId).status, 'queued');
+    tick();
+    await until(() => factory.pending.has(main));
+    await assert.rejects(interrupt(first.runId), /无法中断/);
+    assert.equal(work.getRun(next.runId).status, 'running');
+    assert.equal(work.getRun(task.runId).status, 'running');
+    assert.equal(factory.inputs.filter(x => x.id === main && x.text.includes('keep this')).length, 1);
+    factory.finish(main);
+    await work.wait(main);
+  } finally { await app.close(); tmp.cleanup(); }
+});

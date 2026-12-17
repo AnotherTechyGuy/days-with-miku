@@ -466,8 +466,9 @@ test('forked review preserves the worker wire prefix, blocks writes, cancels dia
     assert.deepEqual(readFileSync(session.ref!), sourceBytes);
     const [first, afterBatch] = f.requests.filter(isForkReview);
     assert.deepEqual(first!.tools, workerWire.tools);
-    const workerContract = '你最后一条回复会交给 Miku 转告用户。写清做了什么、改了哪些文件（包括用命令生成或修改的）、确认到哪一步、还有什么没做完或需要用户定。';
-    assert.ok(workerWire.messages[0].content.includes(workerContract));
+    const workerContract = workerWire.messages[0].content.match(/你所在的任务已在后台运行[^\n]+\n你的最后一条回复是给 Miku 的工作回报。[^\n]+/)?.[0];
+    assert.ok(workerContract);
+    assert.match(workerContract, /前台运行[\s\S]*实际成果[\s\S]*验证情况/);
     const [system, ...history] = workerWire.messages;
     assert.deepEqual(first!.messages.slice(0, -2), [{ ...system, content: system.content.replace(workerContract + '\n', '') }, ...history]);
     assert.equal(first!.messages.at(-2).role, 'assistant');

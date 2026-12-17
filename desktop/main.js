@@ -2,8 +2,8 @@
 // product protocol to the page. The page never sees the backend token.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { constants, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -172,6 +172,14 @@ async function openResultPath(taskId, file, runId, reveal) {
   const error = await shell.openPath(path);
   if (error) throw Error(error);
 }
+// Never probe a network path automatically from a message.
+handle('preview:document', async (_event, path) => {
+  if (typeof path !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path) || !/\.(?:md|markdown)$/i.test(path)) return false;
+  try {
+    await access(path, constants.R_OK);
+    return (await stat(path)).isFile();
+  } catch { return false; }
+});
 handle('preview:open', (event, taskId, selected, runId) => openPreview(event.sender.id, resultRequest, taskId, selected, runId));
 handle('preview:open-path', (_event, taskId, file, runId, folder) => openResultPath(taskId, file, runId, folder));
 handle('preview:close', (_event, url) => closePreview(url));

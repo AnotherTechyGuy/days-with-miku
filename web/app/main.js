@@ -5,7 +5,7 @@ import { createStore } from './store.js';
 import { chatFilePath, createChat } from '../ui/chat.js';
 import { modelSettings } from '../ui/models.js';
 import { createPanel, icon } from '../ui/panel.js';
-import { tasksPanel, taskPanel, localFilePanel } from '../ui/tasks.js';
+import { tasksPanel, taskPanel, localFilePanel, cardPanel } from '../ui/tasks.js';
 import { skillsPanel, skillPanel } from '../ui/skills.js';
 import { settingsPanel } from '../ui/settings.js';
 import { resourceAddPanel, resourcePanel } from '../ui/resources.js';
@@ -65,19 +65,20 @@ async function start() {
     store, api, desktop, currentAction,
     onExpand: (open, manual) => tour?.chat(open, manual),
     onOpenTask: params => openTaskResult(nav,params),
+    onOpenCard: card => nav.open('card', card, { replace: true }),
     onSent: () => { userSendAt = Date.now(); sounds.play('send'); },
     onHer: firstBubbleOf => {
       sounds.play('receive');
       if (firstBubbleOf?.trigger === 'introduction') tour?.firstVisit(chat.expanded());
     },
-    onLink: href => {
+    onLink: (href, opener) => {
       // Her internal links open our own panels; they never reach the system.
       const inner = /^miku:(skill\/(.+)|settings\/(resources|model))$/.exec(href);
       if (inner) return inner[2] ? openSkill(decodeURIComponent(inner[2])) : nav.open('settings', { page: inner[3] === 'model' ? 'model' : 'ext' }, { replace: true });
       if (href.startsWith('miku:')) return;
       const file = chatFilePath(href);
       if (file) {
-        nav.open('localFile',{file},{replace:nav.current()?.kind === 'localFile'});
+        nav.open('localFile',{file, opener: opener || nav.current()?.params?.opener});
       } else desktop.shell.open(href).catch(error => chat.system(error.message));
     },
   });
@@ -120,6 +121,7 @@ async function start() {
       diary: diaryPanel({ api, store, focus: activityFocus }),
       tasks: tasksPanel({ store }), task: taskPanel({ store, api, desktop, chat, annotate, onPlayback: music.duck,
         onPreview: (holder, kind) => tour?.result(holder, kind) }),
+      card: cardPanel({desktop,chat}),
       localFile: localFilePanel({desktop,chat,onPlayback:music.duck}),
       skills: skillsPanel({ api, store }), skill: skillPanel({ api, store, onChanged: refreshSkills, onOpenTask: openSourceTask }),
       settings: settingsPanel({ api, desktop, music, models, store, focus: activityFocus, showTour: () => {

@@ -3,10 +3,21 @@
 
 export const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Absolute file paths may include spaces. Use the same link grammar for cards and inline links.
+const inlineToken = /`([^`]+)`|(!?)\[([^\]]*)\]\((?:<([^<>]*?)>|((?:[a-z]:[\\/]|\\\\|\/)(?:[^()\n]|\([^()\n]*\))*)|([^\s()]*(?:\([^()]*\)[^\s()]*)*))\)/gi;
+
+export function standaloneDocument(source) {
+  const match = source.matchAll(inlineToken).next().value;
+  if (!match || match[0] !== source || match[1] || match[2] || !match[3].trim()) return;
+  const href = match[4] ?? match[5]?.trim() ?? match[6];
+  if (!/\.(?:md|markdown)$/i.test(href) || /^(?:\/\/|#)/.test(href)) return;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[a-z]:[\\/]/i.test(href)) return;
+  return { title: match[3].trim(), href };
+}
+
 function inlineMarkup(text, renderFile) {
   const tokens = [];
-  // An absolute file path may contain spaces (X:\Days with Miku\…); it runs to the closing parenthesis.
-  const source = text.replaceAll('\u0000','').replace(/`([^`]+)`|(!?)\[([^\]]*)\]\((?:<([^<>]*?)>|((?:[a-z]:[\\/]|\\\\|\/)(?:[^()\n]|\([^()\n]*\))*)|([^\s()]*(?:\([^()]*\)[^\s()]*)*))\)/gi,
+  const source = text.replaceAll('\u0000','').replace(inlineToken,
     (_, code, embed, label, spaced, local, plain) => {
       let html;
       if (code !== undefined) html = renderFile?.('',code) ?? '<code>'+escapeHtml(code)+'</code>';
@@ -41,10 +52,12 @@ export function markdown(source, renderFile) {
     if (heading) { const level = Math.min(4, heading[1].length + 2); out.push(`<h${level}>${inline(heading[2])}</h${level}>`); i++; continue; }
     if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
       const ordered = /^\s*\d/.test(line), items = [];
+      const start = ordered ? Number.parseInt(line, 10) : 1;
       while (i < lines.length && (ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/).test(lines[i])) {
         items.push(`<li>${inline(lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ''))}</li>`); i++;
+        if (ordered) while (i < lines.length && !lines[i].trim()) i++;
       }
-      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`); continue;
+      out.push(ordered ? `<ol${start === 1 ? '' : ` start="${start}"`}>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`); continue;
     }
     if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] || '')) {
       const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(cell => inline(cell.trim()));

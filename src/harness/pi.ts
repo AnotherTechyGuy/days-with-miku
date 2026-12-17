@@ -1,9 +1,9 @@
 import { constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
-  buildSessionContext, convertToLlm, createEditToolDefinition, createWriteToolDefinition, createAgentSessionFromServices, createAgentSessionServices, DefaultPackageManager, hasTrustRequiringProjectResources, ProjectTrustStore,
+  DEFAULT_MAX_BYTES, detectSupportedImageMimeTypeFromFile, buildSessionContext, convertToLlm, createEditToolDefinition, createWriteToolDefinition, createAgentSessionFromServices, createAgentSessionServices, DefaultPackageManager, hasTrustRequiringProjectResources, ProjectTrustStore,
   loadProjectContextFiles, ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, type ExtensionAPI, type ExtensionFactory, type InlineExtension,
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
@@ -36,7 +36,7 @@ function realToolPath(root: string, path: string) {
   let ancestor = path;
   for (;;) {
     try { lstatSync(ancestor); break; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || ancestor === root) throw error; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || ancestor === root || dirname(ancestor) === ancestor) throw error; }
     suffix.unshift(basename(ancestor));
     ancestor = dirname(ancestor);
   }
@@ -57,15 +57,25 @@ function validWritePaths(root: string, input: unknown, pathFor: (path: string, c
   } catch { /* Unresolvable paths are blocked. */ }
 }
 
-function privateWriteGuard(cwd: string, pathFor: (path: string, cwd: string) => string): ExtensionFactory {
+// Prevent accidental edits by the main file tools, including through directory links.
+// The shell has the user's permissions. This is not a process sandbox.
+function readOnlyNotes(cwd: string, dataDir: string, pathFor: (path: string, cwd: string) => string): ExtensionFactory {
+  const notes = resolve(dataDir, 'memory');
+  const inside = (root: string, path: string) => {
+    const rel = relative(root, path);
+    return !isAbsolute(rel) && rel.split(sep)[0] !== '..';
+  };
   return pi => {
     pi.on('tool_call', ({ toolName, input }) => {
-      if (toolName !== 'edit' && toolName !== 'write') return;
-      const paths = validWritePaths(cwd, input.path, pathFor);
-      if (!paths) return { block: true, reason: '只能写你的私人目录。长期手记留到回顾时整理，其他工作文件交给任务去改。' };
-      if (paths.some(path => extname(path).toLowerCase() !== '.md')) {
-        return { block: true, reason: '你只能写 .md 文件（方案、笔记）。要做出来的东西，交给任务去做。' };
+      if (toolName !== 'write' && toolName !== 'edit') return;
+      if (typeof input.path !== 'string') return;
+      try {
+        const path = pathFor(input.path, cwd);
+        if (!inside(notes, path) && !inside(realToolPath(dataDir, notes), realToolPath(dataDir, path))) return;
+      } catch {
+        return { block: true, reason: '无法确认写入位置，请检查路径。' };
       }
+      return { block: true, reason: '聊天时手记只读，留到回顾时整理。' };
     });
   };
 }
@@ -252,7 +262,8 @@ export class PiSessionFactory implements ExecutionFactory {
     activate(options: OpenOptions, model: ReturnType<ModelRuntime['getModel']>): Promise<void>;
   }>();
 
-  constructor(private readonly config: AppConfig, private readonly apiKey = readApiKey(config), private readonly webAccess = false) { configurePiDirectory(config.dataDir); }
+  constructor(private readonly config: AppConfig, private readonly apiKey = readApiKey(config), private readonly webAccess = false,
+    private readonly beforeShell?: () => Promise<unknown>) { configurePiDirectory(config.dataDir); }
 
   setUsageRecorder(record: (usage: ModelUsage) => void) { this.usageRecorder = record; }
 
@@ -519,10 +530,15 @@ export class PiSessionFactory implements ExecutionFactory {
             `Background review denied non-whitelisted tool: ${toolName}. Allowed here: skill_view/skills_list/read/grep/find/ls to read, skill_manage(action='patch'|...) to change skills. Do not retry ${toolName}.` };
         });
       }] : isMain
-        ? [...extensionsWithWeb, privateWriteGuard(options.cwd, native.resolveToolPath), companionContext(options.appendPrompt, () => notesSnapshot, () => speakingFirst,
+        ? [...extensionsWithWeb, readOnlyNotes(options.cwd, this.config.dataDir, native.resolveToolPath), companionContext(options.appendPrompt, () => notesSnapshot, () => speakingFirst,
           async (event, model) => (await summarize(event.preparation, model, event.signal, true))!, settings,
           inputs)]
         : options.ownTime ? [...extensionsWithWeb, studioGuard(options.ownTime.studio, native.resolveToolPath)] : [...extensionsWithWeb];
+    if (this.beforeShell) extensionFactories.push(pi => {
+      pi.on('tool_call', async ({ toolName }) => {
+        if (toolName === 'bash' || toolName === 'powershell') await this.beforeShell!();
+      });
+    });
     if (options.memoryReview || !isolatedResources) extensionFactories.push(media);
     if (options.memoryReview && options.aboutYou) extensionFactories.push(pi => {
       // Only a subsequent model step can use a read as its basis, never another
@@ -627,10 +643,9 @@ export class PiSessionFactory implements ExecutionFactory {
       tools: options.memoryReview ? ['read', 'edit', 'write', ...(options.tools ?? []).map(t => t.name)]
         : options.ownTime ? ['+read', powershell ? '+powershell' : '+bash', '+edit', '+write']
         : options.skillReview && !reviewSource ? customTools.map(tool => tool.name)
-        : isMain ? ['+ls'] : powershell ? ['-bash', '+powershell'] : undefined,
+        : powershell ? ['-bash', '+powershell'] : undefined,
       // An old transcript or extension must not reactivate the unusable bash tool.
-      excludeTools: isMain ? ['bash', 'powershell', 'grep', 'find']
-        : powershell && !(options.skillReview && !reviewSource) ? ['bash'] : undefined,
+      excludeTools: powershell && !(options.skillReview && !reviewSource) ? ['bash'] : undefined,
     });
     if (isMain) applyCompanionContextWindow(settings, session.model);
     if (modelFallbackMessage) notice(modelFallbackMessage, 'warning');
@@ -772,15 +787,27 @@ export class PiSessionFactory implements ExecutionFactory {
       if (!attachments?.length) return undefined;
       // The CLI helper exits its process on invalid paths. Report ordinary input
       // errors before calling it so the session remains usable.
+      const sizes = new Map<string, number>();
       for (const path of attachments) {
         await access(path);
-        signal?.throwIfAborted();
-        if (!(await stat(path)).isFile()) throw new Error(`附件不是普通文件：${path}`);
+        const file = await stat(path);
+        if (!file.isFile()) throw new Error(`附件不是普通文件：${path}`);
+        if (!await detectSupportedImageMimeTypeFromFile(path)) sizes.set(path, file.size);
         signal?.throwIfAborted();
       }
-      // As in CLI @file input, AgentSession applies the selected model's image limits.
-      const files = await native.files.processFileArguments(attachments, { autoResizeImages: false });
+      // Share one Pi read budget across text attachments. Keep small inputs and
+      // Pi's native image handling even when a large report comes first.
+      let remaining = Math.min(DEFAULT_MAX_BYTES, Math.floor((session.model?.contextWindow ?? Infinity) / 4));
+      const references = new Set<string>();
+      for (const [path, size] of [...sizes].sort((a, b) => a[1] - b[1])) {
+        if (size <= remaining) remaining -= size;
+        else references.add(path);
+      }
+      const files = await native.files.processFileArguments(attachments.filter(path => !references.has(path)), { autoResizeImages: false });
       signal?.throwIfAborted();
+      for (const path of references) {
+        files.text += `<file name="${resolve(path)}">附件共 ${sizes.get(path)} 字节，正文未展开，可按需读取原文件。</file>\n`;
+      }
       return { text: files.text, images: await compressImages(files.images) };
     };
     const maintenance = isMain ? companionMaintenance(session, native.prepareCompaction, summarize, () => !!running, refreshNotes) : undefined;

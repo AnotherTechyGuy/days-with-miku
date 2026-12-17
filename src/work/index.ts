@@ -32,6 +32,7 @@ interface ActiveRun {
   done: Promise<void>;
   deliveries: Promise<unknown>;
   accepting: boolean;
+  stopping?: Promise<void>;
   privateInput?: (environment: string, active: ActiveRun) => string | undefined;
   share?: Share;
   arcadeSeen?: ArcadeStanding;
@@ -153,7 +154,7 @@ export class WorkService {
     });
     const existing = this.store.sessions().find(session => session.role === 'companion');
     const cwd = resolve(options.dataDir, 'companion-workspace');
-    for (const folder of ['plans', 'research', 'projects']) mkdirSync(resolve(existing?.cwd ?? cwd, folder), { recursive: true });
+    for (const folder of ['cards', 'plans', 'research', 'projects']) mkdirSync(resolve(existing?.cwd ?? cwd, folder), { recursive: true });
     this.companionId = existing?.id ?? this.createSession('companion', 'Miku', cwd).id;
     const now = this.now(), random = options.random ?? Math.random;
     this.presence = new Presence(this.store, now, random);
@@ -628,7 +629,8 @@ export class WorkService {
       '除非用户明确要求隔离，否则直接使用指定目录，不自行建立副本或 worktree。当前工作目录可能被其他会话同时使用。修改前核对相关文件，保留非本任务的已有修改；发现外部变化时重新读取并调整，无法协调时报告具体问题。不要覆盖或撤销他人的工作。';
     const workerPrompt = role === 'worker' ? '\n有文件交付时，用 work_deliver 报告本轮交给用户的最终文件，包括脚本生成的文件。' : '';
     const report = role === 'worker' && !review
-      ? '\n你最后一条回复会交给 Miku 转告用户。写清做了什么、改了哪些文件（包括用命令生成或修改的）、确认到哪一步、还有什么没做完或需要用户定。' : '';
+      ? '\n你所在的任务已在后台运行，用户能在面板查看。命令直接在当前终端前台运行并等它结束，避免脱离终端后无法停止。仅在用户要求服务持续运行时单独启动，并说明停止方法。'
+        + '\n你的最后一条回复是给 Miku 的工作回报。客观陈述，省略第一人称主语。写清实际成果、修改的文件（包括用命令生成或修改的文件）、验证情况，以及尚未完成或需要用户决定的事项。区分搜索线索、实际读过的资料和亲自验证的结果。' : '';
     return { projectContext: true, appendPrompt: collaboration + workerPrompt + report, tools };
   }
 
@@ -990,7 +992,6 @@ export class WorkService {
     return { task, run,
       elapsed: run.startedAt ? (run.endedAt ? Date.parse(run.endedAt) : this.now()) - Date.parse(run.startedAt) : undefined,
       preview: this.active.get(task.sessionId)?.preview,
-      reply: run.result || this.store.runs(task.sessionId).findLast(item => item.result)?.result,
     };
   }
 
@@ -1188,7 +1189,8 @@ export class WorkService {
     if (session.role === 'companion' && /^\/(compact|fork)(\s|$)/.test(text)) throw new Error('主 Agent 自动管理上下文；手动压缩与历史分支用于普通 session 和 worker');
     if (!text.trim()) throw new Error('输入不能为空');
     const active = this.active.get(sessionId);
-    if (active?.record.stopRequested) throw new Error('该会话正在停止；停止完成后可继续发送消息');
+    if (active?.record.stopRequested && !(sessionId === this.companionId && mode === 'followUp'))
+      throw new Error('该会话正在停止；停止完成后可继续发送消息');
     this.checkSessionModel(session);
     if (!active) {
       if (!queued) return this.queueMessage(sessionId, text, source, { attachments, message, roomAction });
@@ -1347,22 +1349,55 @@ export class WorkService {
     this.trimIdleWorkers();
   }
 
-  async stop(sessionId: string): Promise<void> {
+  // A chat interrupt targets exactly the visible turn. A session stop also cancels queued work.
+  requestStop(sessionId: string, chatRunId?: string) {
     this.getSession(sessionId);
-    if (this.storageError) { await this.options.factory.stop?.(sessionId); return; }
-    this.endQueued(this.store.queued(sessionId), 'stopped', '排队消息未执行；已随本次停止取消，可按需重新发送。');
     const active = this.active.get(sessionId);
-    if (!active) {
-      this.drainNotifications();
-      return;
+    if (chatRunId !== undefined) {
+      if (sessionId !== this.companionId || !active || active.record.id !== chatRunId ||
+          active.record.trigger || !active.accepting) throw new Error('这次回复已经结束或无法中断。');
+      if (active.record.stopRequested) return { accepted: true, message: '正在停止' };
     }
-    active.record.stopRequested = true;
-    this.store.saveRun(active.record);
-    this.emit({ type: 'run', sessionId, runId: active.record.id });
-    active.abort.abort();
+    if (this.storageError) throw new Error(this.storageError);
+    const queued = chatRunId === undefined ? this.store.queued(sessionId) : [];
+    this.endQueued(queued, 'stopped', '排队消息未执行；已随本次停止取消，可按需重新发送。');
+    if (!active || !active.accepting) {
+      this.drainNotifications();
+      return { accepted: queued.length > 0, message: queued.length ? '已停止' : '没有正在执行的工作' };
+    }
+    const run = active.record;
+    run.stopRequested = true;
+    delete run.stopError;
+    this.store.saveRun(run);
+    this.emit({ type: 'run', sessionId, runId: run.id });
+    if (!active.handle) active.abort.abort();
+    // Dispatch immediately. A repeated explicit session stop can still force exit.
+    const stopping = this.abortRun(sessionId, active).catch(error => {
+      // A second explicit stop can terminate the process and reject the first request.
+      if (active.stopping !== stopping || this.active.get(sessionId) !== active) return;
+      run.stopRequested = false;
+      run.stopError = this.options.formatError?.(error) ?? String(error);
+      if (!active.accepting) return; // Finalization is already waiting for this result.
+      this.store.saveRun(run);
+      this.emit({ type: 'run', sessionId, runId: run.id });
+    });
+    active.stopping = stopping;
+    return { accepted: true, message: '已请求停止' };
+  }
+
+  private async abortRun(sessionId: string, active: ActiveRun) {
     if (this.options.factory.stop) await this.options.factory.stop(sessionId);
     else await active.handle?.abort();
-    await active.done;
+    active.abort.abort();
+  }
+
+  async stop(sessionId: string): Promise<void> {
+    if (this.storageError) { await this.options.factory.stop?.(sessionId); return; }
+    const active = this.active.get(sessionId);
+    this.requestStop(sessionId);
+    await active?.stopping;
+    if (active?.record.stopError) throw new Error(active.record.stopError);
+    await active?.done;
   }
 
   resume(sessionId: string): Promise<MessageReceipt> {
@@ -1548,7 +1583,10 @@ export class WorkService {
           run.result = (result.reviewLimit ? '复盘达到' + result.reviewLimit + '预算。' : '') +
             (ids.length ? (review.writeApproval ? '待确认：' : '') + this.skills.candidates.summarize(ids)
               : error ? '未能提交改动：' + error.text.split(/\r?\n/, 1)[0] : '复盘完成，没有需要改的做法。');
-        } else if (!review) run.result = run.source === 'review' && result.text.trim() === 'NO_REPLY' ? '' : result.text;
+        } else if (!review) {
+          const silent = (run.source === 'review' || run.source === 'notification') && result.text.trim() === 'NO_REPLY';
+          run.result = silent ? '' : result.text;
+        }
       }
       run.status = run.stopRequested ? 'stopped' : active.shutdown ? 'interrupted' : 'returned';
     } catch (error) {
@@ -1560,6 +1598,10 @@ export class WorkService {
         run.result = '未能提交改动：' + run.error.split(/\r?\n/, 1)[0];
     } finally {
       active.accepting = false;
+      if (active.stopping) {
+        await active.stopping;
+        if (run.stopError) { run.status = 'failed'; run.error ??= run.stopError; }
+      }
       await active.deliveries;
       // A process can exit inside a first extension command before Pi writes any
       // conversation. Clear only that never-created new reference, not old history.
@@ -1637,7 +1679,7 @@ export class WorkService {
     // A queued user turn may continue the worker. Keep its result pending until then.
     if (!this.store.hasPendingNotice() || this.store.hasQueuedCompanion(this.companionId)) return;
     const eligible = this.store.pendingTasks().filter(task => {
-      if (this.canReadTask(task)) return true;
+      if (this.canReadTask(task) && !this.store.wasReported(this.companionId, task.id, task.runId)) return true;
       this.store.saveTask({ ...task, noticePending: false });
       return false;
     });
@@ -1663,15 +1705,13 @@ export class WorkService {
       const run = this.getRun(task.runId);
       const changes = await this.taskSteps(task.id, run.id).then(result => result.changes, () => []);
       const status = taskStatuses[run.status];
-      // Rounds are counted by the system so the companion never has to count her own sends.
-      const runs = this.store.runs(task.sessionId);
-      const round = runs.slice(0, runs.findIndex(other => other.id === run.id) + 1).filter(other => other.startedAt || other.id === run.id).length;
       const title = task.title.replace(/[\r\n]+/g, ' ');
-      const lines = [taskEndPrefix + `「${title}」（taskId: ${task.id}）`, '状态：' + status, `轮次：第 ${round} 轮（交出去是第 1 轮，之后每发一次加一轮）`];
+      const lines = [taskEndPrefix + `「${title}」（taskId: ${task.id}）`, '状态：' + status];
       if (changes.length) lines.push(changedFilesLabel + changes.map(change => change.path).join('、'));
       if (run.files?.length) lines.push('交付的文件：' + run.files.join('、'));
       if ((run.status === 'failed' || run.status === 'interrupted') && run.error) lines.push('出错：' + run.error);
-      if (run.result) lines.push('答复：\n' + run.result);
+      if (run.stopError) lines.push('停止失败：' + run.stopError);
+      if (run.result) lines.push('工作结果：\n' + run.result);
       return [task.runId, lines.join('\n')] as const;
     })).then(blocks => {
       // A user message or another turn of the worker may have started while reading Pi history.

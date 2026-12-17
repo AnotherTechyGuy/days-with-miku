@@ -69,6 +69,7 @@ export interface RunRecord {
   earlierReplies?: { after: number; text: string }[];
   replyAfter?: number;
   stopRequested?: boolean;
+  stopError?: string;
   notices?: { text: string; level: 'info' | 'warning' | 'error'; link?: string }[];
   /** Tasks reported by this notification run. */
   taskIds?: string[];

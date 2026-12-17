@@ -106,8 +106,9 @@ export function createPanel({ panels, onChange, enterLead }) {
     close() {
       if (!current()) return;
       const root = stack[0].kind;
+      const opener = stack[0].params?.opener;
       stack = []; show(false);
-      (document.querySelector(`[data-open="${root}"]`) || document.getElementById('input'))?.focus({ preventScroll: true });
+      (opener?.isConnected ? opener : document.querySelector(`[data-open="${root}"]`) || document.getElementById('input'))?.focus({ preventScroll: true });
     },
     refresh() { if (current()) show(true); },
     current,

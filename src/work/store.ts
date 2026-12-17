@@ -105,6 +105,13 @@ export class WorkStore {
   hasPendingNotice() {
     return !!this.db.prepare("SELECT 1 FROM tasks WHERE json_extract(body,'$.noticePending')=1 LIMIT 1").get();
   }
+  wasReported(sessionId: string, taskId: string, runId: string) {
+    // Only a completed notification consumes a result, including a silent NO_REPLY.
+    return !!this.db.prepare(`SELECT 1 FROM runs, json_each(runs.body,'$.reportedRuns') AS report
+      WHERE runs.rowid > (SELECT rowid FROM runs WHERE id=?) AND json_extract(runs.body,'$.sessionId')=?
+      AND json_extract(runs.body,'$.source')='notification' AND json_extract(runs.body,'$.status')='returned'
+      AND report.key=? AND report.value=? LIMIT 1`).get(runId, sessionId, taskId, runId);
+  }
   lastRun(sessionId: string, source?: RunRecord['source']) {
     for (const { run } of this.recentRuns(sessionId, source)) return run;
   }

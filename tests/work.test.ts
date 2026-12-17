@@ -428,7 +428,7 @@ test('completed workers deliver full final replies in one idle-time notice witho
     const notices = factory.inputs.filter(input => input.text.startsWith('任务结束：'));
     assert.equal(notices.length, 1);
     assert.equal(notices[0]!.text,
-      `任务结束：「first」（taskId: ${first.id}）\n状态：已回复\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）\n答复：\n${finalReply}\n\n任务结束：「second」（taskId: ${second.id}）\n状态：已回复\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）\n答复：\nanother detail`);
+      `任务结束：「first」（taskId: ${first.id}）\n状态：本轮已结束\n工作结果：\n${finalReply}\n\n任务结束：「second」（taskId: ${second.id}）\n状态：本轮已结束\n工作结果：\nanother detail`);
     assert.doesNotMatch(notices[0]!.text, /PRIVATE_INTERMEDIATE_TEXT|PRIVATE_TOOL_TRACE|do first/);
     assert.equal(work.taskResult(first.id).run.result, finalReply);
     assert.equal(work.snapshot().runs.find(run => run.source === 'notification')!.input, notices[0]!.text);
@@ -458,10 +458,10 @@ test('worker failures and empty replies report their actual state without manufa
     await until(() => work.snapshot().tasks.every(task => !task.noticePending));
     const notice = factory.inputs.find(item => item.text.startsWith('任务结束：'))!;
     assert.equal(notice.text, [
-      `任务结束：「failed」（taskId: ${failed.id}）\n状态：失败\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）\n出错：provider failed`,
-      `任务结束：「empty」（taskId: ${empty.id}）\n状态：已回复\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）`,
-      `任务结束：「stopped」（taskId: ${stopped.id}）\n状态：已停止\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）`,
-      `任务结束：「queued」（taskId: ${queued.id}）\n状态：已停止\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）`,
+      `任务结束：「failed」（taskId: ${failed.id}）\n状态：失败\n出错：provider failed`,
+      `任务结束：「empty」（taskId: ${empty.id}）\n状态：本轮已结束`,
+      `任务结束：「stopped」（taskId: ${stopped.id}）\n状态：已停止`,
+      `任务结束：「queued」（taskId: ${queued.id}）\n状态：已停止`,
     ].join('\n\n'));
   } finally { await work.close(); tmp.cleanup(); }
 });
@@ -590,12 +590,13 @@ test('one message entry steers, queues FIFO, and continues completed workers in 
     assert.equal(factory.inputs[2]!.text, 'third');
     factory.finish(task.sessionId); await work.wait(task.sessionId);
     const tool = companionTools(work).find(tool => tool.name === 'task_send')!;
-    assert.equal(await tool.execute({ taskId: task.id, message: 'fourth: adjust the result' }), '已发给：work。');
+    assert.equal(await tool.execute({ taskId: task.id, message: 'fourth: adjust the result' }), `已开始新一轮：work（${task.id}）。`);
     await until(() => factory.inputs.length === 4);
     assert.equal(factory.inputs[3]!.text, 'Miku 的交代：\nfourth: adjust the result');
     assert.equal(factory.opened.at(-1)!.ref, ref);
     assert.equal(work.snapshot().tasks.length, 1);
-    await tool.execute({ taskId: task.id, message: 'main chooses immediate steering' });
+    assert.equal(await tool.execute({ taskId: task.id, message: 'main chooses immediate steering' }),
+      `补充要求已提交到当前轮：work（${task.id}）。`);
     assert.equal(factory.steering.at(-1)!.text, 'Miku 的交代：\nmain chooses immediate steering');
     await tool.execute({ taskId: task.id, message: 'main chooses next turn', when: 'after' });
     assert.equal(factory.steering.at(-1)!.text, 'Miku 的交代：\nmain chooses immediate steering');
@@ -639,7 +640,7 @@ test('companion task tools reject missing attachments and directories before sta
     assert.deepEqual(work.getRun(task.runId).directives, []);
     assert.deepEqual(factory.steering, []);
 
-    assert.equal(await send.execute({ ...followUp, when: 'after', attachments: [modelPath] }), '已发给：核对。');
+    assert.equal(await send.execute({ ...followUp, when: 'after', attachments: [modelPath] }), `补充要求已排队：核对（${task.id}）。\n已附文件：plan.md`);
     const next = work.snapshot().runs.find(run => run.id !== task.runId)!;
     assert.equal(next.sessionId, task.sessionId);
     assert.equal(next.status, 'queued');
@@ -687,7 +688,7 @@ test('task_start reports a full worker queue and task_status follows the actual 
   const receipt = await tools.find(t => t.name === 'task_start')!.execute({ title:'second', cwd, brief:'check' });
   const second = work.snapshot().tasks.at(-1)!;
   const status = () => tools.find(t => t.name === 'task_status')!.execute({ taskId:second.id });
-  assert.equal(receipt, `排队中：second（${second.id}）。做完会通知你。`);
+  assert.equal(receipt, `状态：排队中\n任务：second\ntaskId：${second.id}\n工作目录：${cwd.replaceAll('\\', '/')}`);
   assert.match(String(await status()), /排队中/);
   assert.ok(!factory.opened.some(o => o.id === second.sessionId));
   await work.stop(first.sessionId);
@@ -695,7 +696,7 @@ test('task_start reports a full worker queue and task_status follows the actual 
   assert.match(String(await status()), /进行中/);
   factory.finish(second.sessionId);
   await work.wait(second.sessionId);
-  assert.match(String(await status()), /已回复/);
+  assert.match(String(await status()), /本轮已结束/);
 });
 
 test('task_start creates only a missing first-level private project directory', async () => {
@@ -703,7 +704,7 @@ test('task_start creates only a missing first-level private project directory', 
   const work = new WorkService({ dataDir: tmp.dir('state'), companionPrompt: '', factory, notifyCompanion: false });
   try {
     const companion = work.getSession(work.companionId).cwd;
-    for (const folder of ['plans', 'research', 'projects']) assert.ok(statSync(join(companion, folder)).isDirectory());
+    for (const folder of ['cards', 'plans', 'research', 'projects']) assert.ok(statSync(join(companion, folder)).isDirectory());
     const start = companionTools(work).find(tool => tool.name === 'task_start')!;
     const taskStart = (cwd: string) => start.execute({ cwd, title: '小项目', brief: '开始做' });
     const projects = join(companion, 'projects');
@@ -748,7 +749,7 @@ test('main task tools expose task IDs, status summaries, and apply existing hist
     assert.equal(work.listTasks().length, 0);
     const receipt = await tool('task_start').execute({ cwd: research, title: '核对', brief: '看结果' });
     const task = work.snapshot().tasks[0]!;
-    assert.equal(receipt, `已开始：核对（${task.id}）。做完会通知你。`);
+    assert.equal(receipt, `状态：进行中\n任务：核对\ntaskId：${task.id}\n工作目录：${research.replaceAll('\\', '/')}`);
     const listing = String(await tool('task_status').execute({}));
     for (const value of [task.id, task.title, '进行中', '开始时间']) assert.ok(listing.includes(value));
     assert.ok(!listing.includes(task.sessionId));
@@ -762,7 +763,7 @@ test('main task tools expose task IDs, status summaries, and apply existing hist
     await assert.rejects(tool('task_send').execute({ sessionId: task.sessionId, message: '旧参数' }), /taskId/);
     await assert.rejects(tool('task_send').execute({ taskId: task.id }), /message 必须为非空文本/);
     await assert.rejects(tool('task_send').execute({ taskId: task.id, message: '  ' }), /message 必须为非空文本/);
-    assert.equal(await tool('task_stop').execute({ taskId: task.id }), '已请求停止：核对。');
+    assert.equal(await tool('task_stop').execute({ taskId: task.id }), `已请求停止：核对（${task.id}）。`);
     await work.wait(task.sessionId);
     assert.equal(work.taskResult(task.id).run.status, 'stopped');
     await tool('task_send').execute({ taskId: task.id, when: 'after', message: '继续核对' });
@@ -771,13 +772,13 @@ test('main task tools expose task IDs, status summaries, and apply existing hist
     factory.finish(task.sessionId, '核对完成');
     await work.wait(task.sessionId);
     assert.equal(await tool('task_status').execute({ taskId: task.id }),
-      '核对：已回复，已做 12 分钟。用 write/edit 改过的文件：check.txt。答复：核对完成');
+      `「核对」（taskId: ${task.id}）：本轮已结束。\n已用时间：12 分钟\n用 write/edit 改过的文件：check.txt\n工作结果：核对完成`);
     const review = tool('skill_review');
     await assert.rejects(review.execute({ action: 'review', taskId: task.sessionId }), missingTask);
     assert.deepEqual(await review.execute({ action: 'review', taskId: task.id, focus: '以后都核对' }), { taskId: task.id, status: 'running' });
     await until(() => factory.opened.some(options => options.skillReview));
     const reviewOptions = factory.opened.find(options => options.skillReview)!;
-    assert.doesNotMatch(reviewOptions.appendPrompt ?? '', /你最后一条回复会交给 Miku/);
+    assert.doesNotMatch(reviewOptions.appendPrompt ?? '', /你的最后一条回复是给 Miku/);
     await assert.rejects(tool('task_status').execute({ taskId: reviewOptions.id }), missingTask);
     const ordinary = work.createSession('user', '旧会话', cwd);
     await assert.rejects(tool('task_status').execute({ taskId: ordinary.id }), missingTask);

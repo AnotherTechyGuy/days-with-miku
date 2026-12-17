@@ -97,6 +97,22 @@ test('attachment names decorate Miku’s requests and chat search, but not histo
     const workerRequest = f.requests.findLast(input => !prompt(input).includes('attachment fixture companion') && latestUser(input).includes('修改面板成果'))!;
     assert.equal(latestUser(workerRequest), `<file name="${ref}"></file>\n` + worker.input);
     assert.ok(workerRequest.messages.at(-1).content.some((part: Packet) => part.type === 'image_url'));
+    assert.match(text(request.messages.at(-1)), /已附文件：ref\.png/);
+
+    const large = join(f.cwd, 'large.txt'), second = join(f.cwd, 'second.txt');
+    writeFileSync(large, 'BULK_NOT_INLINE'.repeat(2000));
+    writeFileSync(second, 'SECOND_NOT_INLINE'.repeat(1800));
+    const originals = [large, ref, plan, second];
+    await send('只看小附件', originals);
+    const last = f.requests.at(-1)!;
+    assert.match(latestUser(last), /附件：large.txt, ref.png, plan.pdf, second.txt/);
+    assert.match(latestUser(last), /PLAN_TEXT/);
+    assert.doesNotMatch(latestUser(last), /BULK_NOT_INLINE|SECOND_NOT_INLINE/);
+    assert.equal(latestUser(last).match(/正文未展开/g)?.length, 2);
+    assert.ok(last.messages.at(-1).content.some((part: Packet) => part.type === 'image_url'));
+    const quoted = await work.companionQuotes(['u' + users().at(-1)!.id]);
+    assert.deepEqual(quoted[0]!.attachments, originals);
+    assert.equal(readFileSync(large, 'utf8'), 'BULK_NOT_INLINE'.repeat(2000));
   } finally { await work.close(); await f.close(); }
 });
 

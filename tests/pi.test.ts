@@ -5,13 +5,48 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { PiFactory } from '../src/harness/index.js';
-import { companionTools, loadCompanionPrompt } from '../src/companion/index.js';
+import { ShellJob } from '../src/harness/shell-job.js';
+import { companionRole, companionTools, loadCompanionPrompt } from '../src/companion/index.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import type { ResourceInfo, SessionModels } from '../src/protocol.js';
 import { WorkService } from '../src/work/index.js';
 import { temporary, until, workClock } from './helpers.js';
 import { answer, fixture, type Packet } from './model-fixture.js';
+
+test('a missing Python executable does not block shell startup or confirm a stop', { skip: process.platform !== 'win32', timeout: 5000 }, async () => {
+  const path = process.env.PATH;
+  let job: ShellJob | undefined;
+  try {
+    process.env.PATH = '';
+    job = new ShellJob(0);
+  } finally { process.env.PATH = path; }
+  try {
+    assert.equal(await job.send('begin'), false);
+    assert.equal(await job.send('stop'), false);
+  } finally { job.close(); }
+});
+
+test('stopping a Windows task catches detached grandchildren after their shell exited', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async () => {
+  let waiting = false;
+  const f = await fixture({ defaultProjectTrust: 'always' }, (input, response) => {
+    if (input.messages.at(-1).role === 'tool') { waiting = true; return; }
+    answer(response, { name: 'bash', args: { command: 'node start.cjs' } });
+  });
+  const work = new WorkService({ dataDir: f.config.dataDir, factory: new PiFactory(f.config), companionPrompt: '', notifyCompanion: false });
+  try {
+    writeFileSync(join(f.cwd, 'start.cjs'), "require('node:child_process').spawn(process.execPath,['child.cjs'],{detached:true,stdio:'ignore',windowsHide:true}).unref()");
+    writeFileSync(join(f.cwd, 'child.cjs'), "const fs=require('node:fs');fs.writeFileSync('started','1');setTimeout(()=>fs.writeFileSync('late','1'),2500)");
+    const task = work.delegate('停止', 'run', f.cwd);
+    await until(() => waiting && existsSync(join(f.cwd, 'started')), 15000);
+    await work.stop(task.sessionId);
+    assert.equal(work.getRun(task.runId).status, 'stopped');
+    await new Promise(resolve => setTimeout(resolve, 2700));
+    assert.equal(existsSync(join(f.cwd, 'late')), false);
+  } finally { await work.close(); await f.close(); }
+});
 
 test('shared bad factories are isolated for companion and old/new workers, with a truthful reload and linked notice', { timeout: 30000 }, async () => {
   const f = await fixture({ defaultProjectTrust: 'always' });
@@ -227,7 +262,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
       input: ['text' as const], reasoning: false, contextWindow: 32768, maxTokens: 4096 } };
   writeFileSync(join(config.dataDir, 'api-key'), 'local-test-key-not-a-secret');
   config.personaPath = join(tmp.root, 'custom-persona.md');
-  writeFileSync(config.personaPath, 'MAIN_ONLY_PERSONA_MARKER');
+  writeFileSync(config.personaPath, 'MAIN_ONLY_PERSONA_MARKER\n我称呼对方为您，使用完整句子，保留句号。');
   const companionPrompt = loadCompanionPrompt(config.personaPath);
   const factory = new PiFactory(config);
   let now = Date.now();
@@ -251,25 +286,37 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const system = String(mainRequest.messages.find(m => m.role === 'system' || m.role === 'developer')?.content);
     const [workPrompt, personal] = system.split('## 陪伴');
     assert.match(workPrompt!, /## 工作[\s\S]*### 交出去[\s\S]*### 交出去以后[\s\S]*### 结果回来/);
-    assert.match(workPrompt!, /\n简单的查询自己做.*主动上网查证/);
-    assert.match(workPrompt!, /用户要方案时.*plans\//);
-    assert.match(workPrompt!, /“任务”做的[\s\S]*大范围调研/);
-    assert.match(workPrompt!, /用户要追加、修改、返工，用 task_send 发给原来的“任务”/);
+    assert.ok(workPrompt!.startsWith(companionRole));
+    const [chatRules, workRules] = workPrompt!.split('\n## 工作\n');
+    assert.doesNotMatch(chatRules!, /cards\/|::: 标题/);
+    assert.match(workRules!, /### 工作中的交流[\s\S]*\(cards\/[^)]+\.md\)/);
+    assert.doesNotMatch(workPrompt!, /大多数回复不用卡片/);
+    const root = work.getSession(work.companionId).cwd;
+    const startTool = JSON.stringify(mainRequest.tools!.find(tool => tool.function.name === 'task_start'));
+    const privateRoot = root.replaceAll('\\', '/');
+    assert.ok(system.replaceAll('\\', '/').includes(privateRoot));
+    assert.doesNotMatch(startTool, /做完会通知你|结束时通知你/);
+    assert.ok(!startTool.includes(privateRoot) && !startTool.includes(JSON.stringify(root).slice(1, -1)));
+    assert.match(workPrompt!, /task_start[\s\S]*task_send[\s\S]*quotes[\s\S]*attachments/);
+    assert.doesNotMatch(workPrompt!, /不能跑命令|第 3 轮|只能写私人目录/);
     assert.doesNotMatch(workPrompt!, /工作目录可能由其他会话共用/);
     assert.ok(personal?.includes('MAIN_ONLY_PERSONA_MARKER'));
+    assert.match(personal!, /称呼对方为您/);
+    assert.doesNotMatch(system, /三个字啊|我投紫色|你看我头发|头发又没投票权|我都坐直了|两只耳朵都在|气泡末尾不加句号|语气随意/);
     assert.match(personal!, /## 我的记忆[\s\S]*journal\//);
     assert.match(personal!, /diary\//);
     assert.doesNotMatch(workPrompt!, /MAIN_ONLY_PERSONA_MARKER|## 我的记忆/);
     assert.doesNotMatch(personal!, /task_start|工作规则/);
     assert.doesNotMatch(system, /### 可用工具|### 工具与输出规则|Available tools|## Rules|^- \w+ — /m);
     const toolNames = mainRequest.tools!.map(tool => tool.function.name);
-    for (const name of ['ls', 'chat_search', 'read', 'edit', 'write']) assert.ok(toolNames.includes(name), name);
-    for (const name of ['bash', 'grep', 'find', 'web_search', 'journal_append', 'diary_comment']) assert.ok(!toolNames.includes(name), name);
+    for (const name of ['chat_search', 'read', 'edit', 'write']) assert.ok(toolNames.includes(name), name);
+    assert.ok(toolNames.includes('bash') || toolNames.includes('powershell'));
+    for (const name of ['ls', 'grep', 'find', 'web_search', 'journal_append', 'diary_comment']) assert.ok(!toolNames.includes(name), name);
     assert.doesNotMatch(system, /PI_\*|回复要简洁|Be concise in your responses/);
     assert.ok(!JSON.stringify(workerRequest.messages).includes('MAIN_ONLY_PERSONA_MARKER'));
     assert.doesNotMatch(JSON.stringify(workerRequest.messages), /## 工作|## 陪伴|短任务也一样/);
     assert.ok(!workerRequest.tools?.some(tool => /task_start|memory/.test(tool.function.name)));
-    const workerContract = '你最后一条回复会交给 Miku 转告用户。写清做了什么、改了哪些文件（包括用命令生成或修改的）、确认到哪一步、还有什么没做完或需要用户定。';
+    const workerContract = '你的最后一条回复是给 Miku 的工作回报。客观陈述，省略第一人称主语。写清实际成果、修改的文件（包括用命令生成或修改的文件）、验证情况，以及尚未完成或需要用户决定的事项。';
     assert.ok(JSON.stringify(workerRequest.messages).includes(workerContract));
     assert.ok(!system.includes(workerContract));
     assert.equal(work.taskResult(task.id).run.input, '用户的原话：\nDELEGATE_FIXTURE\n\nMiku 的交代：\nWRITE_FIXTURE');
@@ -328,7 +375,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const delivery = work.snapshot().runs.findLast(run => run.source === 'notification')!;
     const scheduledRun = work.taskResult(scheduled.task.id).run;
     assert.equal(scheduledRun.input, `这是定时任务「${scheduled.task.title}」，${work.listSchedules()[0]!.when}。\n\n用户的原话（设定时说的）：\nSCHEDULE_FIXTURE\n\nMiku 的交代：\nWRITE_FIXTURE`);
-    const expected = `任务结束：「${scheduled.task.title}」（taskId: ${scheduled.task.id}）\n状态：已回复\n轮次：第 1 轮（交出去是第 1 轮，之后每发一次加一轮）\n用 write/edit 改过的文件：result.txt\n交付的文件：result.txt\n答复：\nWrote result.txt through the real Pi tool.`;
+    const expected = `任务结束：「${scheduled.task.title}」（taskId: ${scheduled.task.id}）\n状态：本轮已结束\n用 write/edit 改过的文件：result.txt\n交付的文件：result.txt\n工作结果：\nWrote result.txt through the real Pi tool.`;
     assert.deepEqual(completion.messages.findLast(message => message.role === 'user')?.content, [{ type: 'text', text: expected }]);
     assert.deepEqual([delivery.source, delivery.status, delivery.input, delivery.result, delivery.reportedRuns],
       ['notification', 'returned', expected, 'Worker delivery received.', { [scheduled.task.id]: scheduledRun.id }]);
@@ -347,6 +394,9 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     await assert.rejects(work.companionQuotes(['u' + marker.id]), /找不到可引用的用户原话/);
 
     const status = companionTools(work).find(tool => tool.name === 'task_status')!;
+    const report = await status.execute({taskId:scheduled.task.id});
+    assert.match(String(report), /工作结果：Wrote result.txt/);
+    assert.doesNotMatch(String(report), /交付的文件：/);
     await assert.rejects(status.execute({ taskId: mainId }), /没有这个任务/);
     assert.deepEqual(work.conversation(mainId).turns.find(turn => turn.id === delivery.id),
       { id: delivery.id, status: 'returned', source: 'notification', input: expected, attachments: undefined, interruptions: [], reply: delivery.result });
@@ -357,7 +407,6 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
     const evidence = await factory.readEvidence(work.getSession(scheduled.session.id).ref!, scheduledRun.evidence!);
     assert.ok(JSON.stringify(evidence).includes('Wrote result.txt through the real Pi tool.'));
     assert.ok(!JSON.stringify(evidence).includes('miku-work-update'));
-    assert.match(workPrompt!, /用 task_status 看一次再回答[\s\S]*已经跟用户说过的不再重复/);
     const user = work.createSession('user', 'cancellation', tmp.dir('independent'));
     const cancelled = work.submit(user.id, 'BLOCK_FIXTURE');
     await until(() => blocking, 10000);
@@ -387,7 +436,7 @@ test('real Pi delegates, runs its write tool, isolates resources and restores it
   }
 });
 
-test('the worker keeps PowerShell after Pi reloads and rebuilds its resources', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
+test('worker and main chat keep PowerShell after Pi reloads and rebuilds its resources', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
   const command = `& '${process.execPath.replaceAll("'", "''")}' --version`;
   const f = await fixture({}, (input, response) => {
     const last = input.messages.at(-1);
@@ -416,6 +465,10 @@ test('the worker keeps PowerShell after Pi reloads and rebuilds its resources', 
     await check();
     writeFileSync(join(f.pi, 'settings.json'), JSON.stringify({ defaultTools: ['bash', 'read', 'grep'] }));
     session = await factory.open({ ...options, ref: session.ref });
+    await check();
+    session = await factory.open({ ...options, id: 'windows-main', rolePrompt: 'main', projectContext: false });
+    await check();
+    await session.run('/reload');
     await check();
   } finally {
     await factory.close();

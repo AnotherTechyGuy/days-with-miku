@@ -20,7 +20,7 @@ export async function mountPlayer(holder,kind) {
   return holder.querySelector(kind);
 }
 
-export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,previousHeight,scrollTop = 0, pagePosition,onMissing,onPreview}) {
+export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,previousHeight,scrollTop = 0, pagePosition,onMissing,onPreview,renderMarkdown = markdown}) {
   let closed = false, url, detach, media, reading, refreshError, hasText = false;
   const kind = fileKind(file), isText = ['table','document','code'].includes(kind);
   // Keep the list or previous tab's space until this preview can size itself.
@@ -155,7 +155,10 @@ export function showResult(holder,{task,runId,file,desktop,annotate,onPlayback,p
         const code = hljs.getLanguage(lang) ? hljs.highlight(text,{language:lang}).value : esc(text);
         const numbers = text.trimEnd().split('\n').map((_,i)=>i+1).join('\n');
         holder.innerHTML = '<div class="source-view"><pre class="line-numbers" aria-hidden="true">'+numbers+'</pre><pre>'+code+'</pre></div>';
-      } else holder.innerHTML = '<article class="doc md">' + (/\.txt$/i.test(file) ? '<div class="plain-text">' + esc(text) + '</div>' : markdown(text)) + '</article>';
+      } else {
+        holder.innerHTML = '<article class="doc md">' + (/\.txt$/i.test(file) ? '<div class="plain-text">' + esc(text) + '</div>' : renderMarkdown(text)) + '</article>';
+        holder.querySelectorAll('a[data-href]').forEach(link => link.setAttribute('href', '#'));
+      }
       if (kind !== 'table') holder.scrollTop = top;
       hasText = true;
       ready();

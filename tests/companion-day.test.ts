@@ -82,7 +82,7 @@ function day(id: string, random = seededRandom()) {
           assert.ok(liveMain, 'main model started without a running turn');
           liveMain.input = input;
           if (options.workUpdate) {
-            const replies = input.split(/\n\n(?=任务结束：)/).map(block => block.split('\n答复：\n')[1] ?? '');
+            const replies = input.split(/\n\n(?=任务结束：)/).map(block => block.split('\n工作结果：\n')[1] ?? '');
             return { text: replies.join(' / ') };
           }
           if (!options.speakingFirst) return { text: '嗯，我在听' };

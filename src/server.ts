@@ -418,10 +418,11 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         work.cancelQueued(parts[1], parts[3]);
         return json(response, 200, { cancelled: true });
       }
+      if (url.pathname === '/messages/interrupt') {
+        return json(response, 202, work.requestStop(work.companionId, text(input, 'runId')));
+      }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'stop') {
-        work.getSession(parts[1]);
-        void work.stop(parts[1]).catch(() => { /* Run result reports cancellation errors. */ });
-        return json(response, 202, { accepted: true, message: '已请求停止；最终状态以运行记录为准' });
+        return json(response, 202, work.requestStop(parts[1]));
       }
       if (parts[0] === 'sessions' && parts[1] && parts[2] === 'resume') return json(response, 202, await work.resume(parts[1]));
       if (url.pathname === '/persona') {

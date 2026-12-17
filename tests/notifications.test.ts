@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { request } from '../src/client.js';
 import { WorkService } from '../src/work/index.js';
+import { reviewNotice } from '../src/work/notices.js';
 import { WorkStore } from '../src/work/store.js';
 import { ControlledFactory, temporary, until, workClock } from './helpers.js';
 
@@ -41,6 +42,9 @@ test('batched chat_search matches one worker at a time, including older tasks be
     assert.match(String(await tool('task_status').execute({ taskId })), /BETA/);
     await tool('task_send').execute({ taskId, message: '接着做', when: 'after' });
     await until(() => factory.pending.has(b.sessionId));
+    const current = String(await tool('task_status').execute({ taskId }));
+    assert.match(current, /：进行中。/);
+    assert.doesNotMatch(current, /BETA|工作结果|任务回报|此前最近答复/);
     assert.equal(factory.inputs.at(-1)?.id, b.sessionId);
     assert.equal(factory.inputs.filter(x => x.id === a.sessionId).length, 1);
     // Ambiguous legacy delimiters must never attribute the second reply to the first worker.
@@ -50,6 +54,75 @@ test('batched chat_search matches one worker at a time, including older tasks be
     db.saveRun(notice);
     assert.ok((await search('BETA')).includes(b.id));
   } finally { db.close(); await work.close(); tmp.cleanup(); }
+});
+
+test('failed stop is visible, retryable, and never reports an active worker as stopped', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  let attempts = 0;
+  Object.assign(factory, { stop: async (id: string) => {
+    if (!attempts++) throw new Error('cannot abort');
+    factory.pending.get(id)?.reject(new Error('aborted'));
+    factory.pending.delete(id);
+  } });
+  const work = new WorkService({dataDir:tmp.dir('state'), factory, companionPrompt:'', formatError: () => 'safe failure'});
+  try {
+    const task = work.delegate('测试', 'run', tmp.dir('project'));
+    await until(() => factory.pending.has(task.sessionId));
+    const tool = (name: string) => companionTools(work).find(t => t.name === name)!.execute({taskId:task.id});
+    assert.match(String(await tool('task_stop')), /已请求停止/);
+    await until(() => !!work.getRun(task.runId).stopError);
+    const current = String(await tool('task_status'));
+    assert.match(current, /：进行中。\n停止失败：safe failure/);
+    assert.doesNotMatch(current, /cannot abort|已停止/);
+    assert.match(String(await tool('task_stop')), /已请求停止/);
+    await work.wait(task.sessionId);
+    assert.equal(work.getRun(task.runId).status, 'stopped');
+    assert.equal(work.getRun(task.runId).stopError, undefined);
+    assert.match(String(await tool('task_stop')), /^已停止：测试/);
+    assert.equal(attempts, 2);
+  } finally { await work.close(); tmp.cleanup(); }
+});
+
+test('a silent notification consumes the report but preserves delivery and history', async () => {
+  const tmp = temporary(), factory = new ControlledFactory();
+  const open = factory.open.bind(factory);
+  factory.open = async options => {
+    const handle = await open(options);
+    if (options.workUpdate) handle.run = async () => ({ text: ' NO_REPLY\n' });
+    return handle;
+  };
+  const work = new WorkService({dataDir:tmp.dir('state'), factory, companionPrompt:''});
+  try {
+    const task = work.delegate('report', 'run', tmp.dir('project'));
+    await until(() => factory.pending.has(task.sessionId));
+    factory.finish(task.sessionId, 'already reported');
+    await work.wait(task.sessionId);
+    await until(() => !work.snapshot().tasks[0]!.noticePending);
+    const notifications = work.snapshot().runs.filter(r => r.source === 'notification');
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0]!.result, '');
+    assert.match(notifications[0]!.input, /工作结果：\nalready reported/);
+    const notice = notifications[0]!;
+    assert.deepEqual(reviewNotice(notice), ['「' + task.title + '」 · 本轮已结束']);
+    const legacy = { ...notice, input: notice.input.replace('本轮已结束', '已回复').replace('工作结果：', '任务回报：') };
+    assert.deepEqual(reviewNotice(legacy), ['「' + task.title + '」 · 已回复']);
+    assert.equal(work.getRun(task.runId).result, 'already reported');
+    // Even a stale pending flag after a successful silent notification must not wake Miku again.
+    const db = new WorkStore(join(tmp.root, 'state', 'work.sqlite'));
+    try {
+      db.saveTask({ ...task, noticePending: true });
+      work.backgroundTick();
+      await work.wait(work.companionId);
+      assert.equal(db.hasPendingNotice(), false);
+      assert.equal(work.snapshot().runs.filter(r => r.source === 'notification').length, 1);
+      await companionTools(work).find(t => t.name === 'task_send')!.execute({ taskId: task.id, message: '再确认一处' });
+      await until(() => factory.pending.has(task.sessionId));
+      factory.finish(task.sessionId, 'new result');
+      await work.wait(task.sessionId);
+      await work.wait(work.companionId);
+      assert.equal(work.snapshot().runs.filter(r => r.source === 'notification').length, 2);
+    } finally { db.close(); }
+  } finally { await work.close(); tmp.cleanup(); }
 });
 
 test('a queued user request can continue one worker without recording its old report or losing another result', async () => {
@@ -107,7 +180,7 @@ test('after a restart the report preserves interruption, error and partial reply
     const report = factory.inputs.find(x => x.id === work.companionId)!.text;
     assert.match(report, /状态：已中断/);
     assert.ok(report.includes(work.getRun(task.runId).error!));
-    assert.match(report, /答复：\nPARTIAL/);
+    assert.match(report, /工作结果：\nPARTIAL/);
     assert.equal(factory.inputs.filter(x => x.id === task.sessionId).length, 1);
   } finally { db.close(); await work.close(); tmp.cleanup(); }
 });

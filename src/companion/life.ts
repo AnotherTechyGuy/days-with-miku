@@ -204,8 +204,8 @@ export function arcadeInput(environment: string, item: ArcadeFacts) {
   return `${environment}\n\n刚才玩小游戏「${item.gameName}」，${score}。${latest(item)}。这回我先开口跟对方说说这件事。`;
 }
 
-const casual = '这回是我先开口，就是闲聊，不是汇报。像平时给熟人发消息那样说，语气随意，想发表情就发。';
-const withItem = '这回是我先开口，想跟对方分享一下最近自己做的事情。对方没有跟着我一起经历这些事，顺口带上点前因后果，让对方听得明白。像平时跟朋友聊天一样说，想给对方看的作品附上链接。';
+const casual = '这回是我先开口，就是闲聊，不是汇报。沿用平时和对方说话的语气。';
+const withItem = '这回是我先开口，想跟对方分享一下最近自己做的事情。对方没有跟着我一起经历这些事，顺口带上点前因后果，让对方听得明白。想给对方看的作品附上链接。';
 
 function projectLine(p: ItemProject) {
   return `涉及 studio/${p.name}/：${p.created ? '新做的' : '接着做的'}，${p.lastMention ? '上次分享记录在 ' + localTime(p.lastMention) : '这次当作头一回介绍'}。`;

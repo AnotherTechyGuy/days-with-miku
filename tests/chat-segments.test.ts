@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { plainLine, segments } from '../web/ui/segments.js';
+import { documentMarkdown } from '../web/ui/chat.js';
+import { deliveryContext } from '../web/ui/chat-results.js';
 import { markdown } from '../web/ui/markdown.js';
 import { stickerHtml, stickerTag, stickers, stickerText } from '../web/ui/stickers.js';
 import { companionRole } from '../src/companion/index.js';
@@ -14,6 +16,43 @@ test('her reply splits into bubbles, cards and stickers', () => {
     { kind: 'card', title: '暗色模式方案', text: '- 颜色抽成变量\n\n- 跟随系统' },
     { kind: 'bubble', text: '开关你定一下' },
   ] });
+});
+
+test('the shared format example renders one short lead and one document without prescribing a persona', () => {
+  const example = companionRole.split('卡片格式示例')[1]!.split('\n\n').slice(1).join('\n\n');
+  const parts = segments(example, true).parts;
+  assert.deepEqual(parts.map(part => part.kind), ['bubble', 'card']);
+  assert.deepEqual(parts[1], { kind: 'card', title: '两种撤销交互的取舍', href: 'cards/undo-options.md', text: '' });
+  assert.doesNotMatch(companionRole, /像你：|头发|紫的|不加句号|你别就给我三个字/);
+  assert.match(companionRole, /个人设定/);
+});
+
+test('only a standalone local Markdown link becomes a document card, after its paragraph ends', () => {
+  for (const href of ['cards/story.md', 'plans/read%20me.MD', 'D:/My Desk/Plan (2).markdown', 'C:\\notes\\说明.md', '<cards/a b.md>']) {
+    const link = '[详细说明](' + href + ')';
+    assert.deepEqual(segments(link, false), { pending: true, parts: [] });
+    const parts = segments(link + '\n\n', false).parts;
+    assert.deepEqual(parts, [{ kind: 'card', title: '详细说明', href: href.replace(/[<>]/g, ''), text: '' }]);
+    assert.equal(plainLine(parts[0]!), '详细说明');
+  }
+  for (const text of ['见 [原文](a.md)', '[原文](a.md) 和 [其他](b.md)', '[外链](https://example.org/note.md)',
+    '[设置](miku:skill/a.md)', '[图](x.jpg)', '![图片](a.md)', '`[示例](a.md)`', '```\n[示例](a.md)\n```']) {
+    assert.deepEqual(segments(text, true).parts, [{ kind: 'bubble', text }]);
+  }
+  assert.deepEqual(segments('::: 旧卡片\n[说明](a.md)\n:::', true).parts,
+    [{ kind:'card', title:'旧卡片', text:'[说明](a.md)' }]);
+});
+
+test('a document uses its own folder for links and reported documents keep the task and run', () => {
+  const html = documentMarkdown('[细节](../plans/a%20b.md) [文章](https://example.org/doc.md) <script>', 'C:/My Desk/cards/a.md');
+  assert.ok(html.includes('data-href="C:/My Desk/plans/a b.md"'));
+  assert.ok(html.includes('data-href="https://example.org/doc.md"'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  const ctx = deliveryContext({ task: () => ({id:'t',sessionId:'w'}), state:{
+    runs:new Map([['r',{files:['result.md']}]]), sessions:new Map([['w',{cwd:'C:/Work'}]]) } },
+    { taskIds:['t'], reportedRuns:{ t:'r' } });
+  assert.equal(ctx.deliveryFile('C:/Work/result.md')?.attrs, 'data-task="t" data-run="r" data-file="result.md"');
+  assert.equal(ctx.entries(), '');
 });
 
 test('while streaming, only finished paragraphs and closed cards show', () => {
@@ -90,4 +129,9 @@ test('a known sticker inside a paragraph shows as its own sticker in place', () 
     { kind: 'bubble', text: '好了' }, { kind: 'sticker', tag: '得意' }]);
   assert.deepEqual(segments('笑死 [表情:哈哈] 真的', true).parts, [
     { kind: 'bubble', text: '笑死 [表情:哈哈] 真的' }], 'unknown tags stay as text');
+});
+
+test('numbered card lists survive blank lines and retain their starting number', () => {
+  assert.equal(markdown('1. 入口\n\n2. 调用\n\n3. 返回'), '<ol><li>入口</li><li>调用</li><li>返回</li></ol>');
+  assert.match(markdown('5. 接续\n\n6. 验收\n\n正文'), /^<ol start="5"><li>接续<\/li><li>验收<\/li><\/ol>\s*<p>正文<\/p>$/);
 });

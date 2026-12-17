@@ -359,7 +359,7 @@ test('ordinary and proactive requests share a byte-identical system and tools wh
     const system = before.messages[0].content;
     assert.match(system,/## 工作[\s\S]*## 陪伴[\s\S]*人格原文[\s\S]*自述原文/);
     assert.ok(!system.includes(outreachOpening));
-    assert.ok(!before.tools.some((t:{function:{name:string}})=>t.function.name==='bash'));
+    assert.ok(before.tools.some((t:{function:{name:string}})=>['bash', 'powershell'].includes(t.function.name)));
     for (const input of f.requests.slice(1)) {
       assert.equal(input.messages[0].content, system);
       assert.equal(JSON.stringify(input.tools), JSON.stringify(before.tools));
@@ -415,11 +415,11 @@ test('the main chat cannot edit or write the memory review files outside its pri
     assert.equal(readFileSync(page,'utf8'),'旧句');
     assert.equal(existsSync(month),false);
     assert.equal(f.requests.slice(1).filter(request => JSON.stringify(request.messages.at(-1))
-      .includes('只能写你的私人目录。')).length, 2);
+      .includes('聊天时手记只读，留到回顾时整理。')).length, 2);
   } finally {await factory.close();await f.close();}
 });
 
-test('the main chat can write and edit Markdown but not other files in its private directory', async () => {
+test('the main file tools accept Markdown and other formats', async () => {
   let step = 0;
   const f = await fixture({}, (_input, response) => {
     switch (++step) {
@@ -439,12 +439,8 @@ test('the main chat can write and edit Markdown but not other files in its priva
     assert.equal(step, 5);
     assert.equal(readFileSync(join(f.cwd, 'plans', 'outline.md'), 'utf8'), '记下方案。');
     assert.equal(readFileSync(join(f.cwd, 'notes.MD'), 'utf8'), '新句');
-    assert.equal(existsSync(join(f.cwd, 'preview.html')), false);
-    assert.equal(readFileSync(join(f.cwd, 'script.js'), 'utf8'), '// old');
-    const reason = '你只能写 .md 文件（方案、笔记）。要做出来的东西，交给任务去做。';
-    for (const request of f.requests.slice(-2)) {
-      assert.ok(JSON.stringify(request.messages.at(-1)).includes(reason));
-    }
+    assert.equal(readFileSync(join(f.cwd, 'preview.html'), 'utf8'), '<h1>预览</h1>');
+    assert.equal(readFileSync(join(f.cwd, 'script.js'), 'utf8'), '// new');
   } finally { await factory.close(); await f.close(); }
 });
 
@@ -503,24 +499,24 @@ test('settings and review use conditional writes, retained chat preserves its pr
   }
 });
 
-test('main chat can list and read outside its cwd, but cannot create or edit about-you', async () => {
+test('main chat follows Pi tool selection without forcing ls and keeps about-you read-only', async () => {
   let step = 0;
   const f = await fixture({ defaultTools: ['read','write','edit','grep','find','bash'] }, (input, response) => {
     const last = JSON.stringify(input.messages.at(-1));
     switch (++step) {
-      case 1: return answer(response, { name:'ls', args:{ path:f.cwd } });
+      case 1: return answer(response, { name:'bash', args:{ command:'echo shell-proof' } });
       case 2:
-        assert.match(last, /lived-outside.txt/);
+        assert.match(last, /shell-proof/);
         return answer(response, { name:'write', args:{ path:note, content:'喜欢雨声。' } });
       case 3:
-        assert.match(last, /只能写你的私人目录/);
+        assert.match(last, /聊天时手记只读，留到回顾时整理/);
         return answer(response, '好。');
       case 4: return answer(response, { name:'read', args:{ path:note } });
       case 5:
         assert.match(last, /喜欢海浪/);
         return answer(response, { name:'edit', args:{ path:'../memory/about-you.md', edits:[{oldText:'海浪',newText:'雨声'}] } });
       case 6:
-        assert.match(last, /只能写你的私人目录/);
+        assert.match(last, /聊天时手记只读，留到回顾时整理/);
         return answer(response, '听见啦。');
       default: return answer(response, '结束');
     }
@@ -536,7 +532,6 @@ test('main chat can list and read outside its cwd, but cannot create or edit abo
     assert.equal(run.status, 'returned', run.error);
   };
   try {
-    writeFileSync(join(f.cwd,'lived-outside.txt'),'outside');
     await say('记住我的喜好');
     assert.equal(step, 3);
     assert.ok(!existsSync(note));
@@ -546,7 +541,7 @@ test('main chat can list and read outside its cwd, but cannot create or edit abo
     assert.equal(readFileSync(note,'utf8'), '喜欢海浪。');
     assert.doesNotMatch(String(f.requests.at(-1)!.messages[0].content), /about-you\.md\n喜欢海浪。/);
     const tools = f.requests[0]!.tools.map((tool: Packet) => tool.function.name);
-    assert.ok(tools.includes('ls'));
-    for (const name of ['grep','find','bash']) assert.ok(!tools.includes(name));
+    assert.ok(!tools.includes('ls'));
+    for (const name of ['grep','find','bash']) assert.ok(tools.includes(name));
   } finally { await work.close(); await f.close(); }
 });

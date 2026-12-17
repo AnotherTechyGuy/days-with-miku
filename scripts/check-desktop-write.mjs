@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { channel } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { request } from '../dist/client.js';
@@ -31,6 +31,7 @@ export async function checkDesktopWrite(window, profile, capture) {
   mkdirSync(project);
   const cwd = realpathSync(project), file = join(cwd, 'write-check.txt');
   const first = '在这个目录创建 write-check.txt，内容写入 first。目录为 ' + cwd;
+  const discuss = '明晚只有一小时复习，怎么安排才不容易忘？';
   const second = '把同一文件改成 second。';
   const models = new Set();
   let referencedWorker = false;
@@ -50,6 +51,20 @@ export async function checkDesktopWrite(window, profile, capture) {
     const user = typeof last?.content === 'string' ? last.content : (last?.content ?? []).map(part => part.text ?? '').join('\n');
     const tool = (name, args) => ({ name, args });
     let result = '写入验收回执';
+    if (last?.role === 'user' && tools.includes('task_start') && user.includes('任务结束：')) {
+      result = '写好了，放在你选的目录里\n\n::: 文件改动说明\n1. 新建 write-check.txt\n\n2. 首行写入 first\n\n点击下方的文件改动可以查看原文。\n:::';
+    } else if (last?.role === 'user' && tools.includes('task_start') && user.includes(discuss)) {
+      const cards = join(dir, 'companion-workspace', 'cards');
+      writeFileSync(join(cards, 'review.md'), [
+        '# 一小时复习安排', '睡前留出十分钟，合上书，把今天最想记住的三件事写下来。',
+        '## 前 15 分钟 · 摸底', '拿一张白纸，凭记忆写出昨天的重点。卡住的地方做个记号，先别翻书。',
+        '## 中间 35 分钟 · 补缺', '只看刚才卡住的几处。每弄懂一处，合上书，试着给别人讲一遍。',
+        '## 最后 10 分钟 · 回想', '用自己的话写下三个要点，给明早留一道小题。',
+        '[复习记录示例](example%20file.txt)　[相关资料](https://example.org/)',
+      ].join('\n\n'));
+      writeFileSync(join(cards, 'example file.txt'), '这是引用的示例');
+      result = '我会先把书合上，试试自己还能记得多少\n\n[一小时复习安排](cards/review.md)\n\n[同一文档](./cards/REVIEW.md)\n\n[缺失的文档](cards/not-created.md)';
+    }
     if (last?.role === 'user' && user.includes('write-check.txt') && user.includes('first') && tools.includes('task_start')) {
       result = tool('task_start', { title: '写入链路验收', brief: first, cwd });
     } else if (last?.role === 'user' && user.includes(second) && tools.includes('task_send')) {
@@ -167,6 +182,35 @@ export async function checkDesktopWrite(window, profile, capture) {
     assert.equal(await read("!!document.querySelector('#model-dock')"), false, '聊天区不再有模型入口');
     await click('[data-nav=close]');
     const send = async message => read(`document.querySelector('#input').value=${JSON.stringify(message)}; document.querySelector('#send-btn').click()`);
+    if (await read("document.querySelector('#chat').classList.contains('closed')")) await click('#chat-open');
+    await send(discuss);
+    const card = '#stream button.card[data-href]';
+    await until(() => read("!!document.querySelector('#stream button.card[data-href]:enabled')"), 'document card appears');
+    await until(() => read("document.querySelector('#stream').textContent.includes('缺失的文档（文件暂不可用）')"), 'missing document is explained');
+    assert.equal(await read("document.querySelectorAll('#stream button.card[data-href]').length"), 1);
+    assert.equal(await read("document.querySelector('#stream button.card[data-href]').innerText.trim()"), '一小时复习安排');
+    assert.equal(await read("document.querySelector('#stream').textContent.includes('睡前留出')"), false);
+    await click(card);
+    await until(() => read("document.querySelector('#ws [data-result] .doc')?.innerText.includes('睡前留出')"), 'document opens in result viewer');
+    assert.equal(await read("document.querySelectorAll('#ws [data-result] a.lk[href]').length"), 2);
+    await wait(500); await capture('chat-document');
+    await read(`(() => {
+      const p = document.querySelector('#ws [data-result] .doc p');
+      const selection = getSelection(); selection.selectAllChildren(p);
+      p.dispatchEvent(new MouseEvent('mouseup', { bubbles:true }));
+    })()`);
+    await click('#ws .pop button');
+    await click('#ws .cm.quote .add');
+    assert.ok(await read("!document.querySelector('#ctx').hidden && document.querySelector('#ctx').innerText.includes('睡前留出')"));
+    await click('#ctx [data-clear]');
+    await click('#ws [data-result] a.lk');
+    await until(() => read("document.querySelector('#ws .plain-text')?.innerText.includes('引用的示例')"), 'relative link opens');
+    await click('#ws [data-nav=close]');
+    assert.ok(await read("document.activeElement.matches('#stream button.card[data-href]')"));
+    writeFileSync(join(dir, 'companion-workspace', 'cards', 'review.md'), '# 文件说明\n\n更新后的正文');
+    await click(card);
+    await until(() => read("document.querySelector('#ws .doc')?.innerText.includes('更新后的正文')"), 'card opens latest version');
+    await click('#ws [data-nav=close]');
     await send(first);
     await until(() => existsSync(file) && readFileSync(file, 'utf8') === 'first', 'first written to disk');
     const before = await request(dir, '/snapshot');
@@ -182,6 +226,17 @@ export async function checkDesktopWrite(window, profile, capture) {
         && state.runs.every(r => r.status !== 'queued' && r.status !== 'running');
     }, 'task and completion notice finished');
     await waitForCompletion();
+    await until(() => read("!!document.querySelector('#stream button.card:not([data-href])')"), 'chat card appears');
+    assert.ok(await read("document.querySelector('#stream button.card:not([data-href])').checkVisibility()"));
+    assert.equal(await read("document.querySelector('#stream').textContent.includes('首行写入')"), false);
+    await click('#stream button.card:not([data-href])');
+    await until(() => read("document.querySelector('#ws .card-reader')?.innerText.includes('首行写入')"), 'card opens in panel');
+    assert.equal(await read("document.querySelectorAll('#ws .card-reader ol > li').length"), 2);
+    assert.equal(await read("document.querySelectorAll('#ws .card-reader ol').length"), 1);
+    assert.equal(await read("document.querySelector('#ctx').hidden"), true);
+    await wait(900); await capture('chat-card');
+    await click('#ws [data-nav=close]');
+    assert.ok(await read("document.activeElement.matches('#stream button.card:not([data-href])')"));
     const taskButton = `document.querySelector('[data-task="${task.id}"]')`;
     await read("document.querySelector('[data-open=tasks]').click()");
     await until(() => read(`!!${taskButton}`), 'original task visible');

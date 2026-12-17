@@ -6,12 +6,13 @@ import { promisify } from 'node:util';
 import type { AppConfig } from '../config.js';
 import { readApiKey, redactError } from '../config.js';
 import type { ExecutionFactory, ExecutionSession, HarnessEvent, InteractionAnswer, ModelSelection, ModelUsage, SessionDetails, SkillResource } from './index.js';
+import { ShellJob } from './shell-job.js';
 import { PiSessionFactory } from './pi.js';
 import { backfillUsage } from './usage.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 export type ProcessRequest = { id: number; method: 'open' | 'run' | 'steer' | 'abort' | 'dispose' | 'inspect' | 'compact' | 'fork' | 'answer' | 'title' | 'tidy' | 'cancelMaintenance' | 'reviewSkills'; args: unknown[] };
-export type WorkCall = { type: 'about-you'; text: string; expected: string }
+export type WorkCall = { type: 'before-shell' } | { type: 'about-you'; text: string; expected: string }
   | { type: 'companion-inputs'; through?: string }
   | { type: 'tool'; name: string; args: Record<string, unknown> };
 export type ProcessMessage = { type: 'response'; id: number; value?: unknown; error?: string }
@@ -26,6 +27,8 @@ class SessionProcess {
   private pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private failure?: Error;
   private aborting = false;
+  private job?: ShellJob;
+  private shellStarted?: Promise<boolean>;
   private opened = false;
   private apiKey?: string;
   private options: OpenOptions;
@@ -39,6 +42,7 @@ class SessionProcess {
     });
     this.exited = new Promise(resolve => {
       this.child.once('exit', (code, signal) => {
+        this.job?.close();
         this.fail(new Error(`Pi 执行进程已退出（code=${code}, signal=${signal}）；核对历史与产物后再继续。`)); resolve();
       });
       this.child.once('error', () => { if (!this.child.pid) resolve(); });
@@ -67,7 +71,12 @@ class SessionProcess {
     else {
       let value: unknown, error: string | undefined;
       try {
-        if (message.type === 'companion-inputs') {
+        if (message.type === 'before-shell') {
+          if (this.aborting) throw new Error('正在停止');
+          this.job ??= new ShellJob(this.child.pid!);
+          this.shellStarted ??= this.job.send('begin');
+          await this.shellStarted;
+        } else if (message.type === 'companion-inputs') {
           if (!this.options.companionInputs) throw new Error('当前会话不能读取主聊原话');
           value = await this.options.companionInputs(message.through);
         } else if (message.type === 'about-you') {
@@ -120,15 +129,21 @@ class SessionProcess {
 
   private async execute<T>(method: 'run' | 'compact' | 'fork', ...args: unknown[]): Promise<T> {
     this.aborting = false;
+    this.shellStarted = undefined;
     try { return await this.request<T>(method, ...args); } finally { this.aborting = false; }
   }
 
   async abort() {
-    if (this.failure) return this.terminate();
     // A second explicit stop is the CLI's force-exit equivalent. No task time limit.
-    if (this.aborting || !this.opened) return this.terminate();
+    const force = this.failure || this.aborting || !this.opened;
     this.aborting = true;
-    await this.request('abort');
+    try {
+      if (!force) await this.request('abort');
+      if (this.shellStarted && !await this.job?.send('stop'))
+        throw new Error('无法确认本轮命令及其子进程已经停止，请核对运行状态。');
+    } finally {
+      if (force) await this.terminate();
+    }
   }
 
   async terminate() {

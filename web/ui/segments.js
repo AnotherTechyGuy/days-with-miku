@@ -1,7 +1,8 @@
 // Her reply is one text; the chat shows it as messages. A blank line starts the next bubble,
-// a `::: 标题` … `:::` block is a card, and a known `[表情:编号]` is a sticker, even inside a paragraph.
+// a standalone Markdown file link or `::: 标题` block is a card. Stickers can appear inside a paragraph.
 // While the reply is still streaming, the unfinished tail is left out (the chat shows typing dots).
 import { stickerTag } from './stickers.js';
+import { standaloneDocument } from './markdown.js';
 
 const fence = /^\s*```/;
 
@@ -13,6 +14,8 @@ export function segments(text, done) {
     const body = block.join('\n').trim();
     block = [];
     if (!body) return;
+    const doc = standaloneDocument(body);
+    if (doc) { out.push({ kind: 'card', ...doc, text: '' }); return; }
     // A known sticker written inside a paragraph is still its own message, in place.
     let text = '';
     const bubble = () => { if (text.trim()) out.push({ kind: 'bubble', text: text.trim() }); text = ''; };

@@ -18,7 +18,7 @@ export function deliveryContext(store,run) {
       cwd:normalize(store.state.sessions.get(task.sessionId)?.cwd || '').replace(/\/$/,''),
       attrs:`data-task="${esc(id)}" data-run="${esc(runId || '')}"` }];
   });
-  const renderFile = deliveries.length ? (label,href) => {
+  const deliveryFile = href => {
     let path = normalize(href);
     try { path = normalize(decodeURIComponent(href)); } catch { /* Literal filename. */ }
     const matches = [];
@@ -32,10 +32,14 @@ export function deliveryContext(store,run) {
     if (matches.length !== 1) return;
     const {delivery,file} = matches[0];
     delivery.used = true;
-    return `<button class="delivery" ${delivery.attrs} data-file="${esc(file)}">${esc(label || fileName(file))}</button>`;
+    return { attrs: `${delivery.attrs} data-file="${esc(file)}"`, file };
+  };
+  const renderFile = deliveries.length ? (label,href) => {
+    const match = deliveryFile(href);
+    if (match) return `<button class="delivery" ${match.attrs}>${esc(label || fileName(match.file))}</button>`;
   } : undefined;
   return {
-    renderFile,
+    renderFile, deliveryFile,
     /** The first image a reported task produced, for a card's preview. */
     image() {
       for (const {task,reported,files} of deliveries) {

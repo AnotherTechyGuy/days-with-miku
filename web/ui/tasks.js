@@ -1,6 +1,7 @@
 // Tasks: the list, a running task's steps with stop, and a finished task's result with annotations.
 // Input about a task always goes through the chat composer as context.
 import { escapeHtml as esc, markdown } from './markdown.js';
+import { chatFilePath, documentMarkdown, resolveHere } from './chat.js';
 import { showResult } from './results.js';
 import { changesHtml, expandWrittenFile, fileTab, openTaskResult, resultHeader } from './result-tabs.js';
 import { header, icon, rerender } from './panel.js';
@@ -22,7 +23,7 @@ export function rowHtml(task, preview, at = taskDate(task), now = new Date()) {
   const status = task.run.status, running = live.has(status);
   const si = running ? '<span class="si"><span class="spin"></span></span>'
     : status === 'returned' ? `<span class="si">${icon('check')}</span>` : `<span class="si stopped">${icon('stop')}</span>`;
-  const detail = running ? (task.run.stopRequested ? '正在停止…' : status === 'queued' ? '排队中' : preview?.tool ? `${verbs[preview.tool] || preview.tool} ${preview.toolDetail || ''}` : '在想')
+  const detail = task.run.stopError && running ? '停止失败' : running ? (task.run.stopRequested ? '正在停止…' : status === 'queued' ? '排队中' : preview?.tool ? `${verbs[preview.tool] || preview.tool} ${preview.toolDetail || ''}` : '在想')
     : status === 'returned' ? '已返回' : status === 'failed' ? '未能完成' : status === 'stopped' ? '已停止' : '已中断';
   return `<button class="li ${running ? '' : 'done'}" data-task="${esc(task.id)}">${si}<div><div class="nm">${esc(task.title)}</div><div class="mt">${esc(detail.trim())}</div></div>${timeHtml(at,status,now)}</button>`;
 }
@@ -131,8 +132,9 @@ export function taskPanel({ store, api, desktop, chat, annotate, onPlayback, onP
           requested = false;
           remember();
           const preview = store.preview(task.runId);
+          if (task.run.stopError) stoppingRun = undefined;
           const stopping = task.run.stopRequested || stoppingRun === task.runId;
-          const top = header({ title: task.title, back: true, spin: true, sub: stopping ? '正在停止…' : '',
+          const top = header({ title: task.title, back: true, spin: true, sub: stopping ? '正在停止…' : task.run.stopError ? esc('停止失败：' + task.run.stopError) : '',
             right: `<button class="ib txt stop" data-stop="${esc(task.runId)}">${icon('stop')}${stopping ? '强制停止' : '停下'}</button>` });
           if (mode !== 'running' || !surface.querySelector('.steps')) {
             surface.innerHTML = top + '<div class="wb"><div class="steps"></div></div>';
@@ -190,6 +192,7 @@ export function taskPanel({ store, api, desktop, chat, annotate, onPlayback, onP
         if (active) {
           const tab = active;
           detachResult = showResult(holder,{task,runId:tab.runId,file:tab.file,desktop,annotate,onPlayback,previousHeight,
+            renderMarkdown: text => documentMarkdown(text, resolveHere(tab.file, cwd)),
             onPreview:requested ? onPreview : undefined,
             scrollTop:tab.scrollTop,pagePosition:tab.position,onMissing(missing) {
               tab.missing = missing;
@@ -223,7 +226,21 @@ export function taskPanel({ store, api, desktop, chat, annotate, onPlayback, onP
       };
       el.onclick = async event => {
         const link = event.target.closest('[data-href]');
-        if (link) { await desktop.shell.open(link.dataset.href).catch(error => chat.system(error.message)); return; }
+        if (link) {
+          event.preventDefault();
+          const path = chatFilePath(link.dataset.href);
+          if (!path) return chat.openLink(event);
+          // Keep the original task and run when following a document's local file links.
+          const task = currentTask();
+          const cwd = store.state.sessions.get(task.sessionId)?.cwd;
+          const files = store.state.runs.get(active?.runId)?.files || [];
+          const available = [...files, ...steps.changes.map(change => change.path)];
+          const normalize = value => value.replaceAll('\\', '/').toLowerCase();
+          const target = available.find(file => normalize(resolveHere(file, cwd)) === normalize(path));
+          if (!target) return chat.system('这个文件不在本次任务的成果或改动中');
+          select(fileTab(tabs,id,active?.runId || task.runId,target));
+          return;
+        }
         const target = event.target.closest('button');
         if (!target) return;
         if (target.hasAttribute('data-expand-write')) { expandWrittenFile(target,steps.changes[Number(target.dataset.expandWrite)]); return; }
@@ -371,14 +388,40 @@ function askAbout(el, range, onAdd) {
   });
 }
 
+// Keep the card's markdown and its delivery links together, including historical run IDs.
+export function cardPanel({desktop,chat}) {
+  return { render(el, {title, body, entries, image}) {
+    const thumb = image ? `<button class="thumb" data-task="${esc(image.taskId)}" data-run="${esc(image.runId || '')}" data-file="${esc(image.file)}" aria-label="查看 ${esc(image.file)}"></button>` : '';
+    el.innerHTML = header({title}) + `<div class="wb card-reader" tabindex="0"><div class="doc">${thumb}${body}${entries ? `<div class="card-acts">${entries}</div>` : ''}</div></div>`;
+    const reader = el.querySelector('.card-reader');
+    reader.onclick = chat.openLink;
+    reader.oncontextmenu = chat.linkMenu;
+    reader.querySelectorAll('a[data-href]').forEach(link => link.setAttribute('href', '#'));
+    quoteSelection(el, text => note => { chat.reference({quote:text,note}); chat.focus(); });
+    const preview = image && desktop.preview.open(image.taskId, image.file, image.runId);
+    const button = reader.querySelector('.thumb');
+    if (preview) preview.then(url => {
+      if (button.isConnected) button.innerHTML = `<img alt="" src="${esc(url)}">`;
+    }, () => button.remove());
+    return () => {
+      if (preview) preview.then(url => desktop.preview.close(url), () => {});
+      el.onmouseup = null;
+      CSS.highlights?.delete('miku-quote');
+    };
+  }};
+}
+
 export function localFilePanel({desktop,chat,onPlayback}) {
   return { render(el,{file},nav) {
     const tab = {file};
     el.innerHTML = resultHeader({tabs:[tab],active:tab,files:[]}) + '<div class="wb" data-result></div>';
     const close = showResult(el.querySelector('[data-result]'),{file,desktop,onPlayback,pagePosition:{},
+      renderMarkdown: text => documentMarkdown(text, file),
       onMissing(value) { el.querySelector('.file-tab').dataset.missing = String(value); }});
     quoteSelection(el,text => note => { chat.reference({file,quote:text,note}); chat.focus(); });
+    el.oncontextmenu = chat.linkMenu;
     el.onclick = async event => {
+      if (event.target.closest('[data-href]')) return chat.openLink(event);
       const button = event.target.closest('button');
       if (button?.hasAttribute('data-close-tab')) nav.close();
       if (button?.hasAttribute('data-retry-file')) nav.refresh();
@@ -387,6 +430,6 @@ export function localFilePanel({desktop,chat,onPlayback}) {
         catch (error) { chat.system(error.message); }
       }
     };
-    return () => { close(); el.onclick = el.onmouseup = null; CSS.highlights?.delete('miku-quote'); };
+    return () => { close(); el.onclick = el.onmouseup = el.oncontextmenu = null; CSS.highlights?.delete('miku-quote'); };
   }};
 }

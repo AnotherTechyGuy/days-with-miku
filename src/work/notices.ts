@@ -19,7 +19,8 @@ export function reviewNotice(run: RunRecord) {
     const [header, state] = text.split(/\r?\n/, 2);
     const prefix = taskEndPrefix + '「', suffix = '」（taskId: ' + id + '）';
     if (!id || !header?.startsWith(prefix) || !header.endsWith(suffix)) return [];
-    const status = Object.values(taskStatuses).find(value => state === '状态：' + value);
+    // Older notifications used 已回复 for a returned turn. Preserve the recorded label.
+    const status = state === '状态：已回复' ? '已回复' : Object.values(taskStatuses).find(value => state === '状态：' + value);
     return status ? ['「' + header.slice(prefix.length, -suffix.length) + '」 · ' + status] : [];
   });
 }

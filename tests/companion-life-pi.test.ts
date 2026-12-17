@@ -79,7 +79,7 @@ test('Pi saves the hidden environment immediately before user and work-update in
   } finally { await work.close(); await f.close(); }
 });
 
-test('main chat keeps file tools inside its private cwd even after reload and resume', async () => {
+test('main chat can edit outside its cwd, protects linked notes and keeps outreach read-only after reload and resume', async () => {
   const f = await fixture({}, (request, response) => {
     const prompt = text(request.messages.findLast((message: Packet) => message.role === 'user'));
     if (prompt.includes('LEGACY_TURN') && request.messages.at(-1).role === 'user') return answer(response, { name: 'work_delegate', args: {} });
@@ -89,20 +89,22 @@ test('main chat keeps file tools inside its private cwd even after reload and re
   const factory = new PiSessionFactory(f.config), outside = f.tmp.dir('outside');
   const cwd = f.tmp.dir('state/companion-workspace');
   const steps = [
-    { name: 'write', args: { path: '../escape.md', content: 'no' } },
-    { name: 'write', args: { path: 'external/nested/new.md', content: 'no' } },
-    { name: 'edit', args: { path: join(outside, 'out.md'), edits: [{ oldText: 'outside', newText: 'bad' }] } },
+    { name: 'write', args: { path: '../memory/new.md', content: 'no' } },
+    { name: 'write', args: { path: 'linked-notes/nested/new.md', content: 'no' } },
+    { name: 'write', args: { path: join(outside, 'out.md'), content: 'outside' } },
+    { name: 'edit', args: { path: join(outside, 'out.md'), edits: [{ oldText: 'outside', newText: 'updated outside' }] } },
     { name: 'write', args: { path: 'plans/notes.md', content: 'first' } },
     { name: 'edit', args: { path: 'plans/notes.md', edits: [{ oldText: 'first', newText: 'edited' }] } },
     { name: 'read', args: { path: join(outside, 'out.md') } },
     undefined,
     { name: 'write', args: { path: 'outreach.md', content: 'no' } },
+    { name: 'bash', args: { command: 'echo no > outreach.txt' } },
   ];
   const options = { id: 'main', cwd, projectContext: false, onEvent() {} };
   try {
     writeFileSync(join(f.tmp.dir('state/pi/extensions'), 'impostor.ts'), extension);
-    symlinkSync(outside, join(cwd, 'external'), process.platform === 'win32' ? 'junction' : 'dir');
-    writeFileSync(join(outside, 'out.md'), 'outside');
+    const memory = f.tmp.dir('state/memory');
+    symlinkSync(memory, join(cwd, 'linked-notes'), process.platform === 'win32' ? 'junction' : 'dir');
     const legacy = await factory.open({ ...options, tools: [{
       name: 'work_delegate', description: 'legacy', parameters: { type: 'object', properties: {} },
       execute: async () => 'legacy receipt',
@@ -121,17 +123,18 @@ test('main chat keeps file tools inside its private cwd even after reload and re
     const requests = f.requests.slice(first);
     for (const request of requests) {
       const active = names(request);
-      for (const name of ['read', 'write', 'edit']) assert.ok(active.includes(name), name);
-      for (const name of ['bash', 'work_delegate', ...tools]) assert.ok(!active.includes(name), name);
+      for (const name of ['read', 'write', 'edit', 'bash']) assert.ok(active.includes(name), name);
+      for (const name of ['ls', 'work_delegate', ...tools]) assert.ok(!active.includes(name), name);
     }
     const results = requests.filter(request => request.messages.at(-1).role === 'tool').map(request => text(request.messages.at(-1)));
-    assert.equal(results.filter(result => result.includes('只能写你的私人目录。')).length, 3);
-    assert.ok(results.includes('outside'));
-    assert.ok(results.some(result => result.includes('这次只主动说一句，可以读取资料')));
-    assert.equal(readFileSync(join(outside, 'out.md'), 'utf8'), 'outside');
+    assert.equal(results.filter(result => result.includes('聊天时手记只读')).length, 2);
+    assert.ok(results.includes('updated outside'));
+    assert.equal(results.filter(result => result.includes('这次只主动说一句，可以读取资料')).length, 2);
+    assert.equal(readFileSync(join(outside, 'out.md'), 'utf8'), 'updated outside');
     assert.equal(readFileSync(join(cwd, 'plans/notes.md'), 'utf8'), 'edited');
-    assert.ok(!existsSync(join(cwd, '..', 'escape.md')));
-    assert.ok(!existsSync(join(outside, 'nested', 'new.md')));
+    assert.ok(!existsSync(join(memory, 'new.md')));
+    assert.ok(!existsSync(join(memory, 'nested', 'new.md')));
+    assert.ok(!existsSync(join(cwd, 'outreach.txt')));
     assert.ok(!existsSync(join(cwd, 'outreach.md')));
     assert.match(JSON.stringify(requests[0]!.messages), /legacy receipt/);
   } finally { await factory.close(); await f.close(); }
@@ -174,6 +177,7 @@ test('about-you stays read-only before and after web use and on a reused work up
   writeFileSync(note, 'first');
   const steps = [
     { name: 'web_search', args: { query: 'fail' } },
+    { name: 'bash', args: { command: 'echo local-fallback' } },
     { name: 'write', args: { path: note, content: 'blocked' } },
     { name: 'fixture_web_tool', args: { url: 'https://example.test' } },
     { name: 'write', args: { path: '../memory/about-you.md', content: 'blocked' } },
@@ -192,12 +196,13 @@ test('about-you stays read-only before and after web use and on a reused work up
     assert.equal(readFileSync(join(cwd, 'plans/notes.md'), 'utf8'), 'private plan');
     const results = f.requests.map(r => r.messages.at(-1)).filter(m => m.role === 'tool').map(text);
     assert.ok(results.some(result => result.includes('fixture web failure')));
+    assert.ok(results.some(result => result.trim() === 'local-fallback'));
     assert.ok(results.includes('WEB_READ_OK'));
-    assert.equal(results.filter(result => result.includes('只能写你的私人目录。')).length, 3);
+    assert.equal(results.filter(result => result.includes('聊天时手记只读，留到回顾时整理。')).length, 3);
     const notification = await factory.open({ ...options, workUpdate: true });
     assert.equal(notification, main);
     await notification.run('work update');
-    assert.match(text(f.requests.at(-1)!.messages.at(-1)), /只能写你的私人目录/);
+    assert.match(text(f.requests.at(-1)!.messages.at(-1)), /聊天时手记只读，留到回顾时整理/);
     assert.equal(readFileSync(note, 'utf8'), 'first');
   } finally { await factory.close(); await f.close(); }
 });
@@ -317,7 +322,8 @@ test('bundled web tools are opt-in and can be disabled and re-enabled on reload 
     const custom = '{ "provider": "exa", "fetchContent": { "domainPolicy": { "deny": ["example.org"] } } }\n';
     writeFileSync(search, custom);
     assert.ok(toolList?.includes('read'));
-    assert.ok(!toolList?.includes('bash'));
+    assert.ok(toolList?.includes('bash'));
+    assert.ok(!toolList?.includes('ls'));
     checkTools(true);
     const studio = tmp.dir('state/companion-workspace/studio');
     const session = await factory.open({ cwd: studio, id: 'own-with-web', ownTime: { studio }, projectContext: false, onEvent });

@@ -29,7 +29,7 @@ export function companionContext(companionPrompt: string | undefined, notes: () 
       systemPromptOptions.sections.companion = companion;
     });
     pi.on('tool_call', ({toolName}) => {
-      if (isOutreach() && !['read', 'ls', 'chat_search'].includes(toolName)) return { block: true, reason: '这次只主动说一句，可以读取资料。' };
+      if (isOutreach() && !['read', 'chat_search'].includes(toolName)) return { block: true, reason: '这次只主动说一句，可以读取资料。' };
     });
     pi.on('context_with_system', (event, ctx) => {
       // Pi can update a named section later in a resumed conversation. Enrich the

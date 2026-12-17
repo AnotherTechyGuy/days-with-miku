@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { isAbsolute, sep } from 'node:path';
+import { basename, isAbsolute, sep } from 'node:path';
 import type { AppTool } from '../harness/index.js';
 import type { RunStatus, ScheduleRecord, WorkService } from '../work/index.js';
 import { arcadeStanding, duration, localTime } from './life.js';
@@ -34,13 +34,13 @@ function string(args: Record<string, unknown>, key: string): string {
 const text = { type: 'string' };
 const field = (description: string) => ({ ...text, description });
 const taskId = field('任务标识。');
-const title = field('任务列表里显示的名字，十个字左右。');
-const cwd = field('任务工作的目录，绝对路径。要改用户的项目时用项目目录，不知道在哪就先问用户；新做的东西用户没指定放哪，用你私人目录下的 projects/<英文名>/，不存在会自动创建；查资料这类不涉及项目的事，用 research/。');
-const brief = field('给任务的完整交代：要做成什么、为什么，已经定下了什么，你已经知道或排除了什么。任务看不到你们的对话。');
+const title = field('任务列表中显示的简短名称。');
+const brief = field('补充用户原话中省略的目标、背景、已定要求和交付标准。任务看不到主聊历史。');
 const paths = (description: string) => ({ type: 'array', items: text, description });
-const sameAsStart = paths('（可选）同 task_start。');
+const quotes = paths('从消息前的 [u…] 取 ID。把相关决定和所需附件各自所在的用户消息 ID 放进数组，原话和附件一起带上。');
+const attachments = paths('额外文件的绝对路径数组，例如你写好的方案。本轮用户附件和 quotes 带来的附件无需重复填写。');
 export const taskStatuses: Record<RunStatus, string> = {
-  queued: '排队中', steered: '已引导', running: '进行中', returned: '已回复', failed: '失败', stopped: '已停止', interrupted: '已中断',
+  queued: '排队中', steered: '已引导', running: '进行中', returned: '本轮已结束', failed: '失败', stopped: '已停止', interrupted: '已中断',
 };
 const progress = (run: { status: RunStatus; stopRequested?: boolean }) =>
   run.status === 'running' && run.stopRequested ? '正在停止' : taskStatuses[run.status];
@@ -75,6 +75,8 @@ function scheduleLine(job: ScheduleRecord) {
 }
 
 export function companionTools(work: WorkService): AppTool[] {
+  const cwd = field('工作目录的绝对路径。已有项目用实际目录，位置不明先确认。未指定位置的新作品用私人目录下的 projects/<英文名>/，只有这一级可自动创建。无项目调研用 research/，修改自己的作品用 studio/ 下对应的项目目录。');
+
   async function workerInput(instruction: string, args: Record<string, unknown>, taskId?: string) {
     const attachmentKey = (path: string) => sep === '\\' ? path.replaceAll('/', '\\') : path;
     const selected = args.attachments as string[] | undefined;
@@ -100,7 +102,8 @@ export function companionTools(work: WorkService): AppTool[] {
     const text = sections.join('\n\n');
     const quoted = [...new Set(quotes.map(quote => quote.prompt).filter(prompt => prompt.trim() && !text.includes(prompt)))];
     if (quoted.length) sections.push('用户之前说的原话：\n' + quoted.join('\n\n'));
-    return { text: sections.join('\n\n'), attachments };
+    const receipt = attachments?.length ? '\n已附文件：' + attachments.map(path => basename(path)).join('、') : '';
+    return { text: sections.join('\n\n'), attachments, receipt };
   }
 
   function reviewSources<T extends { sources: { sessionId: string; title: string }[] }>(candidate: T) {
@@ -112,39 +115,38 @@ export function companionTools(work: WorkService): AppTool[] {
   return [
     {
       name: 'task_start',
-      description: '把一件新的事交给一个新任务。任务能读写文件、跑命令、上网，在 cwd 里工作。这一轮用户的原话和附件会原样附上，任务最先看到的就是它们。返回 taskId；任务结束时结果会以通知回到对话里，不用等，也不用查。',
-      parameters: schema({ title, cwd, brief,
-        quotes: paths('（可选）前几轮用户说过、这件事还要用的原话：填消息前 [u…] 里的 ID。用户之前发过、这件事要用的图和文件，要引用发它的那条才会交过去，附件随那条一起带上。'),
-        attachments: paths('（可选）你自己写的、要一起交过去的文件（比如方案），绝对路径。用户之前发的图和文件用 quotes 带；这一轮的附件会自动带上。'),
-      }, ['title', 'cwd', 'brief']),
+      description: '从第一步开始调研、批量核查、分析项目、制作或修改文件、运行脚本或测试。即使只读或只改一行也适用。在 cwd 后台执行，立即返回 taskId 和状态。结果自动提供，无需等待。本轮普通用户原话和附件自动附上。',
+      parameters: schema({ title, cwd, brief, quotes, attachments }, ['title', 'cwd', 'brief']),
       execute: async args => {
         const input = await workerInput(string(args, 'brief'), args);
         const cwd = string(args, 'cwd');
         const task = inDirectory(cwd, () => work.delegate(string(args, 'title'), input.text, cwd, { attachments: input.attachments }));
         const run = work.getRun(task.runId);
-        return `${run.status === 'running' ? '已开始' : progress(run)}：${task.title}（${task.id}）。做完会通知你。`;
+        return `状态：${progress(run)}\n任务：${task.title}\ntaskId：${task.id}`
+          + '\n工作目录：' + work.getSession(task.sessionId).cwd.split(sep).join('/') + input.receipt;
       },
     },
     {
       name: 'task_send',
-      description: '给已有的任务发消息，接着做：追加、修改、返工、批注，或者回答任务的问题。任务保留着之前的全部上下文。这一轮用户的原话和附件会原样附上。',
-      parameters: schema({ taskId, message: field('这次要做什么、为什么，讲到任务不用猜。'),
+      description: '沿用原任务的目录和上下文，追加、改向、回答问题或返工。自动带上本轮用户原话和附件。面板引用、批注和截图只能发回原任务。',
+      parameters: schema({ taskId, message: field('这次需要补充或改变什么。返工时说明具体差距和预期结果。'),
         when: { ...field('now：插进任务正在做的这一轮；after：等这一轮做完再处理。默认 now。任务已经结束时两者一样，直接开始新的一轮。'),
           enum: ['now', 'after'], default: 'now' },
-        quotes: sameAsStart, attachments: sameAsStart,
+        quotes, attachments,
       }, ['taskId', 'message']),
       execute: async args => {
         const { task } = work.companionTask(string(args, 'taskId'));
         const when = args.when ?? 'now';
         if (when !== 'now' && when !== 'after') throw new Error('when 必须为 now 或 after。');
         const input = await workerInput(string(args, 'message'), args, task.id);
-        await work.send(task.sessionId, input.text, when === 'now' ? 'steer' : 'followUp', 'delegation', input.attachments);
-        return `已发给：${task.title}。`;
+        const { delivery } = await work.send(task.sessionId, input.text, when === 'now' ? 'steer' : 'followUp', 'delegation', input.attachments);
+        const status = { queued: '补充要求已排队', steering: '补充要求已提交到当前轮', started: '已开始新一轮' };
+        return `${status[delivery]}：${task.title}（${task.id}）。` + input.receipt;
       },
     },
     {
       name: 'task_status',
-      description: '看任务现在怎么样。不填 taskId 时列出最近的 20 个任务。填了 taskId 时，看任务的状态、已运行多久、最新答复和改过的文件。更早的任务用 chat_search 找任务的结束通知，里面有 taskId。',
+      description: '查看指定任务本轮的状态和进度。结束后可查看本轮结果、改动和错误。省略 taskId 时最多列 20 项，运行中的优先。更早的任务用 chat_search 找结束通知。',
       parameters: schema({ taskId: field('（可选）任务标识。') }, []),
       execute: async args => {
         if (args.taskId === undefined) return work.companionTasks().reverse()
@@ -152,32 +154,40 @@ export function companionTools(work: WorkService): AppTool[] {
           .map(({ task, run, startedAt }) =>
           `${taskReference(task.id, task.title)}：${progress(run)}，${startedAt ? '开始时间：' + localTime(new Date(startedAt)) : '尚未开始'}。`).join('\n')
           || '对话里还没有任务。';
-        const { task, run, elapsed, preview, reply } = work.companionTask(string(args, 'taskId'));
-        const { steps, changes } = await work.taskSteps(task.id, run.id);
-        const current = preview?.tool && [preview.tool, preview.toolDetail].filter(Boolean).join(' ');
-        const last = steps.at(-1);
-        const step = steps.length + (last && last.tool === preview?.tool && last.isError === undefined ? 0 : 1);
-        const status = progress(run) + (elapsed === undefined ? '' : '，已做 ' + duration(elapsed))
-          + (current ? `，第 ${step} 步在跑 ${current}` : '');
-        return `${task.title}：${status}。`
-          + (changes.length ? changedFilesLabel + changes.map(change => change.path).join('、') + '。' : '')
-          + ((run.status === 'failed' || run.status === 'interrupted') && run.error ? '出错：' + run.error + '。' : '')
-          + (reply ? '答复：' + reply : '');
+        const { task, run, elapsed, preview } = work.companionTask(string(args, 'taskId'));
+        const lines = [`${taskReference(task.id, task.title)}：${progress(run)}。`];
+        if (run.stopError) lines.push('停止失败：' + run.stopError);
+        if (elapsed !== undefined) lines.push('已用时间：' + duration(elapsed));
+        if (run.status === 'queued') return lines.join('\n');
+        if (run.status === 'running') {
+          if (preview?.tool) {
+            const { steps } = await work.taskSteps(task.id, run.id);
+            const last = steps.at(-1);
+            const step = steps.length + (last?.tool === preview.tool && last.isError === undefined ? 0 : 1);
+            lines.push(`当前步骤：第 ${step} 步，` + [preview.tool, preview.toolDetail].filter(Boolean).join(' '));
+          }
+        } else {
+          const { changes } = await work.taskSteps(task.id, run.id);
+          if (changes.length) lines.push(changedFilesLabel + changes.map(change => change.path).join('、'));
+          if (run.error && run.status !== 'stopped') lines.push('出错：' + run.error);
+          if (run.result) lines.push('工作结果：' + run.result);
+        }
+        return lines.join('\n');
       },
     },
     {
       name: 'task_stop',
-      description: '停下正在进行的任务。用户说不做了、方向变了，或者任务明显跑偏时用。停下的结果会以通知回来。',
+      description: '请求停止指定任务，并取消该任务还没执行的排队消息。已产生的文件和外部操作不会撤销。停止结果以实际状态和通知为准。',
       parameters: schema({ taskId }),
       execute: async args => {
-        const { task } = work.companionTask(string(args, 'taskId'));
-        void work.stop(task.sessionId).catch(() => { /* Acceptance is recorded separately from the stopped run. */ });
-        return `已请求停止：${task.title}。`;
+        const { task, run } = work.companionTask(string(args, 'taskId'));
+        const { accepted, message } = work.requestStop(task.sessionId);
+        return `${accepted ? message : progress(run)}：${task.title}（${task.id}）。`;
       },
     },
     {
       name: 'task_schedule',
-      description: '定时或周期性的事。用户要你以后某个时间做、或者定期做某件事时用。每到时间会开始一个新任务，结果照常以通知回来。',
+      description: '管理定时和周期性工作。每次执行都会创建独立任务，结果由系统自动提供。',
       parameters: schema({
         action: { ...field('list、create、update、pause、resume、remove。'), enum: ['list', 'create', 'update', 'pause', 'resume', 'remove'] },
         id: field('update、pause、resume、remove 时必填。'),
@@ -210,7 +220,7 @@ export function companionTools(work: WorkService): AppTool[] {
     },
     {
       name: 'chat_search',
-      description: '在你和用户的对话记录里找以前说过的话。用户想核对原话、时间或先后顺序，或者要引用很早之前的原话时用。',
+      description: '按关键词或日期查主聊原话、回复和任务通知，包括已压缩的对话。用户消息的 ID 可用于 quotes，通知里的 taskId 可用于查询和续做。',
       parameters: schema({
         query: field('（可选）要找的词，几个词用空格隔开。'),
         from: field('（可选）从哪天开始，如 2026-12-01。'),
