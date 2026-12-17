@@ -85,6 +85,7 @@ if (!process.argv[2]) {
       if (from === 'web/ui/pdf.js' && path === '/pdfjs/build/pdf.min.mjs') continue;
       if (from === 'web/ui/results.js' && path === '/syntax/highlight.min.js') continue;
       if (from === 'desktop/preview.js' && path === 'parse5') continue;
+      if (from === 'desktop/main.js' && path === 'electron-updater') continue;
       if (layer === 'scene' && (path === 'three' || path.startsWith('three/'))) continue;
       const target = path.startsWith('.') ? relative(project, resolve(dirname(file), path)).split(sep).join('/') : path;
       if (!rules[layer](target)) layerErrors.push(`${from} imports ${target}`);

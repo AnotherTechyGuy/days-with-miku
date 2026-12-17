@@ -152,6 +152,9 @@ async function start() {
   $('rail-actions').innerHTML = railButton('tasks','list','任务') + railButton('skills','book','做法') + railButton('diary','diary','日记');
   $('rail-low').innerHTML = railButton('hide','eye','只看她',true) + railButton('settings','gear','设置',true);
   const rail = name => document.querySelector(`.rb[data-open="${name}"]`);
+  const markUpdate = update => mark(rail('settings'), ['available', 'ready'].includes(update?.phase), 'dot');
+  desktop.app.onUpdate(markUpdate);
+  void desktop.app.info().then(info => markUpdate(info.update)).catch(() => {});
   function mark(button, visible, ...classes) {
     const current = button.querySelector('.' + classes[0]);
     if (!visible) current?.remove();

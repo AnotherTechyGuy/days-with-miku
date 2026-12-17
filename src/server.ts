@@ -14,6 +14,8 @@ import { Pomodoro } from './pomodoro.js';
 import { Activity } from './activity.js';
 import type { AboutYou, ConnectionInfo, ConnectionRemoval, DesktopModelRequest, DiscoverRequest, IntroductionResult, ModelCheck, NetworkCheck, PresetSaveRequest, RelaySaveRequest, SkillsOverview, SkillsSettings, TypingReceipt } from './protocol.js';
 
+const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(value));
@@ -113,16 +115,19 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       ? config.model.apiKeyEnv ? 'environment' : config.model.apiKeyFile ? 'file' : undefined : undefined);
     return { name, relay: !!relay, external, sharedAuth: preset?.sharedAuth, ...work.connectionUsage(provider) };
   }
+  let admitted = 0;
   const server = createServer((request, response) => {
+    admitted++;
     void handle(request, response).catch(error => {
       if (!response.headersSent) json(response, 400, { error: formatError(error) });
       else response.destroy();
-    });
+    }).finally(() => { admitted--; });
   });
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (request.headers.authorization !== `Bearer ${token}`) return json(response, 401, { error: '需要本机连接凭据' });
     if (request.headers.origin) return json(response, 403, { error: '此阶段仅接受本机 CLI；Web 接入需显式配置来源' });
+    if (closed) return json(response, 503, { error: '后台正在关闭' });
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if (parts[0] === 'sessions' && parts[1]) {
@@ -135,7 +140,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
       if (url.pathname === '/skills') return json(response, 200, { candidates: work.skills.list(), reviews: work.skills.status(),
         writeApproval: work.skills.writeApproval, skills: work.skills.library.list() } satisfies SkillsOverview);
       if (parts[0] === 'skills' && parts[1] && parts[2] === 'diff') return json(response, 200, work.skills.diff(parts[1]));
-      if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId });
+      if (url.pathname === '/health') return json(response, 200, { status: 'ready', companionId: work.companionId, version, protocol: 1, pid: process.pid, desktopExit: true });
       if (url.pathname === '/pomodoro') return json(response, 200, pomodoro.snapshot());
       if (url.pathname === '/activity') {
         await activityHistory;
@@ -213,6 +218,24 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     }
     if (request.method === 'POST') {
       const input = await body(request);
+      if (closed) return json(response, 503, { error: '后台正在关闭' });
+      if (url.pathname === '/maintenance') {
+        if (input.pid !== process.pid) return json(response, 409, { error: '后台已变化，请重新检查。' });
+        const busy = accounts.snapshot().status === 'running' || !work.canCloseForMaintenance();
+        if (input.action === 'desktop-exit') {
+          if (resources.busy) return json(response, 409, { error: '正在写入资源，请完成后再退出。' });
+          if (busy && input.confirmed !== true) return json(response, 200, { accepted: false, busy: true });
+          pomodoro.command({ action: 'detach', owner: input.owner, at: input.at });
+          work.reportPresence('away', false, true);
+        } else {
+          if (pomodoro.snapshot().phase) return json(response, 409, { error: '请先结束当前番茄钟。' });
+          if (admitted !== 1 || resources.busy || busy)
+            return json(response, 409, { error: '还有任务、排队消息或后台操作，已暂缓。请等完成后重试。' });
+        }
+        json(response, 202, { accepted: true });
+        await close();
+        return;
+      }
       if (url.pathname === '/diary' || url.pathname === '/diary/comment') {
         const { date, diary, text, expected } = input;
         if (typeof date !== 'string' || typeof text !== 'string') throw new Error('需要日期和正文。');
@@ -472,8 +495,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     historySignal.abort();
     for (const response of streams) response.end();
     const stopped = new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
-    await accounts.close();
-    await work.close();
+    await Promise.all([accounts.close(), work.close()]);
     await stopped;
     await activityHistory;
     activity.close();

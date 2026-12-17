@@ -7,7 +7,7 @@ const bridge = fileURLToPath(new URL('../../vendor/hermes-skills/bridge.py', imp
 
 function call<T>(input: object): Promise<T> {
   return new Promise((resolve, reject) => {
-    const python = process.platform === 'win32' ? 'python' : 'python3';
+    const python = process.env.MIKU_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
     const child = spawn(python, ['-I', '-S', '-B', bridge], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const timer = setTimeout(() => { reject(new Error('Hermes 技能扫描或编辑超时，本次改动未暂存。')); child.kill(); }, 15000);
     const output: Buffer[] = [];

@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import { request } from '../dist/client.js';
 import { checkDiary } from './check-desktop-diary.mjs';
 import { checkPomodoroFlow } from './check-desktop-pomodoro.mjs';
@@ -94,7 +96,93 @@ app.once('browser-window-created', async (_event, window) => {
       await wait(100);
     }
     if (welcome) await page.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
-    if (process.argv.includes('--resume')) {
+    if (process.argv.includes('--exit')) {
+      stage = '关窗退出和任务中断确认';
+      const home = process.env.MIKU_HOME;
+      const { pid } = await request(home, '/health');
+      const busy = process.argv.includes('--busy');
+      let prompts = 0, error, relay;
+      app.on('before-quit', event => event.preventDefault());
+      dialog.showErrorBox = (_title, text) => { error = text; };
+      dialog.showMessageBox = async (_parent, options) => {
+        assert.equal(options.cancelId, 0);
+        assert.equal(options.buttons[1], '停止全部并退出');
+        return { response: prompts++ };
+      };
+      const until = async predicate => {
+        while (!predicate()) {
+          if (error || Date.now() > deadline) throw Error(error || '等待关闭超时');
+          await wait(100);
+        }
+      };
+      try {
+        if (busy) {
+          let holding = false;
+          relay = createServer((req, res) => {
+            req.resume();
+            if (holding) return;
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.end('data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+          });
+          await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
+          const { id } = await request(home, '/connections/test-and-save', { api: 'openai-completions', name: '退出验收', catalog: [],
+            baseUrl: 'http://127.0.0.1:' + relay.address().port + '/v1', apiKey: 'fixture', models: ['fixture'], testModel: 'fixture' });
+          await request(home, '/desktop-model', { role: 'companion', provider: id, id: 'fixture' });
+          holding = true;
+          await request(home, '/messages', { text: '等待关闭' });
+          window.close();
+          await until(() => prompts === 1);
+          assert.equal(window.isDestroyed(), false);
+          assert.equal((await request(home, '/health')).pid, pid);
+        }
+        window.close();
+        await until(() => window.isDestroyed());
+        assert.equal(prompts, busy ? 2 : 0);
+        assert.equal(existsSync(join(home, 'server.lock')), false);
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      } finally { relay?.closeAllConnections(); relay?.close(); }
+    } else if (process.argv.includes('--window')) {
+      stage = '原生窗口和全屏';
+      const toggle = async (active, fromSettings = false) => {
+        if (fromSettings) await page.executeJavaScript(`document.querySelector('[data-screen=${active ? 'full' : 'window'}]').click()`);
+        else {
+          page.sendInputEvent({ type: 'keyDown', keyCode: 'F11' });
+          page.sendInputEvent({ type: 'keyUp', keyCode: 'F11' });
+        }
+        const end = Date.now() + 5000;
+        while (window.isFullScreen() !== active) {
+          if (Date.now() > end) throw Error('全屏切换失败');
+          await wait(50);
+        }
+        await wait(400);
+      };
+      window.show();
+      window.focus();
+      page.focus();
+      window.setContentSize(960, 540);
+      await wait(450);
+      const positions = () => page.executeJavaScript(`['#pomodoro','#music'].map(selector => document.querySelector(selector).getBoundingClientRect().top)`);
+      const before = await positions();
+      await capture('window-960');
+      await toggle(true);
+      await capture('window-fullscreen');
+      await toggle(false);
+      assert.deepEqual(window.getContentSize(), [960, 540]);
+      assert.deepEqual(await positions(), before);
+      await page.executeJavaScript("document.querySelector('[data-open=settings]').click();document.querySelector('[data-page=general]').click()");
+      await wait(1000);
+      const selected = () => page.executeJavaScript("document.querySelector('[data-screen][aria-pressed=true]')?.dataset.screen");
+      assert.equal(await selected(), 'window');
+      await capture('window-settings');
+      await toggle(true, true);
+      assert.equal(await selected(), 'full');
+      await toggle(false);
+      assert.equal(await selected(), 'window');
+      await toggle(true);
+      assert.equal(await selected(), 'full');
+      await toggle(false, true);
+      assert.equal(await selected(), 'window');
+    } else if (process.argv.includes('--resume')) {
       stage = '后台一分钟与恢复首帧';
       await checkResume(window,capture);
     } else if (welcome) {
@@ -137,4 +225,7 @@ app.once('browser-window-created', async (_event, window) => {
   }
 });
 if (process.argv.includes('--resources')) prepareResourcesFixture(profile);
-await import('../desktop/main.js');
+if (process.argv.includes('--unpacked')) {
+  process.env.MIKU_PYTHON = join(process.cwd(), 'release', 'win-unpacked', 'resources', 'python', 'python.exe');
+  await import('../release/win-unpacked/resources/app/desktop/main.js');
+} else await import('../desktop/main.js');

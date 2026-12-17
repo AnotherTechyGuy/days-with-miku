@@ -76,7 +76,6 @@ export function desktopPresence(report, delay = 5000) {
     },
     // A pending real change still has to pass the normal debounce.
     reconnect() { if (sent && current() === sent) void send(sent, true); },
-    /** The window is closing: report away before the app quits. */
-    async close() { clearTimeout(sleepTimer); clearInterval(frames); window = undefined; await send('away'); },
+    close() { clearTimeout(timer); clearTimeout(sleepTimer); clearInterval(frames); window = undefined; },
   };
 }

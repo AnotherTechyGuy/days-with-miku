@@ -19,6 +19,8 @@ Miku_V4.zip
 # Dependencies and generated output
 node_modules/
 dist/
+/release/
+/.build-cache/
 coverage/
 __pycache__/
 *.pyc

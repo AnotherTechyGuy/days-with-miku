@@ -43,9 +43,10 @@ test('a fresh fixed location stays fixed; an unavailable registered directory ne
   const tmp = temporary();
   try {
     const fixed = tmp.dir('fixed'), legacy = tmp.dir('legacy');
-    assert.equal(defaultDataDir(fixed, legacy), fixed);
+    const fresh = process.platform === 'win32' ? join(fixed, 'Data') : fixed;
+    assert.equal(defaultDataDir(fixed, legacy), fresh);
     writeFileSync(join(legacy, 'config.json'), '{}');
-    assert.equal(defaultDataDir(fixed, legacy), fixed);
+    assert.equal(defaultDataDir(fixed, legacy), fresh);
     const missing = join(tmp.root, 'missing-data');
     writeFileSync(join(fixed, 'data-directory'), missing);
     assert.throws(() => defaultDataDir(fixed, legacy), /不会自动创建空白身份/);

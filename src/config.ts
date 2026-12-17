@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,20 +35,31 @@ export function userDataDir(): string {
   return resolve(process.env.XDG_DATA_HOME || resolve(homedir(), '.local', 'share'), 'days-with-miku');
 }
 
-// One stable location record, not a data migration framework. Existing SQLite,
-// Pi refs, package paths and legacy workspaces stay at their original paths.
+export class MissingDataDirectory extends Error {}
+
+export function registerDataDir(directory: string, root = userDataDir()) {
+  const location = resolve(root, 'data-directory');
+  const temporary = location + '.' + randomUUID();
+  writeFileSync(temporary, directory + '\n', { flag: 'wx', mode: 0o600, flush: true });
+  renameSync(temporary, location);
+}
+
 export function defaultDataDir(root = userDataDir(), legacy = resolve(installationDir, '.miku')): string {
   root = resolve(root); legacy = resolve(legacy);
   const location = resolve(root, 'data-directory');
   if (!existsSync(location)) {
     mkdirSync(root, { recursive: true });
-    const directory = readdirSync(root).length === 0 && existsSync(legacy) && readdirSync(legacy).length > 0 ? legacy : root;
+    const entries = readdirSync(root);
+    const fresh = entries.length === 0;
+    const directory = fresh && existsSync(legacy) && readdirSync(legacy).length > 0 ? legacy
+      : process.platform === 'win32' && entries.every(name => name === 'Data') ? resolve(root, 'Data') : root;
+    if (directory !== legacy) mkdirSync(directory, { recursive: true });
     try { writeFileSync(location, directory + '\n', { flag: 'wx', mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   }
   const directory = readFileSync(location, 'utf8').trim();
   if (!isAbsolute(directory) || !existsSync(directory) || !statSync(directory).isDirectory()) {
-    throw new Error(`已登记的 Miku 数据目录不可用；请检查 ${location}，不会自动创建空白身份。`);
+    throw new MissingDataDirectory(`已登记的 Miku 数据目录不可用；请检查 ${location}，不会自动创建空白身份。`);
   }
   return directory;
 }

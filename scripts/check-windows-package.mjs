@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { request } from '../dist/client.js';
+
+const root = resolve(process.argv[2] ?? 'release/win-unpacked');
+const executable = join(root, 'Days with Miku.exe'), app = join(root, 'resources/app');
+const python = join(root, 'resources/python/python.exe');
+const state = mkdtempSync(join(realpathSync.native(tmpdir()), 'miku-发布验收 '));
+const data = join(state, '私人目录'), backup = join(state, '备份'), project = join(state, '示例 工程');
+mkdirSync(project);
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  /^(SystemRoot|windir|comspec|PATHEXT|TEMP|TMP|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS)$/i.test(name)));
+Object.assign(env, { HOME: state, USERPROFILE: state, APPDATA: state, LOCALAPPDATA: state,
+  Path: [env.SystemRoot, join(env.SystemRoot, 'System32'), join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0')].join(';'),
+  ELECTRON_RUN_AS_NODE: '1', MIKU_PYTHON: python });
+const run = { cwd: state, env, windowsHide: true };
+const lock = JSON.parse(readFileSync(join(app, 'scene-assets.lock.json'), 'utf8'));
+const musicFiles = execFileSync('git', ['ls-files', '-z', '--', 'music'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+for (const name of musicFiles) {
+  assert.ok(readFileSync(join(app, name)).equals(readFileSync(name)), '音乐文件缺失或内容不一致：' + name);
+}
+assert.deepEqual(readdirSync(join(app, 'scene-assets')), [lock.bundle]);
+for (const name of Object.keys(lock.files)) assert.ok(existsSync(join(app, 'scene-assets', lock.bundle, name)), name);
+for (const module of ['three/examples/jsm/loaders/GLTFLoader.js', 'three/examples/jsm/utils/BufferGeometryUtils.js',
+  'three/build/three.module.js', 'three/build/three.core.js', '@fontsource/noto-sans-sc/400.css',
+  '@videojs/cdn/video-neutral.js', '@videojs/cdn/audio-neutral.js', '@videojs/cdn/locales/zh-CN.js',
+  'pdfjs-dist/build/pdf.worker.min.mjs', '@highlightjs/cdn-assets/es/highlight.min.js', 'papaparse/papaparse.min.js'])
+  assert.ok(existsSync(join(app, 'node_modules', module)), module);
+for (const name of ['.git', '.miku', 'docs', 'tests', 'src', 'node_modules/electron-builder', 'node_modules/electron'])
+  assert.ok(!existsSync(join(app, name)), name);
+assert.ok(JSON.parse(execFileSync(python, ['-I', '-B', '-S', join(app, 'vendor/hermes-skills/bridge.py')],
+  { ...run, input: '{"action":"scan","groups":[]}' })).value);
+
+let sequence = 0, delegated = false;
+const relay = createServer(async (incoming, response) => {
+  const chunks = [];
+  for await (const chunk of incoming) chunks.push(chunk);
+  const body = JSON.parse(Buffer.concat(chunks));
+  const last = body.messages.at(-1);
+  const user = last.role === 'user' && JSON.stringify(last.content).includes('release-check.txt');
+  const tools = body.tools?.map(entry => entry.function.name) ?? [];
+  const tool = user && !delegated && tools.includes('task_start') ? { name: 'task_start', args: { title: '验收', brief: '写入 release-check.txt', cwd: project } }
+    : user && !tools.includes('task_start') && tools.includes('write') ? { name: 'write', args: { path: 'release-check.txt', content: 'ok' } } : null;
+  if (tool?.name === 'task_start') delegated = true;
+  const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'tool-' + sequence, type: 'function',
+    function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] } : { role: 'assistant', content: 'ok' };
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  for (const [part, reason] of [[delta, null], [{}, tool ? 'tool_calls' : 'stop']]) {
+    response.write('data: ' + JSON.stringify({ id: 'release-' + sequence, model: 'fixture', choices: [{ index: 0, delta: part, finish_reason: reason }] }) + '\n\n');
+  }
+  sequence++;
+  response.end('data: [DONE]\n\n');
+});
+relay.listen(0, '127.0.0.1');
+await once(relay, 'listening');
+async function until(check, label) {
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await wait(150);
+  }
+  throw Error('Timeout: ' + label);
+}
+
+async function exercise(directory, previous) {
+  const backend = spawn(executable, [join(app, 'dist/server.js')], { ...run, env: { ...env, MIKU_HOME: directory }, stdio: 'inherit' });
+  const exited = once(backend, 'exit');
+  const api = (path, body) => request(directory, path, body, 40000);
+  try {
+    const health = await until(() => {
+      assert.equal(backend.exitCode, null);
+      return api('/health').catch(() => null);
+    }, 'packaged server');
+    assert.equal(health.pid, backend.pid);
+    if (previous) {
+      assert.equal(health.companionId, previous);
+      assert.equal((await api('/desktop-models')).companion.model.id, 'fixture');
+    } else {
+      const { id } = await api('/connections/test-and-save', { api: 'openai-completions', name: '本地验收', catalog: [],
+        baseUrl: 'http://127.0.0.1:' + relay.address().port + '/v1', apiKey: 'fixture', models: ['fixture'], testModel: 'fixture' });
+      await api('/desktop-model', { role: 'companion', provider: id, id: 'fixture' });
+    }
+    const receipt = await api('/messages', { text: previous ? '继续对话' : '请委托任务写入 release-check.txt' });
+    await assert.rejects(api('/maintenance', { pid: backend.pid }), /暂缓/);
+    const result = await until(async () => {
+      const record = await api('/runs/' + receipt.runId);
+      if (record.status === 'failed') throw Error(record.error);
+      return record.status === 'returned' && record;
+    }, 'chat');
+    assert.match(result.result, /ok/);
+    if (!previous) {
+      await until(() => existsSync(join(project, 'release-check.txt')), 'worker write');
+      assert.equal(readFileSync(join(project, 'release-check.txt'), 'utf8'), 'ok');
+    }
+    await until(() => api('/maintenance', { pid: backend.pid }).catch(error => {
+      if (!error.message.includes('暂缓')) throw error;
+    }), 'idle');
+    await until(() => backend.exitCode !== null, 'backend exit');
+    assert.equal(backend.exitCode, 0);
+    return health.companionId;
+  } finally {
+    if (backend.exitCode === null) {
+      await api('/shutdown', {}).catch(() => {});
+      await Promise.race([exited, wait(3000)]);
+      if (backend.exitCode === null) backend.kill();
+    }
+  }
+}
+
+try {
+  const id = await exercise(data);
+  execFileSync(executable, [join(app, 'dist/data-transfer.js'), 'backup', data, backup], run);
+  await exercise(backup, id);
+  console.log('安装树通过：内置 Python、模拟模型、Pi 会话、worker 写入、忙时保护、备份恢复和会话续接。');
+} finally {
+  relay.closeAllConnections();
+  relay.close();
+}

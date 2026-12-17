@@ -89,6 +89,7 @@ export function configurePiDirectory(dataDir: string): string {
 export class PiResources {
   readonly directory: string;
   private changing = false;
+  get busy() { return this.changing; }
   // Background adds, in memory only: a package install keyed by its source, or a GitHub Skill copy
   // keyed by 'github:<repo>@<commit>:<paths>'. A failure stays as a row until the user removes it.
   private readonly installs = new Map<string, { kind: 'package' | 'skill'; name?: string; source?: string; error?: string }>();

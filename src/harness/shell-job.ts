@@ -11,7 +11,7 @@ export class ShellJob {
 
   constructor(pid: number) {
     const script = fileURLToPath(new URL('../../scripts/shell-job.py', import.meta.url));
-    const helper = this.helper = spawn('python', ['-I', '-B', '-S', script, String(pid)],
+    const helper = this.helper = spawn(process.env.MIKU_PYTHON || 'python', ['-I', '-B', '-S', script, String(pid)],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     const lines = createInterface({ input: helper.stdout });
     const finish = () => lines.close();

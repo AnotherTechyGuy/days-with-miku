@@ -1,0 +1,79 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { build, Platform, Arch } from 'electron-builder';
+import { buildBlockMap } from 'app-builder-lib/out/targets/blockmap/blockmap.js';
+import { parse, stringify } from 'yaml';
+import { sceneAssets } from './scene-assets.mjs';
+
+if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('需要 Windows x64 构建环境');
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('仅支持稳定版版本号');
+if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + version) throw Error('标签与版本号不一致');
+const bundle = basename(await sceneAssets());
+const cache = resolve('.build-cache');
+mkdirSync(cache, { recursive: true });
+const python = 'python-3.13.12-embed-amd64.zip';
+const archive = join(cache, python);
+if (!existsSync(archive)) execFileSync('curl.exe', ['-q', '-fsSL', '--retry', '3', '--proto', '=https', '--proto-redir', '=https',
+  'https://www.python.org/ftp/python/3.13.12/' + python, '-o', archive]);
+if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== '76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0')
+  throw Error('Python 校验失败，请删除缓存的 ' + python + ' 后重试。');
+const runtime = mkdtempSync(join(cache, 'python-'));
+execFileSync('tar.exe', ['-xf', archive, '-C', runtime]);
+const assets = JSON.parse(readFileSync('scene-assets.lock.json', 'utf8')).files;
+const compiled = readdirSync('src', { recursive: true }).filter(name => name.endsWith('.ts') && !name.endsWith('.d.ts'))
+  .map(name => 'dist/' + name.replaceAll('\\', '/').replace(/\.ts$/, '.js'));
+const inputs = execFileSync('git', ['ls-files', '-z', '--', 'web', 'scene', 'music', 'vendor/hermes-skills'], { encoding: 'utf8' })
+  .split('\0').filter(Boolean);
+for (const name of [...compiled, ...inputs]) if (!existsSync(name)) throw Error('缺少发行文件：' + name);
+const unpacked = process.argv.includes('--dir');
+if (!unpacked) await import('./build-installer-ui.mjs');
+await build({
+  targets: Platform.WINDOWS.createTarget([unpacked ? 'dir' : 'nsis'], Arch.x64),
+  publish: 'never',
+  config: {
+    appId: 'freezinlove.DaysWithMiku',
+    directories: { output: 'release' },
+    electronDist: resolve('node_modules/electron/dist'),
+    asar: false, npmRebuild: false,
+    files: ['desktop/*.js', 'desktop/preload.cjs', 'desktop/miku.ico', ...compiled, ...inputs,
+      'personas/miku.md', 'shared/stickers.json', 'scripts/shell-job.py',
+      'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scene-assets.lock.json', ...Object.keys(assets).map(name => 'scene-assets/' + bundle + '/' + name)],
+    extraResources: [
+      { from: runtime, to: 'python' },
+      { from: 'node_modules/three/examples/jsm', to: 'app/node_modules/three/examples/jsm',
+        filter: ['loaders/GLTFLoader.js', 'utils/BufferGeometryUtils.js'] },
+    ],
+    win: { icon: 'desktop/miku.ico', target: 'nsis', artifactName: 'Days-with-Miku-Setup-${version}-${arch}.${ext}' },
+    nsis: {
+      // The ZIP extractor writes directly to INSTDIR. Builder's integrated blockmap forces 7z.
+      useZip: true, differentialPackage: false,
+      // NSIS writes these files with Unicode names. nsisunz misreads UTF-8 ZIP entries.
+      preCompressedFileExtensions: ['.mp3'],
+      oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true,
+      createDesktopShortcut: true, createStartMenuShortcut: true, deleteAppDataOnUninstall: false,
+      include: 'scripts/windows-installer.nsh', installerLanguages: ['zh_CN', 'en_US'],
+    },
+    publish: [{ provider: 'github', owner: 'freezinlove', repo: 'days-with-miku' }],
+  },
+});
+if (!unpacked) {
+  const file = 'Days-with-Miku-Setup-' + version + '-x64.exe';
+  const path = join('release', file);
+  const blockmap = await buildBlockMap(path, 'gzip', path + '.blockmap');
+  const manifest = parse(readFileSync('release/latest.yml', 'utf8'));
+  if (manifest.version !== version || manifest.files.length !== 1 || manifest.files[0].url !== file)
+    throw Error('安装包与发布清单不一致');
+  manifest.files[0].size = blockmap.size;
+  writeFileSync('release/latest.yml', stringify(manifest));
+  const checks = [];
+  for (const name of [file, file + '.blockmap', 'latest.yml']) {
+    const sha256 = createHash('sha256'), sha512 = createHash('sha512');
+    for await (const chunk of createReadStream(join('release', name))) { sha256.update(chunk); sha512.update(chunk); }
+    if (name === file && sha512.digest('base64') !== manifest.files[0].sha512) throw Error('安装包校验失败');
+    checks.push(sha256.digest('hex') + '  ' + name);
+  }
+  writeFileSync('release/SHA256SUMS.txt', checks.join('\n') + '\n');
+}

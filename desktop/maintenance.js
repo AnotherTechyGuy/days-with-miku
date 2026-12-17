@@ -1,0 +1,129 @@
+import { app, dialog } from 'electron';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as wait } from 'node:timers/promises';
+import { loadConfig, MissingDataDirectory } from '../dist/config.js';
+import { connection, request } from '../dist/client.js';
+
+function transfer(action, source, destination) {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [fileURLToPath(new URL('../dist/data-transfer.js', import.meta.url)), action, source, destination],
+      { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } },
+      (error, stdout) => error ? reject(Error(stdout || '数据操作失败，原文件未删除。')) : resolve());
+  });
+}
+
+export async function startupConfig() {
+  for (;;) {
+    try { return loadConfig(); }
+    catch (error) {
+      if (!(error instanceof MissingDataDirectory)) throw error;
+      const { response } = await dialog.showMessageBox({ type: 'warning', message: '找不到 Miku 的私人目录',
+        detail: error.message + '\n如目录曾手动移动，将在旁边创建恢复副本并校正路径，不修改原件。', buttons: ['重新检查', '选择已有数据目录', '退出'], cancelId: 2 });
+      if (response === 2) return;
+      if (response === 1) {
+        const choice = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+        if (!choice.canceled) {
+          try { await transfer('locate', '', choice.filePaths[0]); }
+          catch (problem) { dialog.showErrorBox('未切换数据目录', problem.message); }
+        }
+      }
+    }
+  }
+}
+
+export async function stopWhenIdle(dataDir) {
+  const { pid, protocol } = await request(dataDir, '/health');
+  if (protocol !== 1 || !Number.isSafeInteger(pid) || pid <= 0) throw Error('旧后台不支持安全退出。请在任务结束后从原版本关闭后台。');
+  const reply = await request(dataDir, '/maintenance', { pid });
+  if (!reply.accepted) throw Error('后台尚未确认退出。');
+  await waitForExit(dataDir, pid);
+}
+
+async function waitForExit(dataDir, pid) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    await wait(100);
+    if (existsSync(join(dataDir, 'server.lock'))) continue;
+    try { process.kill(pid, 0); }
+    catch (error) { if (error.code === 'ESRCH') return; }
+  }
+  throw Error('未能确认旧后台退出，操作已取消。请核对任务和后台状态后重试。');
+}
+
+export async function replaceLegacyBackend(dataDir) {
+  const { pid, token } = connection(dataDir);
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw Error('无法确认旧后台身份。');
+  const answer = await dialog.showMessageBox({ type: 'warning', message: '切换到新版后台？',
+    detail: '旧版后台仍在使用同一个私人目录，无法安全检查所有任务。切换会停止旧后台及其任务，并断开共用的终端。请先确认工作已保存。',
+    buttons: ['取消', '停止旧后台并继续'], defaultId: 0, cancelId: 0 });
+  if (answer.response !== 1) return false;
+  const current = connection(dataDir);
+  if (current.pid !== pid || current.token !== token) throw Error('后台已变化，请重新打开应用。');
+  if (!(await request(dataDir, '/shutdown', {})).accepted) throw Error('旧后台尚未确认退出。');
+  await waitForExit(dataDir, pid);
+  return true;
+}
+
+export async function closeDesktop(window, dataDir, pomodoro, presence) {
+  if (!existsSync(join(dataDir, 'server.lock')) && !existsSync(join(dataDir, 'server.json'))) return true;
+  const { pid, desktopExit } = await request(dataDir, '/health');
+  if (!desktopExit || !Number.isSafeInteger(pid) || pid <= 0) throw Error('后台版本已变化，请先从对应版本关闭后台。');
+  const stop = confirmed => request(dataDir, '/maintenance', {
+    action: 'desktop-exit', pid, confirmed, ...pomodoro.exitState(),
+  });
+  let reply = await stop(false);
+  if (reply.busy) {
+    const answer = await dialog.showMessageBox(window, { type: 'warning', message: '还有任务或后台操作正在进行',
+      detail: '退出将中断正在运行的任务，排队消息不会自动执行，共用此后台的终端也会断开。要继续工作，请取消并最小化窗口。',
+      buttons: ['取消', '停止全部并退出'], defaultId: 0, cancelId: 0 });
+    if (answer.response !== 1) return false;
+    reply = await stop(true);
+  }
+  if (!reply.accepted) throw Error('后台尚未确认退出。');
+  pomodoro.close();
+  presence.close();
+  await waitForExit(dataDir, pid);
+  return true;
+}
+
+export async function maintain(window, action, dataDir, updates, restart, prepareExit) {
+  if (!['move', 'backup', 'exit', 'install'].includes(action)) throw Error('无效操作');
+  if (action === 'move' && process.env.MIKU_HOME !== undefined) throw Error('当前由 MIKU_HOME 指定数据位置，不能直接迁移。');
+  if (updates?.get().phase === 'downloading') throw Error('正在下载更新，请稍后重试。');
+  const move = action === 'move', backup = action === 'backup';
+  let target;
+  if (move || backup) {
+    const choice = await dialog.showOpenDialog(window, { title: '选择存放新文件夹的位置', properties: ['openDirectory', 'createDirectory'] });
+    if (choice.canceled) return;
+    target = join(choice.filePaths[0], move ? 'Miku-Home' : 'Miku-Backup-' + Date.now());
+  }
+  const label = { move: '迁移并重启', backup: '备份数据', exit: '退出并关闭后台', install: '重启并更新' }[action];
+  const detail = target ? '将创建 ' + target + '。副本包含个人记录和凭据，请勿分享。原目录会保留。'
+    : '不会强行中断正在进行的任务。';
+  const answer = await dialog.showMessageBox(window, { type: 'question', message: label + '？',
+    detail: detail + '\n操作需要停止本机后台。' + (backup ? '完成后会重新启动后台。' : '请先保存草稿。'),
+    buttons: ['取消', label], defaultId: 0, cancelId: 0 });
+  if (answer.response !== 1) return;
+  let stopped = false;
+  const stop = async () => { await stopWhenIdle(dataDir); stopped = true; };
+  try {
+    if (action === 'install') {
+      if (!updates) throw Error('当前版本不支持自动更新。');
+      await updates.install(stop);
+      prepareExit();
+      stopped = false;
+      return;
+    }
+    await stop();
+    if (target) await transfer(action, dataDir, target);
+    if (backup) return '已备份到 ' + target;
+    if (move) app.relaunch();
+    prepareExit();
+    stopped = false;
+    app.quit();
+  } finally {
+    if (stopped) await restart();
+  }
+}

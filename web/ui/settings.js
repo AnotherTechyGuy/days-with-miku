@@ -16,6 +16,20 @@ const pages = [['model', '模型'], ['ext', '工具与扩展'], ['miku', 'Miku']
 const item = /^\s*[-*]\s+(.*\S)\s*$/;
 const remembered = text => text.split(/\r?\n/).map((line, at) => ({ at, text: item.exec(line)?.[1] })).filter(line => line.text);
 
+function renderUpdate(root, { phase, version, percent }) {
+  const status = {
+    idle: '', checking: '正在检查更新…', current: '已是最新版本', available: '发现新版本 ' + version,
+    downloading: '正在下载 ' + version + ' · ' + percent + '%', ready: version + ' 已准备好',
+    error: '暂时无法获取更新，请检查 GitHub 连接或稍后重试。',
+  };
+  const action = (key, label) => `<button class="b2" data-update="${key}">${label}</button>`;
+  const buttons = phase === 'available' ? action('download', '下载更新') + action('later', '稍后提醒') + action('skip', '跳过此版本')
+    : phase === 'ready' ? '<button class="b2" data-maintain="install">重启并更新</button>'
+    : ['checking', 'downloading'].includes(phase) ? '' : action('check', '检查更新');
+  root.innerHTML = `<small role="status" class="${phase === 'error' ? 'bad' : ''}">${esc(status[phase])}</small>
+    <div class="settings-actions">${buttons}<button class="b2" data-url="https://github.com/freezinlove/days-with-miku/releases/latest">更新说明</button></div>`;
+}
+
 export function settingsPanel({ api, desktop, music, models, store, focus, showTour }) {
   return {
     render(el, params, nav) {
@@ -108,18 +122,36 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
           const info = await desktop.app.info();
           if (signal.aborted) return;
           const volume = Math.round(music.volume() * 100);
-          pg.innerHTML = `<label class="rng"><span>音乐</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
+          pg.innerHTML = `<div class="settings-actions display-mode"><span>显示模式</span>
+              <div class="seg" role="group" aria-label="显示模式"><button data-screen="window">窗口</button><button data-screen="full">全屏</button></div>
+              <small>F11</small></div>
+            <label class="rng"><span>音乐</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
             <div class="fld"><div class="help-label"><label for="settings-music-folder">音乐文件夹</label>${helpIcon('音乐文件夹说明')}</div>
               <div class="row settings-path"><input id="settings-music-folder" readonly><button class="ib" data-folder aria-label="更换音乐文件夹">${icon('folder')}</button></div>
               <small data-music-error class="warn" role="status" hidden></small></div>
             <div class="fld"><div class="help-label"><label for="settings-data-folder">数据位置</label>${helpIcon('数据位置说明', '对话、记忆、月笔记和任务记录都存放在这里。')}</div>
-              <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div></div>
+              <div class="row settings-path"><input id="settings-data-folder" readonly value="${esc(info.dataDir)}"><button class="ib" data-open-data aria-label="打开数据文件夹">${icon('folder')}</button></div>
+              <div class="settings-actions"><button class="b2" data-maintain="backup">备份数据</button>
+                ${info.canMove ? '<button class="b2" data-maintain="move">迁移数据</button>' : '<small>位置由 MIKU_HOME 指定</small>'}</div></div>
             <div class="settings-actions"><button class="b2" data-tour>${icon('book')}重新参观房间</button>
             <button class="b2" data-result-tour>${icon('book')}重新查看成果引导</button></div>
             <small role="status" data-tour-status hidden>下次打开任务成果时，会再带你看一遍。</small><div data-note role="status"></div>
             <div class="about"><b>Days with Miku</b><span>${esc(info.version)}</span>
+              ${info.update ? '<div class="fld" data-release></div>' : ''}
+              <button class="b2" data-maintain="exit">退出并关闭后台</button>
               <div class="sw"><div><b>源代码</b><span>github.com/freezinlove/days-with-miku</span></div><button class="ib" data-url="https://github.com/freezinlove/days-with-miku" aria-label="在浏览器中打开 GitHub 仓库">${icon('ext')}</button></div></div>`;
           pg.dataset.dir = info.dataDir;
+          const modes = pg.querySelectorAll('[data-screen]');
+          const displayMode = active => modes.forEach(button =>
+            button.setAttribute('aria-pressed', String((button.dataset.screen === 'full') === active)));
+          displayMode(info.fullScreen);
+          signal.addEventListener('abort', desktop.app.onFullScreen(displayMode), { once: true });
+          if (info.update) {
+            const root = pg.querySelector('[data-release]');
+            renderUpdate(root, info.update);
+            const stop = desktop.app.onUpdate(update => renderUpdate(root, update));
+            signal.addEventListener('abort', stop, { once: true });
+          }
           const path = pg.querySelector('#settings-music-folder'), help = pg.querySelector('[aria-label="音乐文件夹说明"]');
           const error = pg.querySelector('[data-music-error]');
           const unsubscribe = music.subscribe(({ tracks, folder, unavailable }) => {
@@ -154,6 +186,24 @@ export function settingsPanel({ api, desktop, music, models, store, focus, showT
         };
         if (t.matches('[data-own-time],[data-long-save],[data-folder],[data-open-data],[data-url],[data-pick-avatar],[data-forget]')) note('', '');
         try {
+          if (t.dataset.screen) {
+            if (t.getAttribute('aria-pressed') !== 'true') await desktop.app.setFullScreen(t.dataset.screen === 'full');
+            return;
+          }
+          if (t.dataset.maintain || t.dataset.update) {
+            const maintenance = t.dataset.maintain;
+            if (maintenance && maintenance !== 'backup' && drafts.size)
+              return note('请先保存或取消其他设置页里的编辑草稿。');
+            t.disabled = true;
+            try {
+              note('', '');
+              if (maintenance) {
+                const result = await desktop.app.maintain(maintenance);
+                if (result && current()) note(result, 'ok');
+              } else await desktop.app.update(t.dataset.update);
+            } finally { t.disabled = false; }
+            return;
+          }
           if (t.dataset.ownTime) {
             const levels = pg.querySelectorAll('[data-own-time]');
             levels.forEach(b => { b.disabled = true; });

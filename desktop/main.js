@@ -7,7 +7,8 @@ import { access, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
-import { loadConfig } from '../dist/config.js';
+import { closeDesktop, maintain, replaceLegacyBackend, startupConfig, stopWhenIdle } from './maintenance.js';
+import { releaseUpdates } from './updates.js';
 import { closePreview, openPreview, resultOpenPath, servePreview } from './preview.js';
 import { desktopPomodoro } from './pomodoro.js';
 import { desktopPresence } from './presence.js';
@@ -27,7 +28,7 @@ app.on('second-instance', () => {
   if (mainWindow.isVisible()) mainWindow.focus();
   // A window still loading will show itself at ready-to-show.
 });
-const config = loadConfig();
+let config, updates, maintaining = false, exiting = false;
 const prefsPath = () => join(app.getPath('userData'), 'desktop.json');
 const desktopUrl = 'miku://app/web/index.html';
 let pomodoro, presence, mainWindow, composerId;
@@ -48,19 +49,27 @@ function musicChanged() {
 }
 const music = musicDirectory(bundledMusic, musicChanged);
 
-// The backend outlives the window. Join a running one, otherwise start it detached.
+// A terminal may already have started a backend for this profile.
 async function ensureBackend() {
-  try { await request(config.dataDir, '/health'); return; } catch { /* start below */ }
+  const existing = await request(config.dataDir, '/health').catch(() => null);
+  if (existing) {
+    if (existing.protocol === 1 && existing.version === appVersion && existing.desktopExit) return true;
+    if (!existing.protocol) {
+      if (!await replaceLegacyBackend(config.dataDir)) return false;
+    } else await stopWhenIdle(config.dataDir);
+  }
   const log = openSync(resolve(config.dataDir, 'server.log'), 'a');
   const child = spawn(process.execPath, [join(root, 'dist/server.js')], {
     detached: true, windowsHide: true, stdio: ['ignore', log, log],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MIKU_HOME: config.dataDir },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MIKU_HOME: config.dataDir,
+      ...(app.isPackaged ? { MIKU_PYTHON: join(process.resourcesPath, 'python', 'python.exe') } : {}) },
   });
   closeSync(log);
   child.unref();
   for (let i = 0; i < 150; i++) {
     await wait(100);
-    try { await request(config.dataDir, '/health'); return; } catch { /* not ready */ }
+    const health = await request(config.dataDir, '/health').catch(() => null);
+    if (health?.version === appVersion && health.protocol === 1 && health.desktopExit) return true;
   }
   throw new Error('后台没有启动，请查看 ' + resolve(config.dataDir, 'server.log'));
 }
@@ -129,6 +138,7 @@ function handle(channel, action) {
 
 handle('api:request', async (_event, path, body) => {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('无效的请求路径');
+  if (['/maintenance', '/shutdown'].includes(new URL('http://127.0.0.1' + path).pathname)) throw Error('请通过通用设置操作后台。');
   if (path === '/typing') return sendTyping(config.dataDir, body, composerId);
   // Visibility can change while the window or backend is already closing.
   if (path === '/room-action') return composerId ? sendRoomAction(config.dataDir, body?.action, composerId).catch(() => null) : null;
@@ -223,7 +233,23 @@ handle('shell:open', async (_event, target) => {
 handle('shell:show', async (_event, target) => { if (typeof target === 'string' && existsSync(target)) shell.showItemInFolder(target); });
 // The app's own version; started as `electron desktop/main.js`, app.getVersion() would report Electron's.
 const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-handle('app:info', async () => ({ dataDir: config.dataDir, version: appVersion }));
+handle('app:info', async () => ({ dataDir: config.dataDir, version: appVersion, canMove: process.env.MIKU_HOME === undefined,
+  update: updates?.get(), fullScreen: mainWindow.isFullScreen() }));
+handle('app:fullscreen', (event, active) => {
+  if (typeof active !== 'boolean') throw Error('无效的显示模式');
+  BrowserWindow.fromWebContents(event.sender).setFullScreen(active);
+});
+handle('app:update', (_event, action) => {
+  if (!updates || maintaining) throw Error('暂时无法更新。');
+  return updates.action(action);
+});
+handle('app:maintain', async (_event, action) => {
+  if (maintaining || exiting) throw Error('操作进行中，请稍候。');
+  maintaining = true;
+  try {
+    return await maintain(mainWindow, action, config.dataDir, updates, ensureBackend, () => { exiting = true; });
+  } finally { maintaining = false; }
+});
 handle('prefs:get', async () => prefs());
 handle('prefs:set', async (_event, value) => savePrefs(value && typeof value === 'object' ? value : {}));
 handle('pomodoro:command', (_event, action, values) => pomodoro.command(action, values));
@@ -271,21 +297,27 @@ async function open() {
   window.once('ready-to-show', () => window.show());
   pomodoro.bind(window);
   presence.bind(window);
-  let closing = false, detached = false;
   window.on('close', event => {
-    if (detached) return;
+    if (exiting) return;
     event.preventDefault();
-    if (closing) return;
-    closing = true;
-    void Promise.all([
-      pomodoro.detach().catch(error => console.error('番茄钟关窗保存失败', error.message)),
-      presence.close(),
-    ]).finally(() => {
-      detached = true;
+    if (maintaining) return;
+    maintaining = true;
+    void closeDesktop(window, config.dataDir, pomodoro, presence).then(accepted => {
+      if (!accepted) return;
+      exiting = true;
       if (!window.isDestroyed()) window.close();
-    });
+    }).catch(error => dialog.showErrorBox('未能确认后台退出', error.message))
+      .finally(() => { maintaining = false; });
   });
   editMenu(window);
+  const reportMode = () => window.webContents.send('app:fullscreen-state', window.isFullScreen());
+  window.on('enter-full-screen', reportMode);
+  window.on('leave-full-screen', reportMode);
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.key !== 'F11' || input.alt || input.control || input.meta || input.shift) return;
+    event.preventDefault();
+    if (input.type === 'keyDown' && !input.isAutoRepeat) window.setFullScreen(!window.isFullScreen());
+  });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-frame-navigate', event => {
     const url = new URL(event.url);
@@ -305,15 +337,29 @@ async function open() {
 }
 
 app.whenReady().then(async () => {
+  config = await startupConfig();
+  if (!config) return app.quit();
   serve();
+  if (app.isPackaged && process.platform === 'win32') {
+    app.setAppUserModelId('freezinlove.DaysWithMiku');
+    const { default: updater } = await import('electron-updater');
+    updates = releaseUpdates(updater.autoUpdater, prefs, savePrefs, state => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:update-state', state);
+    });
+    updates.start();
+  }
   // Keep Electron's development notification identity separate from the window's taskbar ID.
   if (process.platform === 'win32' && !app.isPackaged) app.setAppUserModelId(process.execPath);
   pomodoro = desktopPomodoro((path, body) => request(config.dataDir, path, body, 2500));
   presence = desktopPresence((state, restored) => request(config.dataDir, '/presence', { state, restored, desktop:true }, 2500));
-  try { await ensureBackend(); }
-  catch (error) { dialog.showErrorBox('Days with Miku', String(error.message ?? error)); }
+  if (!await ensureBackend()) return app.quit();
   await open();
   app.on('activate', () => void open());
+}).catch(error => {
+  dialog.showErrorBox('Days with Miku', error instanceof SyntaxError ? '配置文件不是有效的 JSON。' : String(error.message ?? error));
+  app.quit();
 });
-// Closing the window leaves the backend and its workers running.
+app.on('before-quit', event => {
+  if (maintaining && !exiting) event.preventDefault();
+});
 app.on('window-all-closed', () => app.quit());

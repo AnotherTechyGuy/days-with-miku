@@ -65,10 +65,11 @@ export function desktopPomodoro(request) {
         void send('tick').catch(() => {}).finally(() => { checking = false; });
       }, 1000);
     },
-    async detach() {
+    exitState() { return { owner, at: suspendedAt ?? Date.now() }; },
+    close() {
       clearInterval(timer);
-      try { await send('detach', {}, suspendedAt ?? Date.now()); }
-      finally { window = undefined; suspendedAt = undefined; }
+      window = undefined;
+      suspendedAt = undefined;
     },
     async command(action, values) {
       if (action === 'status') { await tail; return { state, error }; }

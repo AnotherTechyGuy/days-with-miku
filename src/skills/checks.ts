@@ -12,7 +12,7 @@ export async function checkScripts(changes: SkillChange[], requireValidSyntax = 
     if (['.js','.mjs','.cjs'].includes(ext)) {
       command = process.execPath; args = [...(ext === '.js' ? [] : ['--input-type=' + (ext === '.mjs' ? 'module' : 'commonjs')]), '--check', '-'];
     } else if (ext === '.py') {
-      command = process.platform === 'win32' ? 'python' : 'python3';
+      command = process.env.MIKU_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
       args = ['-I','-S','-c','import ast, sys; ast.parse(sys.stdin.buffer.read().decode("utf-8-sig"))'];
     } else if (ext === '.ps1') {
       command = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';

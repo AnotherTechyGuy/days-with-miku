@@ -9,6 +9,7 @@ import { workingDirectory } from './directory.js';
 import { type SkillReview, foregroundSkillGuidance, skillReviewFocus, skillReviewPrompt, skillReviewToolNotice } from '../skills/index.js';
 import { WorkSkillReviews } from './skill-reviews.js';
 import { WorkStore } from './store.js';
+export { verifyDataCopy } from './relocate.js';
 import { arcadeInput, companionRole, environmentLine, firstHello, focusInput, greetingInput, outreachInput, ownTimeRole, reflectionPrompt, taskEndPrefix, taskStatuses, workerBackground, scheduledUserWords, changedFilesLabel, type FocusNode } from '../companion/index.js';
 import { Arcade, type ArcadeStanding } from '../arcade.js';
 import { WorkMemory } from './personal-memory.js';
@@ -518,6 +519,10 @@ export class WorkService {
   }
   connectionsChanged() { if (!this.closing) this.emit({ type: 'model-config', sessionId: this.companionId }); }
   hasRunningWork() { return this.active.size > 0 || this.ownTime.running; }
+  canCloseForMaintenance() {
+    return !this.closing && !this.storageError && !this.hasRunningWork() && !this.store.unfinished().length
+      && !this.memory.reviewing && !this.memory.tidying;
+  }
 
   private emit(event: Omit<WorkEvent, 'seq'>): void {
     // Durable changes are already saved. Include their public records so clients
