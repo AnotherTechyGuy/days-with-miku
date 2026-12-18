@@ -295,7 +295,12 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
   const phoneHinge=group(undoGame,phonePivot),undoPhone=group(phoneHinge,phonePivot.clone().negate());
   // The yawn Action animates the back assembly directly in room coordinates.
   const back=group(undoPhone);
-  for (const [part,parent] of Object.entries({back,seat,base})) for(const m of parts[part]||[])parent.add(m);
+  for (const [part,parent] of Object.entries({back,seat,base})) for(const m of parts[part]||[]) {
+    // The back and seat have costly soft-shadow receivers. Draw their opaque surfaces
+    // after the performer so depth testing can reject pixels already covered by her.
+    if (part!=='base' && !m.material.transparent && m.material.depthTest && m.material.depthWrite) m.renderOrder=1;
+    parent.add(m);
+  }
   const handheld=group(scene), local=group(handheld);
   const bind=meta.clips['handheld-pickup'].props['掌机演出 · 双屏机身'][0];
   const bindMat=new T.Matrix4().compose(new T.Vector3().fromArray(bind),new T.Quaternion().fromArray(bind,3),new T.Vector3(1,1,1));
