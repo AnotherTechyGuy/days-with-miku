@@ -29,7 +29,9 @@ export function desktopPomodoro(request, showWindow) {
       const next = result.state;
       const changed = error || JSON.stringify(next) !== JSON.stringify(state);
       state = next; error = undefined;
-      if (changed) publish({ state });
+      // A fresh phase can also be a skip, restore or suspend. Only live changes
+      // carry their cause, so a status snapshot cannot replay the transition.
+      if (changed) publish({ state, action, transitioned: !!result.transitioned });
       if (result.transitioned && action !== 'suspend' && action !== 'detach' && !suspendedAt) {
         if (state.settings.sound && window && !window.isDestroyed())
           window.webContents.send('pomodoro:chime', state.phase?.kind ?? 'complete');

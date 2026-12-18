@@ -1,4 +1,4 @@
-// Optional C85-E1 player. The director owns eligibility, repetition and choice.
+// C85-E1 player. The director owns eligibility, repetition and choice.
 // Preparing a take never schedules audio or changes the performer's action.
 export async function createVoicePack(stage, output) {
   const context = output.context;
@@ -16,7 +16,7 @@ export async function createVoicePack(stage, output) {
   const layer = stage.prepareVoiceLayer(supplement);
   const events = new Map(manifest.events.map(event => [event.key, event]));
   const loading = new Map(), ready = new Map();
-  let source;
+  let source, heard;
 
   async function load(take) {
     const [clip, buffer] = await Promise.all([
@@ -38,23 +38,34 @@ export async function createVoicePack(stage, output) {
     }
     return loading.get(key);
   }
-  function play(id) {
+  function play(id, lateFrames = 0, onAudible = undefined) {
     const take = ready.get(id);
     if (!take || layer.active || context.state !== 'running') return false;
     const {clip, buffer} = take;
     const node = context.createBufferSource();
     node.buffer = buffer;
-    const start = context.currentTime;
-    if (!layer.play(clip, () => context.currentTime - start)) return false;
+    // The director samples every 100 ms. Crossed cues keep their authored audio
+    // start; use the pre-roll to catch up, never trim the beginning of a word.
+    const start = context.currentTime - Math.min(lateFrames, clip.voice.startFrame - 1) / clip.fps;
+    const audioStart = start + (clip.voice.startFrame - 1) / clip.fps;
+    if (!layer.play(clip, () => {
+      heard?.();
+      return context.currentTime - start;
+    })) return false;
     node.onended = () => {
       node.disconnect();
-      if (source === node) source = undefined;
+      if (source === node) { heard?.(); source = undefined; }
       // Keep sampling the expression tail until the final neutral frame.
     };
     try {
       node.connect(output);
-      node.start(start + (clip.voice.startFrame - 1) / clip.fps);
+      node.start(audioStart);
       source = node;
+      heard = () => {
+        if (context.currentTime < audioStart) return;
+        heard = undefined;
+        onAudible?.();
+      };
       return true;
     } catch (error) {
       node.disconnect();
@@ -63,6 +74,8 @@ export async function createVoicePack(stage, output) {
     }
   }
   function stop() {
+    heard?.();
+    heard = undefined;
     source?.stop();
     source = undefined;
     layer.stop();

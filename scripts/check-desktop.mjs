@@ -111,6 +111,10 @@ app.once('browser-window-created', async (_event, window) => {
     if (methods) {
       stage = '做法去重、正文、配套文件、归档和恢复';
       await methods.checkMethods(window, capture);
+    } else if (process.argv.includes('--voices')) {
+      stage = '问候、触碰、番茄钟与语音冷却';
+      const { checkVoices } = await import('./check-desktop-voices.mjs');
+      await checkVoices(window, capture);
     } else if (process.argv.includes('--room')) {
       stage = '轻触、聊天、画质、静音、托盘和备份';
       const { checkRoom } = await import('./check-desktop-room.mjs');

@@ -86,7 +86,7 @@ function sparkle(stage, action) {
   follow(start);
 }
 
-export function roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt, select, focusing }) {
+export function roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt, select, focusing, onTouch }) {
   const room = document.getElementById('stage');
   const radio = hint(document.getElementById('hint')), status = hint(document.getElementById('her-now'));
   let point, down;
@@ -111,7 +111,8 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, block
     }
     if (target !== 'main' && target !== 'phone') return clear();
     const head = stage.head();
-    const overHead = head && Math.hypot(x - head.x, y - head.y) <= head.r;
+    const overHead = head && (Math.hypot(x - head.x, y - head.y) <= head.r ||
+      (scene.action === 'seated-idle' && stage.cheekAt(x,y)));
     // The case stays put for the entire main shot, even during a press.
     const overCrt = !overHead && target === 'main' && !blocksCrt() && (point.radio ??= !!crt.hit(x, y, true));
     const kind = overHead ? 'head' : overCrt ? 'radio' : null;
@@ -162,7 +163,12 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, block
     down = null;
     if (kind === 'radio') { stage.crtFeedback(false, false, true); openCrt(); }
     else if (kind === 'head') {
-      if (director.touch(stage, Date.now())) sparkle(stage, stage.state().action);
+      const action = stage.state().action;
+      const cheek = action === 'seated-idle' && stage.cheekAt(event.clientX, event.clientY);
+      if (director.touch(stage, Date.now(), cheek)) {
+        onTouch(action, cheek);
+        sparkle(stage, action);
+      }
       else if (chat.expanded()) chat.collapse(true);
       update();
     }

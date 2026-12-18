@@ -20,11 +20,11 @@
 
 | 文件 | 场景 | 版本 | 播放增益 |
 | --- | --- | --- | --- |
-| [startup.wav](voice/startup.wav) | 首次起身问候，第三次起 50% | 「ミクだよ～」，HATSUNE MIKU V6 Original 与 VOCALOID7 制作，按欢迎语的音高调整并柔化起音 | 0.60 |
-| [welcome.wav](voice/welcome.wav) | 第二次起身问候，第三次起 50% | 「おかえり」，rinrin 的[ミクVoice vol.1](https://piapro.jp/t/8w6J) 第 21 条，使用调低音高并柔化高频的版本 | 0.60 × 0.81 |
+| [startup.wav](voice/startup.wav) | 首次起身自我介绍 | 「ミクだよ～」，HATSUNE MIKU V6 Original 与 VOCALOID7 制作，按欢迎语的音高调整并柔化起音 | 0.60 |
+| [welcome.wav](voice/welcome.wav) | 保留的旧问候录音 | 「おかえり」，rinrin 的[ミクVoice vol.1](https://piapro.jp/t/8w6J) 第 21 条，使用调低音高并柔化高频的版本 | 0.60 × 0.81 |
 
 项目维护者确认已取得本项目使用及分发授权。第三方素材保留各自的权利归属。
 
 ## C85-E1 日语配音
 
-[voice/ja/audio/](voice/ja/audio/) 收录本仓库 B Turbo 日语修订包中的 64 条原声。对应的 [情景索引](../../scene/voice/README.md) 和 [接入指南](../../scene/voice/integration-guide.md) 说明了每条录音的面部动画、基底动作和播放时机。原有 startup 和 welcome 两条问候保留。
+[voice/ja/audio/](voice/ja/audio/) 收录本仓库 B Turbo 日语修订包中的 64 条原声。对应的 [情景索引](../../scene/voice/README.md) 和 [接入指南](../../scene/voice/integration-guide.md) 说明了每条录音的面部动画、基底动作和播放时机。首次介绍使用 startup，后续按时段和离开时长选择 C85-E1 台词。

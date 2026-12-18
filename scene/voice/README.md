@@ -1,8 +1,8 @@
 # C85-E1 日语语音与面部动画
 
-32 个情景，每个情景有 A、B 两次独立录音和两条对应的表情动画。拉取这个分支即可使用全部 64 对资产。播放只需要当前项目的 Three.js 场景和 Web Audio。原有问候的选择、事件触发和应用音量设置保持原样。
+32 个情景，每个情景有 A、B 两次独立录音和两条对应的表情动画。桌面应用在前台事件到达时选择台词，沿用房间音量和静音设置。首次介绍仍使用「ミクだよ～」，后续问候使用 C85-E1。
 
-**接入从 [接入指南](integration-guide.md) 和 [情景清单](manifest.json) 开始。** 接手人负责业务事件、是否发声、A/B 选择、冷却和声音互斥。可选播放器负责同一条台词的音画同步。
+**调整频率和 A/B 规则请看 [语音导演](../../web/director/voices.js)。** [接入指南](integration-guide.md) 说明事件时机、冷却和口型叠加。每条语音的基底与起音时间在 [情景清单](manifest.json)。
 
 | 位置 | 用途 |
 | --- | --- |
@@ -62,7 +62,9 @@
 node scripts/check-voice-pack.mjs
 npm run scene:check
 npm run check
-node --import tsx --test tests/voice.test.ts tests/director.test.ts
+node --import tsx --test tests/voice.test.ts tests/voice-triggers.test.ts tests/director.test.ts
+npm run build
+npm run desktop:check -- --voices
 ```
 
 第一项核对 64 条原声的 SHA-256、采样格式、时间轴、首尾权重、触碰叠加与模型兼容性。替换任何一条音频时，都需要重新核对口型、样本数和起音时间。

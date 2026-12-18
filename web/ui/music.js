@@ -31,7 +31,6 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
     gain.setValueAtTime(.25, now + .95);
     gain.linearRampToValueAtTime(1, now + 1.60);
   }
-  desktop.pomodoro.onChime(chime);
   const playingPreviews = new Set();
   const applyVolume = () => { audio.volume = volume * (playingPreviews.size ? .15 : 1); };
   let tracks = [], index = -1, folder = '', playableFolder = '', unavailable = false;

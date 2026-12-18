@@ -10,6 +10,9 @@ export function createSounds({ volume, startupVoice }) {
   const output = ctx.createGain();
   output.connect(ctx.destination);
   master.connect(output);
+  const voiceOutput = ctx.createGain();
+  voiceOutput.gain.value = .6;
+  voiceOutput.connect(master);
   let manualMute = false, autoMute = false, background = false, timer;
   let fadingTo;
   function fade() {
@@ -63,7 +66,8 @@ export function createSounds({ volume, startupVoice }) {
   }
   document.addEventListener('visibilitychange', syncVolume);
   return {
-    syncVolume, output, chime,
+    syncVolume, output, chime, voiceOutput,
+    canSpeak: () => !speaking && !hidden() && !manualMute && !(autoMute && background) && volume() > 0,
     audioState(state) { manualMute = state.muted; background = state.background; fade(); },
     autoMute(value) { autoMute = value; fade(); },
     play(name) {

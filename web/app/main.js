@@ -1,6 +1,8 @@
 // Desktop entry: wires the live room, backend facts, the director and the interface together.
 import { updateRunPreview } from '../../dist/preview.js';
 import { Director, roomAction, openingForDay, startupGreeting } from '../director/director.js';
+import { VoiceDirector, reportVoice } from '../director/voices.js';
+import { createVoicePack } from '../ui/voice-pack.js';
 import { createStore } from './store.js';
 import { chatFilePath, createChat } from '../ui/chat.js';
 import { modelSettings } from '../ui/models.js';
@@ -48,11 +50,18 @@ desktop.onRoomVisibility(next => {
 });
 
 async function start() {
-  let stage, crt, music, tour, pointer, paused = false, heard = false;
+  let stage, crt, music, tour, pointer, voices, paused = false, heard = false;
   const firstSnapshot = new Promise(resolve => desktop.onEvent(event => {
     // An entire proactive turn can arrive between director ticks. Arm the
     // normal phone hold before the store's batched chat render, never on history.
+    const fresh = event.seq > store.state.seq &&
+      !(event.type === 'interaction' && store.state.interactions.has(event.interaction.id));
+    const previous = event.run && store.state.runs.get(event.run.id)?.status;
     const incoming = store.apply(event);
+    if (fresh && voices && (event.type === 'run' || event.type === 'interaction') && canSpeak() &&
+        (!activityFocus.active() || event.type === 'interaction')) {
+      voices.work(event, previous, store.state, Date.now());
+    }
     if (incoming?.source === 'review' && stage) direct(incoming);
     if (event.type === 'snapshot') resolve();
   }));
@@ -68,7 +77,10 @@ async function start() {
   const { startupVoice, next: nextGreeting } = opening.action === 'startup-greeting'
     ? startupGreeting(localStorage.getItem('miku-introduced')) : { startupVoice: null, next: null };
   const sounds = createSounds({ startupVoice, volume: () => music?.volume() ?? 0 });
-  audioChanged = sounds.audioState;
+  audioChanged = state => {
+    sounds.audioState(state);
+    if (state.muted || (state.background && music?.muteAway())) voices?.stop();
+  };
   audioChanged(audioState);
   const chat = createChat({
     store, api, desktop, currentAction,
@@ -78,6 +90,10 @@ async function start() {
     onSent: () => { userSendAt = Date.now(); sounds.play('send'); },
     onHer: firstBubbleOf => {
       sounds.play('receive');
+      if (voices && firstBubbleOf?.source === 'notification' && !activityFocus.active() && canSpeak()) {
+        const key = reportVoice(firstBubbleOf, store.state);
+        if (key) voices.offer(key, Date.now());
+      }
       if (firstBubbleOf?.trigger === 'introduction') tour?.firstVisit(chat.expanded());
     },
     onLink: (href, opener) => {
@@ -129,7 +145,12 @@ async function start() {
     }
     return true;
   }
-  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: state => {
+  let voicedTransition = false;
+  desktop.pomodoro.onChime(kind => {
+    if (!voicedTransition) music.chime(kind);
+    voicedTransition = false;
+  });
+  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: (state, action, transitioned) => {
     const phase = state?.phase;
     focus = phase ? { kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
     idle(activityFocus.active());
@@ -144,6 +165,17 @@ async function start() {
       remind('休息结束啦，我们继续吧。');
     }
     crt?.update({ focus });
+    if (transitioned) voicedTransition = false;
+    if (voices && action && (transitioned || action !== 'tick')) {
+      const accepted = voices.timer(action, phase, { ...state.settings, sound: state.settings.sound && canSpeak() }, Date.now());
+      if (transitioned && accepted) {
+        // A natural boundary has exactly one sound. Fall back to the timer
+        // chime if this pose cannot speak now, never deliver both later.
+        direct();
+        voicedTransition = voices.player.active;
+        voices.cancelFocus();
+      }
+    }
     if (paused) direct();
   } });
   let panelShown = false;
@@ -351,6 +383,29 @@ async function start() {
 
   // ---- director: product facts → performer and camera ----
   const director = new Director({ startupVoice });
+  function canSpeak() {
+    return !paused && visibility.mode === 'visible' && !nav.current() && !choosingMusic && sounds.canSpeak();
+  }
+  async function prepareVoices(room) {
+    const pack = await createVoicePack(room, sounds.voiceOutput);
+    if (room !== stage) return;
+    const key = 'miku-voice-history-v1';
+    let history = {};
+    try {
+      const data = JSON.parse(localStorage.getItem(key) || '{}');
+      if (data && typeof data === 'object' && !Array.isArray(data)) history = data;
+    } catch { /* Ignore a damaged local preference. */ }
+    voices = new VoiceDirector(pack, {history, save: value => {
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Keep in-session history. */ }
+    }});
+    // Prime the short seated greeting first; decode the other local samples
+    // in pairs of takes, without delaying the opening animation.
+    const keys = new Set(['daily-again', ...pack.events.keys()]);
+    for (const event of keys) {
+      if (room !== stage) return;
+      await pack.preload(event).catch(error => console.warn('语音预载失败', event, error));
+    }
+  }
   // Only changes go over the bridge. Keep one report in flight and resync on a new snapshot.
   let reportedAction = null, reportingAction = false;
   function reportAction(action) {
@@ -367,17 +422,23 @@ async function start() {
     const now = Date.now();
     if (paused) director.elapse(stage, now);
     const run = incoming ?? store.companionRun();
-    const out = director.direct(stage, {
+    const facts = {
       now, workers: store.activeWorkers(),
       companionRunning: !!run && store.isLive(run), companionStreaming: !!run && !!store.preview(run.id)?.text,
       companionRunId: run?.id, companionSource: run?.source, companionTrigger: run?.trigger, outreach: run?.source === 'review',
       revealing: visibility.mode === 'visible' && chat.revealing(), choosingMusic, userSendAt, inputBusy: chat.busy(), chatOpen: chat.expanded(),
       panelOpen: !!nav.current(), returnToRoom: document.body.dataset.intro === 'returning', hour: new Date().getHours(),
       ownTime: !!store.state.activity?.running, focusing: focus?.kind === 'work' && !focus.paused, pomodoro: !!focus,
-    });
+    };
+    const out = director.direct(stage, facts);
     if (paused) return;
     reportAction(currentAction());
-    if (out.voice && sounds.play(out.voice)) heard = out.voice === 'startup';
+    if (out.voice && sounds.play(out.voice)) {
+      heard = out.voice === 'startup';
+      voices?.remember('daily-intro', out.voice, now);
+    }
+    voices?.step({ ...facts, introduction: startupVoice === 'startup', opening: document.body.classList.contains('opening'), audible: canSpeak(),
+      musicPlaying: music.state().playing }, stage.state(), out);
     chat.holdReply(out.holdReply);
     if (out.herPlay) void submit({ herPlay: true });
     syncShot();
@@ -388,6 +449,7 @@ async function start() {
     if (stage && !paused && visibility.mode === 'visible') stage.syncLighting().catch(console.error);
   }, 10_000);
   function finishOpening(skipped) {
+    if (skipped) voices?.stop();
     const empty = !store.companionRuns().length;
     if (empty) document.body.dataset.intro = 'waiting';
     document.body.classList.remove('opening');
@@ -410,6 +472,7 @@ async function start() {
       return;
     }
     if (mode !== 'visible') {
+      voices?.stop();
       crt.releaseKeys();
       pointer?.clear();
       director.returned(0);
@@ -503,6 +566,7 @@ async function start() {
         onCameraCue: shot => paused ? stage.shot(shot) : direct(),
       });
       stage.setResolution((await desktop.prefs.get()).resolution ?? 'auto');
+      void prepareVoices(stage).catch(error => console.warn('语音包载入失败', error));
       crt = createCrtScreen(stage, { output: sounds.output, onScore: submitScore, volume: () => music.volume() });
       crt.update({ ...music.state(), focus, games: boardRows() });
       tour = createTours(stage, () => !nav.current() && shot === 'main' && !chat.expanded() &&
@@ -510,12 +574,15 @@ async function start() {
       void refreshBoard();
       direct();
       curtain.opening(stage, finishOpening);
-      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt: tour.blocksCrt, select, focusing: activityFocus.active });
+      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt: tour.blocksCrt, select,
+        focusing: activityFocus.active,
+        onTouch: (action, cheek) => voices && canSpeak() && !activityFocus.active() && voices.touch(action, Date.now(), cheek) });
       loading.hidden = true;
       roomChanged(visibility);
       localStorage.setItem('miku-opening-day', opening.day);
       if (nextGreeting) localStorage.setItem('miku-introduced', nextGreeting);
     } catch (error) {
+      voices?.stop(); voices = undefined;
       crt?.dispose(); stage?.dispose(); stage = crt = undefined;
       curtain.dismiss();
       document.body.classList.remove('opening');

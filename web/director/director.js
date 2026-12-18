@@ -45,10 +45,8 @@ export function openingForDay(lastDay, date = new Date()) {
 }
 
 // The existing 'true' marker means the introduction has already run.
-export function startupGreeting(stage, random = Math.random) {
-  if (!stage) return { startupVoice: 'startup', next: 'true' };
-  if (stage === 'true') return { startupVoice: 'welcome', next: 'random' };
-  return { startupVoice: random() < .5 ? 'startup' : 'welcome', next: null };
+export function startupGreeting(stage) {
+  return stage ? { startupVoice: null, next: null } : { startupVoice: 'startup', next: 'true' };
 }
 
 export class Director {
@@ -70,10 +68,10 @@ export class Director {
       !this.prev.panelOpen && !this.prev.choosingMusic && !this.prev.returnToRoom;
   }
 
-  touch(stage, now) {
+  touch(stage, now, cheek = false) {
     const scene = stage.state();
     if (!this.canTouch(scene, now)) return false;
-    if (!stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
+    if (!cheek && !stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
     this.nextTouch = now + (scene.action === 'handheld-play' ? timing.handheldCooldown : timing.touchCooldown);
     return true;
   }

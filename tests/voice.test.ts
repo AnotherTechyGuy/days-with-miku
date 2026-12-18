@@ -2,15 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Director, startupGreeting } from '../web/director/director.js';
 
-test('only the first two standing greetings have fixed lines, then each draw is independent', () => {
-  const noDraw = () => assert.fail('unexpected random draw');
-  const first = startupGreeting(null, noDraw);
-  assert.deepEqual(first, { startupVoice: 'startup', next: 'true' });
-  const second = startupGreeting(first.next, noDraw);
-  assert.deepEqual(second, { startupVoice: 'welcome', next: 'random' });
-  for (const value of [0, .499999, .5, .999999]) {
-    assert.deepEqual(startupGreeting(second.next, () => value),
-      { startupVoice: value < .5 ? 'startup' : 'welcome', next: null });
+test('only the first visit uses the original introduction, including existing profile migrations', () => {
+  assert.deepEqual(startupGreeting(null), { startupVoice: 'startup', next: 'true' });
+  for (const marker of ['true', 'random']) {
+    assert.deepEqual(startupGreeting(marker), { startupVoice: null, next: null });
   }
 });
 
@@ -36,7 +31,7 @@ for (const [startupVoice, cue] of [['startup',234], ['welcome',238]] as const) {
   });
 }
 
-test('everyday actions, messages and return greetings have no voice', () => {
+test('the legacy opening channel never plays over the new event voices', () => {
   const d = new Director();
   for (const [action,frame] of [
     ['chin-rest',47], ['handheld-play',273], ['fall-asleep',148],
