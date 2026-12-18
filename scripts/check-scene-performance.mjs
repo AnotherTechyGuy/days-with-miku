@@ -203,6 +203,12 @@ export async function checkScenePerformance(window, startup) {
   };
   const pressEsc = () => { page.sendInputEvent({type:'keyDown',keyCode:'Escape'}); page.sendInputEvent({type:'keyUp',keyCode:'Escape'}); };
   try {
+    if (process.argv.includes('--ribbon-reference') || process.argv.includes('--ribbon-cases')) {
+      const { captureRibbonReference, checkRibbonCases } = await import('./check-ribbon-performance.mjs');
+      if (process.argv.includes('--ribbon-reference')) await captureRibbonReference(window,output);
+      if (process.argv.includes('--ribbon-cases')) await checkRibbonCases(window,output);
+      return;
+    }
     if (process.argv.includes('--order-matrix')) {
       await read('scenePerf.fixedPose(true)');
       for (const camera of ['main','phone','portrait']) {

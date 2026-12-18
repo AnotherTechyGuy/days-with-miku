@@ -3,6 +3,7 @@
 const ease = v => v <= 0 ? 0 : v >= 1 ? 1 : v*v*(3-2*v);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 export const ribbonMs = 1900;
+const frameBudget = 1000/60;
 
 export function createCurtain(dialog) {
   const canvas = dialog.querySelector('canvas');
@@ -35,6 +36,9 @@ export function createCurtain(dialog) {
     [1210,3650],[1232,3010],[1254,2490],[1276,2005],
     [1298,1750],[1320,1600],[1342,1518]
   ];
+  const colors=[midnight,"#1c586c","#1db1a8","#85ecce","#fff0cb","#ed6885","#143249"];
+  const frontStars=[[120,352,14],[97,334,5],[145,374,3],[203,105,8]];
+  const backStars=[[212,107,14],[240,120,4],[195,86,4],[56,445,9]];
   function progress(t){
     const u=(1-Math.cos(Math.PI*t))*.5;
     return u+.12*u*(1-u);
@@ -42,8 +46,7 @@ export function createCurtain(dialog) {
   function glide([origin,distance],p){
     return origin-distance*p;
   }
-  function ribbonEdges(t){
-    const p=progress(t);
+  function ribbonEdges(p){
     return lanes.map((lane,i)=>{
       const depth=1-i/6,lag=.009+.014*depth;
       const bend=12+30*depth-52*p;
@@ -53,6 +56,7 @@ export function createCurtain(dialog) {
     });
   }
   function glint(x,y,r,angle,alpha){
+    if(r<=0 || x+r<-1 || x-r>1001 || y+r<-1 || y-r>563.5)return;
     shade.save();shade.translate(x,y);shade.rotate(angle);shade.globalAlpha=alpha;
     shade.fillStyle="#fff6d8";shade.beginPath();shade.moveTo(0,-r);
     for(let i=0;i<4;i++){
@@ -62,17 +66,24 @@ export function createCurtain(dialog) {
   }
   function drawBand(t){
     shade.save();shade.scale(1.92,1.92);
-    const colors=[midnight,"#1c586c","#1db1a8","#85ecce","#fff0cb","#ed6885","#143249"];
-    const edges=ribbonEdges(t),p=progress(t);
+    const p=progress(t),edges=ribbonEdges(p);
+    // A cubic stays in the convex hull of its control points. If all four
+    // lie beyond the right edge (with an antialias margin), this opaque
+    // band covers the entire canvas and every band behind it.
+    const full=edges.findIndex(v=>v.every(x=>x>=1001));
     const edge=(v,offset=0)=>{
       shade.beginPath();shade.moveTo(v[0]+offset,-8);
       shade.bezierCurveTo(v[1]+offset,138,v[2]+offset,367,v[3]+offset,571);
     };
-    for(let i=6;i>=0;i--){
+    for(let i=full<0?6:full;i>=0;i--){
       const v=edges[i];
       if(v.every(x=>x<0))continue;
-      edge(v);shade.lineTo(-520,571);shade.lineTo(-520,-8);
-      shade.closePath();shade.fillStyle=colors[i];shade.fill();
+      shade.fillStyle=colors[i];
+      if(i===full)shade.fillRect(0,0,1000,562.5);
+      else {
+        edge(v);shade.lineTo(-520,571);shade.lineTo(-520,-8);
+        shade.closePath();shade.fill();
+      }
       if(i===3||i===2){
         const front=i===2;
         const lead=front?14+10*p:10+6*p;
@@ -81,7 +92,7 @@ export function createCurtain(dialog) {
         const x=glide(lanes[i],p)+(front?-40:26)*4*p*(1-p);
         const k=(front?1.35:1)*Math.sin(Math.PI*ease((p-(front ? .01 : .05))/(front ? .54 : .64)));
         const a=(front?-1:1)*p*.86-.31;
-        for(const [off,h,r] of (front?[[120,352,14],[97,334,5],[145,374,3],[203,105,8]]:[[212,107,14],[240,120,4],[195,86,4],[56,445,9]])){
+        for(const [off,h,r] of (front?frontStars:backStars)){
           glint(x-off,h+(front?1:-1)*(p-.3)*66,r*k,a,.95);
         }
         shade.restore();
@@ -90,16 +101,24 @@ export function createCurtain(dialog) {
     shade.restore();
   }
 
-  let frame, skip;
+  let frame, skip, nextPaint=0;
+  function paintDue(now) {
+    if(now+1<nextPaint)return false;
+    nextPaint=nextPaint && now-nextPaint<frameBudget/2 ? nextPaint+frameBudget : now+frameBudget;
+    return true;
+  }
   function paint() {
     const w = Math.min(1920, Math.ceil(innerWidth * devicePixelRatio));
     const h = Math.round(w * innerHeight / innerWidth);
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    shade.setTransform(w/1920,0,0,h/1080,0,0);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      shade.setTransform(w/1920,0,0,h/1080,0,0);
+    }
     shade.clearRect(0,0,1920,1080);
   }
   function cover(color) {
     cancelAnimationFrame(frame);
+    nextPaint=0;
     skip = undefined;
     failure.hidden = true;
     retry.onclick = null;
@@ -128,17 +147,19 @@ export function createCurtain(dialog) {
         done(skipped);
       };
       skip = () => end(true);
-      function tick() {
+      function tick(now=performance.now()) {
         const { action, frame: at } = stage.state();
         if (action !== (seated ? 'seated-greeting' : 'startup-greeting')) return end(false);
         const t = (at-1) / 30;
         if (t < (seated ? ribbonMs/1000 : 4.2)) {
-          paint();
-          if (reduced.matches) {
-            shade.fillStyle = 'rgba(0,0,0,' + (1-ease(t/.35)) + ')';
-            shade.fillRect(0,0,1920,1080);
-          } else if (seated) drawBand(t*1000/ribbonMs);
-          else drawBlink(t);
+          if(paintDue(now)) {
+            paint();
+            if (reduced.matches) {
+              shade.fillStyle = 'rgba(0,0,0,' + (1-ease(t/.35)) + ')';
+              shade.fillRect(0,0,1920,1080);
+            } else if (seated) drawBand(t*1000/ribbonMs);
+            else drawBlink(t);
+          }
         } else if (canvas.width) canvas.width = 0;
         frame = requestAnimationFrame(tick);
       }
@@ -158,12 +179,14 @@ export function createCurtain(dialog) {
         origin ??= now;
         const t = Math.max(0, (now-origin)/duration);
         if (t >= 1) return finish();
-        if (t > 0) dialog.style.background = 'transparent';
-        paint();
-        if (reduced.matches) {
-          shade.fillStyle = 'rgba(13,23,43,' + (1-t) + ')';
-          shade.fillRect(0,0,1920,1080);
-        } else drawBand(t);
+        if(paintDue(now)) {
+          if (t > 0 && dialog.style.background !== 'transparent') dialog.style.background = 'transparent';
+          paint();
+          if (reduced.matches) {
+            shade.fillStyle = 'rgba(13,23,43,' + (1-t) + ')';
+            shade.fillRect(0,0,1920,1080);
+          } else drawBand(t);
+        }
         frame = requestAnimationFrame(tick);
       }
       if (long) frame = requestAnimationFrame(tick);
