@@ -209,6 +209,8 @@ test('idle life: seated, then the handheld or a nap for a random while; typing g
   night.step({ ...base, now: 0, hour: 1 }, ready('seated-idle'));
   assert.equal(night.step({ ...base, now: later, hour: 1 }, ready('seated-idle')).perform, 'fall-asleep/sleep-breathing');
   assert.equal(night.step({ ...base, now: later + timing.sleep[0] - 1, hour: 1 }, ready('sleep-breathing')).perform, undefined, 'woke early');
+  const wake = night.step({ ...base, now: later + timing.sleep[1], hour: 1 }, ready('sleep-breathing'));
+  assert.deepEqual([wake.perform,wake.naturalWake],['wake-up/seated-idle',true]);
   assert(sleepChance(2) > sleepChance(22) && sleepChance(22) > sleepChance(14));
   const typing = new Director({ random: () => 0 });
   assert.equal(typing.step({ ...base, now: 0, workers: 1 }, ready('typing')).perform, undefined);
@@ -222,6 +224,7 @@ test('her own time types like work and never naps', () => {
   assert.equal(out.perform, 'typing');
   out = d.step({ ...base, now: 10 ** 9 + 1, ownTime: true, hour: 3 }, ready('sleep-breathing'));
   assert.equal(out.perform, 'wake-up/seated-idle');
+  assert.equal(out.naturalWake,undefined);
 });
 
 test('while the user focuses she types the whole phase; a pause lets her sit back', () => {

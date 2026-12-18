@@ -45,6 +45,8 @@ npm run desktop
 
 房间资源随仓库提供，无需安装 Blender。使用 Skill 扫描与补丁功能需要 Python 3.11 或更高版本。
 
+房间里的日语短句和面部动画也随仓库提供。查看 [27 个语音情景](scene/voice/README.md) 或 [桌面触发与 Three.js 接入指南](scene/voice/integration-guide.md)。
+
 ### 配置模型
 
 打开 **设置 → 模型 → 添加服务商**，接入自己的模型服务。支持 OpenAI 兼容和 Anthropic 兼容接口。聊天和后台任务可以共用一个模型，也可以分别设置。

@@ -10,6 +10,9 @@ export function createSounds({ volume, startupVoice }) {
   const output = ctx.createGain();
   output.connect(ctx.destination);
   master.connect(output);
+  const voiceOutput = ctx.createGain();
+  voiceOutput.gain.value = .6;
+  voiceOutput.connect(master);
   let timer, fadingTo;
   function audioState({ muteAway, background }) {
     const silent = muteAway && background;
@@ -62,12 +65,13 @@ export function createSounds({ volume, startupVoice }) {
   }
   document.addEventListener('visibilitychange', syncVolume);
   return {
-    syncVolume, output, chime,
+    syncVolume, output, chime, voiceOutput,
+    canSpeak: () => !speaking && !hidden(),
     audioState,
-    play(name) {
+    play(name, onVoiceEnd) {
       const sample = samples.get(name);
-      if (!sample || hidden() || !volume()) return;
       const isVoice = Object.hasOwn(voice, name);
+      if (!sample || hidden() || (!isVoice && !volume())) return;
       if (isVoice) {
         if (speaking) return;
       } else {
@@ -83,7 +87,7 @@ export function createSounds({ volume, startupVoice }) {
       source.connect(sample.level);
       if (isVoice) {
         speaking = source;
-        source.onended = () => { speaking = undefined; };
+        source.onended = () => { speaking = undefined; onVoiceEnd?.(Date.now()); };
       }
       source.start();
       return true;

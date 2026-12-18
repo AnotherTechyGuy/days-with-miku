@@ -37,25 +37,29 @@ export function sleepChance(hour) {
   return .15;
 }
 
-export function openingForDay(lastDay, date = new Date()) {
-  const local = new Date(date.getTime());
+export function roomDay(date) {
+  const local = new Date(date);
   if (local.getHours() < 5) local.setDate(local.getDate() - 1);
-  const day = [local.getFullYear(), local.getMonth()+1, local.getDate()].join('-');
+  return [local.getFullYear(), local.getMonth()+1, local.getDate()].join('-');
+}
+
+export function openingForDay(lastDay, date = new Date()) {
+  const day = roomDay(date);
   return {day, action: lastDay === day ? 'seated-greeting' : 'startup-greeting'};
 }
 
 // The existing 'true' marker means the introduction has already run.
-export function startupGreeting(stage, random = Math.random) {
-  if (!stage) return { startupVoice: 'startup', next: 'true' };
-  if (stage === 'true') return { startupVoice: 'welcome', next: 'random' };
-  return { startupVoice: random() < .5 ? 'startup' : 'welcome', next: null };
+export function startupGreeting(stage) {
+  return stage ? { startupVoice: null, next: null } : { startupVoice: 'startup', next: 'true' };
 }
 
 export class Director {
-  constructor({ random = Math.random, startupVoice = 'startup' } = {}) {
+  /** @param {{random?:()=>number, startupVoice?:string|null, onTouch?:(action:string,now:number)=>void}} [options] */
+  constructor({ random = Math.random, startupVoice = 'startup', onTouch } = {}) {
     this.random = random;
     this.startupVoice = startupVoice;
     this.phone = null;            // {user, since, last, delegated, trigger?}
+    this.onTouch = onTouch;
     this.nextTouch = 0;
     this.returnGreeting = false;
     this.prev = {};               // previous facts, for edge detection
@@ -75,6 +79,7 @@ export class Director {
     if (!this.canTouch(scene, now)) return false;
     if (!stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
     this.nextTouch = now + (scene.action === 'handheld-play' ? timing.handheldCooldown : timing.touchCooldown);
+    this.onTouch?.(scene.action, now);
     return true;
   }
 
@@ -122,7 +127,7 @@ export class Director {
    *   focusing: a focus phase is counting, not paused; pomodoro: a focus set is on, rests included)
    * @param {{action:string, frame?:number, pending?:string|null, ready:boolean, touching?:boolean, phonePushInMs?:number, camera:{target:string}}} scene performer state
    * @returns {{perform?:string, quiet?:boolean, reply:boolean, follow:boolean, shot?:'main'|'phone'|'crt'|'portrait',
-   *   holdReply:boolean, greet?:boolean, herPlay?:boolean, voice?:'startup'|'welcome'}} quiet: she picks up the phone herself, without the message bubble
+   *   holdReply:boolean, greet?:boolean, herPlay?:boolean, naturalWake?:boolean, voice?:'startup'|'welcome'}} quiet: she picks up the phone herself, without the message bubble
    */
   step(f, scene) {
     const p = this.prev, now = f.now;
@@ -204,6 +209,10 @@ export class Director {
     out.perform = this.exit(scene.action, want, now);
     // Only the user's message arrives as a bubble; when she reaches out or reports, she just picks it up.
     if (want === 'phone-reading' && out.perform && !this.phone.user) out.quiet = true;
+    // The same wake clip also leads to work or a return greeting. Only a
+    // nap that has reverted to idle on its own can trigger the wake line.
+    if (out.perform === 'wake-up/seated-idle' && want === 'seated-idle' && !this.returnGreeting &&
+        this.activity?.kind === 'seated-idle') out.naturalWake = true;
     if (out.perform === 'handheld-dock/seated-idle' && this.playedThrough) out.herPlay = true;
     if (out.perform?.startsWith('handheld-')) this.playedThrough = false;
     return out;

@@ -8,6 +8,7 @@ import {createTerminalScreen} from './terminal-screen.js';
 import {powershellRecording} from './powershell-recording.js';
 import {actionRoutes, performancePlayer} from './performance.js';
 import {cameraPlayer} from './camera.js';
+import {voiceLayer} from './voice-layer.js';
 import {bindGreetingCloth, group, loadRoom} from './room.js';
 import {messageBubble} from './message-bubble.js';
 import {nextFrameAt} from './frame-pacing.js';
@@ -290,10 +291,16 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   resize();
   const visibility = () => { dirty=true; };
   document.addEventListener('visibilitychange', visibility);
+  let voice;
   const draw = () => {
     if (resizePending) { resize(); resizePending = false; }
     room.corner.cull(camera);
-    renderer.render(scene, camera);
+    try {
+      voice?.sample();
+      renderer.render(scene, camera);
+    } finally {
+      voice?.restore();
+    }
     if (bubble.visible) {
       if (canShowBubble()) bubble.place();
       else bubble.clear();
@@ -401,8 +408,14 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
 
   return {
     syncLighting, greet:player.greet,
+    // Opt in once per room. The caller owns audio, event selection and timing.
+    prepareVoiceLayer(supplement) {
+      voice ??= voiceLayer(model, supplement);
+      return voice.controls;
+    },
     dispose() {
       disposed=true;
+      voice?.controls.stop();
       discardPending();
       bubble.clear();
       room.corner.cancelWarmup();
