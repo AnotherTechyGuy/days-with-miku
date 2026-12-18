@@ -281,7 +281,7 @@
       "scene": "轻点脸颊",
       "baseAction": "seated-idle",
       "sync": "current",
-      "triggerHint": "待增加脸颊命中区。点中脸颊才播放，消耗本次点击，避免同时触发摸头。",
+      "triggerHint": "闲坐时点中脸颊可触发独立回应，同一次点击不会再触发摸头。",
       "takes": [
         {
           "id": "09A",

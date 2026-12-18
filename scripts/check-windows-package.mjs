@@ -21,9 +21,11 @@ Object.assign(env, { HOME: state, USERPROFILE: state, APPDATA: state, LOCALAPPDA
   ELECTRON_RUN_AS_NODE: '1', MIKU_PYTHON: python });
 const run = { cwd: state, env, windowsHide: true };
 const lock = JSON.parse(readFileSync(join(app, 'scene-assets.lock.json'), 'utf8'));
-const musicFiles = execFileSync('git', ['ls-files', '-z', '--', 'music'], { encoding: 'utf8' }).split('\0').filter(Boolean);
-for (const name of musicFiles) {
-  assert.ok(readFileSync(join(app, name)).equals(readFileSync(name)), '音乐文件缺失或内容不一致：' + name);
+const mediaFiles = execFileSync('git', ['ls-files', '-z', '--', 'music', 'web/media/voice',
+  'scene/voice/*.json', 'scene/voice-layer.js', 'web/ui/voice-pack.js', 'web/director/voices.js'],
+  { encoding: 'utf8' }).split('\0').filter(Boolean);
+for (const name of mediaFiles) {
+  assert.ok(readFileSync(join(app, name)).equals(readFileSync(name)), '音乐或语音文件缺失或内容不一致：' + name);
 }
 assert.deepEqual(readdirSync(join(app, 'scene-assets')), [lock.bundle]);
 for (const name of Object.keys(lock.files)) assert.ok(existsSync(join(app, 'scene-assets', lock.bundle, name)), name);
@@ -32,7 +34,8 @@ for (const module of ['three/examples/jsm/loaders/GLTFLoader.js', 'three/example
   '@videojs/cdn/video-neutral.js', '@videojs/cdn/audio-neutral.js', '@videojs/cdn/locales/zh-CN.js',
   'pdfjs-dist/build/pdf.worker.min.mjs', '@highlightjs/cdn-assets/es/highlight.min.js', 'papaparse/papaparse.min.js'])
   assert.ok(existsSync(join(app, 'node_modules', module)), module);
-for (const name of ['.git', '.miku', 'docs', 'tests', 'src', 'node_modules/electron-builder', 'node_modules/electron'])
+for (const name of ['.git', '.miku', 'docs', 'tests', 'src', 'node_modules/electron-builder', 'node_modules/electron',
+  'web/ui/voice-test.js', 'web/ui/voice-test.css'])
   assert.ok(!existsSync(join(app, name)), name);
 assert.ok(JSON.parse(execFileSync(python, ['-I', '-B', '-S', join(app, 'vendor/hermes-skills/bridge.py')],
   { ...run, input: '{"action":"scan","groups":[]}' })).value);
