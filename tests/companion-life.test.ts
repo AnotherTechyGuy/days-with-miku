@@ -893,9 +893,96 @@ test('coming back during a running focus phase gets no greeting', async () => {
   } finally { timer.close(); await f.close(); }
 });
 
+test('focus progress keeps seconds only under a minute and rounds remaining minutes up', () => {
+  const focus = { id:'phase', kind:'work' as const, round:1, rounds:4, durationMs:25 * min, paused:false };
+  const line = (elapsed: number) => environmentLine({ now:new Date(), here:true,
+    focus:{ ...focus, remainingMs:focus.durationMs - elapsed } });
+  assert.match(line(0), /刚开始专注，第 1\/4 轮，25 分钟/);
+  assert.match(line(8 * min + 12_000), /专注中，第 1\/4 轮，已过 8 分钟，剩 17 分钟/);
+  assert.match(line(25 * min - 12_000), /已过 24 分钟，剩 12 秒/);
+  assert.match(line(min), /已过 1 分钟，剩 24 分钟/);
+});
+
+test('focus context follows the current phase and only the closing turn sees the settled group', async () => {
+  const f = life();
+  const timer = new Pomodoro(f.dataDir, f.now, Infinity, c => f.work.focusChanged(c.state, c.node));
+  const command = (action: string, rounds = 4) => timer.command({
+    action, owner: 'window', phaseId: timer.snapshot().phase?.id, settings: { work: 25, rounds },
+  });
+  const last = () => f.factory.inputs.at(-1)!.text;
+  try {
+    f.work.setOwnTimeLevel('off');
+    command('attach'); command('start', 1);
+    f.tick(25 * min); command('tick'); // Previous set before returning to the window.
+    await f.here();
+    command('start'); f.tick(); await f.finishMain();
+    assert.match(last(), /对方开始专注了/);
+    assert.doesNotMatch(last(), /第 1\/4 轮|25 分钟/);
+    f.tick(12_000); command('pause');
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /专注暂停，第 1\/4 轮，已过 12 秒/);
+    command('resume'); command('skip'); f.tick(); await f.finishMain();
+    assert.match(last(), /专注了 12 秒就主动跳过了，开始休息/);
+    assert.equal(last().split('12 秒').length, 2);
+    f.tick(5_000); command('tick'); await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /第 1 轮专注 12 秒后跳过，休息中/);
+    command('skip'); f.tick(6000); command('end'); f.tick(); await f.finishMain();
+    assert.match(last(), /提前结束.*本组实际专注 18 秒/);
+    assert.doesNotMatch(last(), /今天一起|25 分钟/);
+    await f.say();
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text, /专注|休息|跳过/);
+  } finally { timer.close(); await f.close(); }
+});
+
+test('a deadline wins over a simultaneous skip, while a skipped final round is not completion', async () => {
+  for (const elapsed of [12_000, 25 * min]) {
+    const f = life();
+    const timer = new Pomodoro(f.dataDir, f.now, Infinity, c => f.work.focusChanged(c.state, c.node));
+    const command = (action: string) => timer.command({
+      action, owner: 'window', phaseId: timer.snapshot().phase?.id, settings: { rounds: 1 },
+    });
+    try {
+      f.work.setOwnTimeLevel('off');
+      await f.here();
+      command('attach'); command('start'); f.tick(); await f.finishMain();
+      f.tick(elapsed); command('skip'); f.tick(); await f.finishMain();
+      const line = f.factory.inputs.at(-1)!.text;
+      assert.match(line, elapsed === 12_000 ? /跳过了最后一轮.*12 秒/ : /完成了全部 1 轮专注/);
+      assert.doesNotMatch(line, /25 分钟/);
+    } finally { timer.close(); await f.close(); }
+  }
+});
+
+test('a natural first break and a later skipped round keep distinct facts without another break message', async () => {
+  const f = life();
+  const timer = new Pomodoro(f.dataDir, f.now, Infinity, c => f.work.focusChanged(c.state, c.node));
+  const command = (action: string) => timer.command({
+    action, owner: 'window', phaseId: timer.snapshot().phase?.id,
+    settings: { rounds: 3, longEnabled: true, longEvery: 2 },
+  });
+  try {
+    f.work.setOwnTimeLevel('off');
+    await f.here();
+    command('attach'); command('start'); f.tick(); await f.finishMain();
+    f.tick(25 * min); command('skip'); f.tick(); await f.finishMain();
+    assert.match(f.factory.inputs.at(-1)!.text, /完成了本轮专注，开始休息/);
+    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /分钟/);
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /第 1 轮完成，休息中，剩 5 分钟/);
+    command('skip'); f.tick(12_000); command('skip'); f.tick();
+    await f.say();
+    assert.match(f.factory.environments.at(-1)!.text, /第 2 轮.*12 秒后跳过，长休息中/);
+    command('skip'); f.tick(25 * min); command('tick'); f.tick(); await f.finishMain();
+    const end = f.factory.inputs.at(-1)!.text;
+    assert.match(end, /最后一轮到点，这组专注结束了/);
+    assert.doesNotMatch(end, /完成了全部|分钟/);
+    assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'focus-rest').length, 1);
+  } finally { timer.close(); await f.close(); }
+});
+
 test('focus counts actual work across pauses and skips, five minutes unlocks at most one start', async () => {
   const f = life(), transitions: (string | undefined)[] = [];
-  const timer = new Pomodoro(f.dataDir, f.now, Infinity, c => { transitions.push(c.node); f.work.focusChanged(c.state, c.node); });
+  const timer = new Pomodoro(f.dataDir, f.now, Infinity, c => { transitions.push(c.node?.kind); f.work.focusChanged(c.state, c.node); });
   const command = (action: string, extra = {}) => timer.command({ action, owner: 'window', phaseId: timer.snapshot().phase?.id, ...extra });
   try {
     await f.here(); await f.say();
@@ -920,7 +1007,7 @@ test('focus counts actual work across pauses and skips, five minutes unlocks at 
     assert.equal(f.work.snapshot().runs.at(-1)?.id, msg.runId);
     await f.finishMain(); f.tick(); await f.finishMain();
     assert.deepEqual(f.work.snapshot().runs.flatMap(r => r.trigger?.startsWith('focus-') ? [r.trigger] : []), ['focus-start', 'focus-rest', 'focus-end']);
-    assert.match(f.factory.inputs.at(-1)!.text, /今天一起专注了/);
+    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*本组实际专注 5 分钟。/);
   } finally { timer.close(); await f.close(); }
 });
 
@@ -1487,7 +1574,7 @@ test('a short focus keeps both reactions, repeated clicks do not repeat them or 
   try {
     await f.here(); cmd('attach'); cmd('start'); f.tick(); await f.finishMain();
     f.tick(848); cmd('end'); f.tick(); await f.finishMain('这就结束了');
-    assert.match(f.factory.inputs.at(-1)!.text, /不到 1 分钟/);
+    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*不到 1 秒/);
     for (let i=0; i<3; i++) {
       cmd('start'); f.tick(500); cmd('end'); f.tick(500);
     }

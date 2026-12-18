@@ -2,7 +2,8 @@
 // environment line attached to each of her turns. Text only; work decides when.
 
 import type { ArcadeStanding } from '../arcade.js';
-import type { ArcadeScore, DiaryReply, RoomAction } from '../protocol.js';
+import type { PomodoroNode } from '../pomodoro.js';
+import type { ArcadeScore, DiaryReply, PomodoroPhase, RoomAction } from '../protocol.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const weekdays = '日一二三四五六';
@@ -58,7 +59,7 @@ export interface EnvironmentFacts {
   /** Whether the user's window is on screen now; when not, when it last was. */
   here: boolean;
   lastHere?: Date;
-  focus?: { kind: 'work' | 'rest' | 'longRest'; round: number; rounds: number; remainingMs: number; paused: boolean };
+  focus?: PomodoroPhase & { rounds: number; rest?: Extract<FocusNode, { kind: 'rest' }> };
   listening?: { title: string; artist?: string; file: string; playing: boolean };
   roomAction?: RoomAction;
   beforeMessage?: boolean;
@@ -73,15 +74,38 @@ export interface EnvironmentFacts {
   skills?: { title: string; status: 'pending' | 'applied' }[];
 }
 
+function focusDuration(ms: number, remaining = false) {
+  const round = remaining ? Math.ceil : Math.floor;
+  if (ms < 60_000) {
+    const seconds = round(ms / 1000);
+    return seconds ? seconds + ' 秒' : '不到 1 秒';
+  }
+  const minutes = round(ms / 60_000), hours = Math.floor(minutes / 60);
+  return [hours && hours + ' 小时', minutes % 60 && minutes % 60 + ' 分钟'].filter(Boolean).join(' ');
+}
+
+function focusLine(f: NonNullable<EnvironmentFacts['focus']>) {
+  const left = '剩 ' + focusDuration(f.remainingMs, true);
+  if (f.kind === 'work') {
+    const round = `第 ${f.round}/${f.rounds} 轮`, elapsed = f.durationMs - f.remainingMs;
+    if (f.paused) return `专注暂停，${round}，已过 ${focusDuration(elapsed)}`;
+    if (!elapsed) return `刚开始专注，${round}，${focusDuration(f.durationMs)}`;
+    return `专注中，${round}，已过 ${focusDuration(elapsed)}，${left}`;
+  }
+  const rest = f.kind === 'longRest' ? '长休息' : '休息';
+  const status = f.paused ? rest + '暂停' : rest + '中';
+  if (f.rest?.skippedAfterMs !== undefined)
+    return `第 ${f.round} 轮专注 ${focusDuration(f.rest.skippedAfterMs)}后跳过，${status}`;
+  const previous = f.rest ? `第 ${f.round} 轮完成，` : '';
+  return previous + status + (f.paused ? '' : '，' + left);
+}
+
 /** One line at the end of her turn. Only for her; never shown or forwarded. */
 export function environmentLine(f: EnvironmentFacts) {
   const parts = ['现在 ' + localTime(f.now)];
   if (f.introduction) parts.push('初次见面时我已经发过：' + f.introduction.replace(/\s*\n+\s*/g, ' '));
   parts.push(f.here ? '对方在' : f.lastHere ? `对方 ${duration(f.now.getTime() - f.lastHere.getTime())}前还在，现在不在` : '对方现在不在');
-  if (f.focus) {
-    const phase = f.focus.kind === 'work' ? `在专注第 ${f.focus.round} / ${f.focus.rounds} 轮` : f.focus.kind === 'longRest' ? '在长休息' : '在休息';
-    parts.push(f.focus.paused ? `${phase}，暂停中` : `${phase}，还剩 ${duration(f.focus.remainingMs)}`);
-  }
+  if (f.focus) parts.push(focusLine(f.focus));
   if (f.listening) {
     const song = [f.listening.artist, f.listening.title].filter(Boolean).join(' - ');
     parts.push(`${f.listening.playing ? '对方在放' : '对方暂停在'}：${song}（${f.listening.file}）`);
@@ -240,15 +264,21 @@ export function greetingInput(input: { environment: string; awayMs: number; firs
     casual].join('\n\n');
 }
 
-export type FocusNode = 'start' | 'rest' | 'end';
+export type FocusNode = Exclude<PomodoroNode, { kind: 'work' }>;
 
-export function focusInput(input: { environment: string; node: FocusNode; todayMs?: number }) {
-  const lead = {
-    start: '对方开始专注了，我也去做我自己的事。回一句就好，别多说。',
-    rest: '专注告一段落，到休息时间了。我拿起手机说两句：可以问问对方做得怎么样，没什么想说的就只发一个表情。',
-    end: `这组专注结束了，今天一起专注了 ${duration(input.todayMs ?? 0)}。回一句收尾的话就好，不总结、不夸张。`,
-  }[input.node];
-  return [input.environment, lead, casual].join('\n\n');
+function focusEvent(node: FocusNode) {
+  if (node.kind === 'start') return '对方开始专注了。';
+  if (node.kind === 'rest') return node.skippedAfterMs === undefined
+    ? '对方完成了本轮专注，开始休息。'
+    : `对方专注了 ${focusDuration(node.skippedAfterMs)}就主动跳过了，开始休息。`;
+  if (node.reason === 'elapsed') return node.workedMs === node.plannedMs
+    ? `对方完成了全部 ${node.rounds} 轮专注。` : '最后一轮到点，这组专注结束了。';
+  const reason = node.reason === 'skip' ? '对方跳过了最后一轮' : '对方提前结束了这组专注';
+  return reason + (node.workedMs === undefined ? '' : `，本组实际专注 ${focusDuration(node.workedMs)}`) + '。';
+}
+
+export function focusInput({ environment, node }: { environment: string; node: FocusNode }) {
+  return [environment, focusEvent(node), '这回是我先开口。根据刚才发生的事自然说一两句，感受时间长短，不报时、不念数字。'].join('\n\n');
 }
 
 export const outreachOpening = `这回是我先开口。我挑一件最近没和对方聊过的新鲜事来说，可以是我自己在意的、从笔记或别的事联想开去的，也可以是想问问对方的。刚聊过的话题和正在做的事不再拿出来说，整理里「最近聊过的话题」列的也算刚聊过，我自己前几次主动说起的事也算。要是想一起做点什么，我先把主意说出来，等对方愿意了再动手。`;

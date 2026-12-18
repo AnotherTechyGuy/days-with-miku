@@ -103,8 +103,9 @@ export class WorkService {
   private listening?: ListeningRequest;
   private roomAction?: RoomAction;
   private focusState?: PomodoroState;
+  private focusRest?: Extract<FocusNode, { kind: 'rest' }>;
   private focusNode?: { node: FocusNode; at: number };
-  private readonly focusSpoken = new Map<FocusNode, number>();
+  private readonly focusSpoken = new Map<FocusNode['kind'], number>();
   private greeting?: { awayMs: number; firstToday: boolean; at: number };
   private chat: { userAt?: number; replyAt?: number };
   private userRevision = 0;
@@ -300,6 +301,8 @@ export class WorkService {
   playArcade(input: Record<string, unknown>) { return this.arcade.play(input); }
 
   focusChanged(state: PomodoroState, node?: PomodoroTransition['node']) {
+    if (state.phase?.id !== this.focusState?.phase?.id)
+      this.focusRest = node?.kind === 'rest' ? node : undefined;
     this.focusState = state;
     const phase = state.phase;
     if (phase && !phase.paused) this.greeting = undefined;
@@ -308,13 +311,15 @@ export class WorkService {
       return;
     }
     const now = this.now();
-    this.focusNode = node === 'work' || node === 'rest' && phase?.round !== 1 ||
-      !this.presence.here || !this.companionModel() || now - (this.focusSpoken.get(node) ?? -Infinity) < minute
+    this.focusNode = node.kind === 'work' || node.kind === 'rest' && phase?.round !== 1 ||
+      !this.presence.here || !this.companionModel() || now - (this.focusSpoken.get(node.kind) ?? -Infinity) < minute
       ? undefined : { node, at: now };
   }
 
   private environment(active?: ActiveRun) {
-    const now = this.now(), phase = this.focusState?.phase;
+    const now = this.now();
+    // A focus turn carries the transition itself instead of a second timer report.
+    const focus = active?.record.trigger?.startsWith('focus-') ? undefined : this.focusState;
     const mainChat = active && !active.privateInput;
     this.presence.tick(now);
     const lastHereAt = this.presence.lastHereAt;
@@ -341,7 +346,7 @@ export class WorkService {
     });
     const environment = environmentLine({
       now: new Date(now), here: this.presence.here, lastHere: lastHereAt === undefined ? undefined : new Date(lastHereAt),
-      focus: phase && { ...phase, rounds: this.focusState!.settings.rounds },
+      focus: focus?.phase && { ...focus.phase, rounds: focus.settings.rounds, rest: this.focusRest },
       listening: song && { ...song, file: line(song.file), title: line(song.title), artist: song.artist && line(song.artist) },
       diaryReplies: replies?.notes,
       arcadeScores: updates,
@@ -412,10 +417,10 @@ export class WorkService {
         const { node, at } = this.focusNode;
         this.focusNode = undefined;
         if (!configured()) return;
-        this.speak(main, `focus-${node}`, environment => {
+        this.speak(main, `focus-${node.kind}`, environment => {
           if (this.now() - at >= minute || this.focusState?.phase?.id !== phase?.id) return;
-          this.focusSpoken.set(node, this.now());
-          return focusInput({ environment, node, todayMs: this.focusState?.todayMs });
+          this.focusSpoken.set(node.kind, this.now());
+          return focusInput({ environment, node });
         });
         return;
       }

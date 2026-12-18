@@ -10,7 +10,11 @@ const defaults: PomodoroSettings = {
 const minute = 60_000;
 const actions = ['attach', 'detach', 'tick', 'start', 'settings', 'pause', 'resume', 'skip', 'end', 'suspend'] as const;
 type Action = typeof actions[number];
-export type PomodoroNode = 'start' | 'rest' | 'work' | 'end';
+export type PomodoroNode =
+  | { kind: 'start' }
+  | { kind: 'work' }
+  | { kind: 'rest'; skippedAfterMs?: number }
+  | { kind: 'end'; reason: 'end' | 'skip' | 'elapsed'; workedMs?: number; rounds: number; plannedMs: number };
 export interface PomodoroTransition {
   before?: PomodoroPhase;
   state: PomodoroState;
@@ -158,6 +162,7 @@ export class Pomodoro {
     const newDesktop = action === 'attach' && owner !== saved.owner;
     const reset = newDesktop || action === 'detach';
     let transitioned = false;
+    let node: PomodoroNode | undefined;
     this.db.exec('BEGIN');
     try {
       const from = saved.phase?.checkpoint;
@@ -185,7 +190,19 @@ export class Pomodoro {
           transitioned = true;
         }
       }
-      if (!saved.phase) { delete saved.group; delete saved.owner; }
+      const after = saved.phase;
+      if (!reset && initial?.id !== after?.id) {
+        // Capture settled time before clearing the group. A command at the deadline
+        // cannot skip or stop a phase that advance() already finished.
+        const { work, rounds } = this.saved.settings;
+        if (!after) {
+          const reason = current && (action === 'end' || action === 'skip') ? action : 'elapsed';
+          node = { kind: 'end', reason, workedMs: saved.group?.workedMs, rounds, plannedMs: work * rounds * minute };
+        } else if (after.kind !== 'work') {
+          node = { kind: 'rest', skippedAfterMs: current?.kind === 'work' ? current.durationMs - current.remainingMs : undefined };
+        } else node = { kind: !initial || after.round === 1 ? 'start' : 'work' };
+      }
+      if (!after) { delete saved.group; delete saved.owner; }
       this.write(saved);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -195,11 +212,6 @@ export class Pomodoro {
     this.saved = saved;
     this.owner = action === 'detach' ? undefined : owner;
     const state = this.snapshot(now);
-    const after = state.phase;
-    let node: PomodoroNode | undefined;
-    if (!reset && initial?.id !== after?.id) {
-      node = !after ? 'end' : after.kind !== 'work' ? 'rest' : !initial || after.round === 1 ? 'start' : 'work';
-    }
     this.changed?.({ before, state, action, node });
     return { attached: true, state, transitioned: !reset && transitioned };
   }

@@ -354,7 +354,7 @@ scenario('05-four-focus-rounds', '连续四轮专注，中间乱点跳过和暂�
     '10:58': () => { d.focus('skip'); d.focus('skip'); },
   });
   const lines = d.contacts().filter(turn => turn.run.trigger?.startsWith('focus-'));
-  assert.deepEqual(d.moves.filter(move => move.at === local('10:58')).map(move => [move.action, move.node]),
+  assert.deepEqual(d.moves.filter(move => move.at === local('10:58')).map(move => [move.action, move.node?.kind]),
     [['skip', 'rest'], ['skip', 'work']], 'both quick skips must really transition');
   assert.ok(!lines.some(turn => turn.at >= local('10:08') && turn.at <= local('10:11')), 'pausing/resuming must not trigger speech');
   const own = d.own.filter(run => run.phase);
