@@ -84,7 +84,7 @@ export async function createVoicePack(stage, output) {
   function cancelBeforeStart(replacementId) {
     // A draw may not have observed the first audio sample yet. Check the
     // audio clock before cancelling both the source and its expression.
-    if (!ready.has(replacementId) || !heard || context.currentTime >= scheduledAt) return false;
+    if ((replacementId != null && !ready.has(replacementId)) || !heard || context.currentTime >= scheduledAt) return false;
     heard = undefined;
     stop();
     return true;

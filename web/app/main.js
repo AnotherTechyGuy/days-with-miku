@@ -1,7 +1,7 @@
 // Desktop entry: wires the live room, backend facts, the director and the interface together.
 import { updateRunPreview } from '../../dist/preview.js';
 import { Director, roomAction, openingForDay, startupGreeting } from '../director/director.js';
-import { VoiceDirector, reportVoice } from '../director/voices.js';
+import { VoiceDirector } from '../director/voices.js';
 import { createVoicePack } from '../ui/voice-pack.js';
 import { createStore } from './store.js';
 import { chatFilePath, createChat } from '../ui/chat.js';
@@ -58,15 +58,25 @@ async function start() {
       !(event.type === 'interaction' && store.state.interactions.has(event.interaction.id));
     const previous = event.run && store.state.runs.get(event.run.id)?.status;
     const incoming = store.apply(event);
-    if (fresh && voices && (event.type === 'run' || event.type === 'interaction') && canSpeak() &&
-        (!activityFocus.active() || event.type === 'interaction')) {
-      voices.work(event, previous, store.state, Date.now());
+    if (fresh && voices && (event.type === 'run' || event.type === 'interaction') && canSpeak()) {
+      if (event.type === 'interaction') {
+        voices.whenDisplayed(event.interaction, () => {
+          if (canSpeak()) voices.work(event, previous, store.state, Date.now());
+        });
+      } else if (!activityFocus.active()) {
+        if (event.run?.source === 'notification' && event.run.status === 'returned' && previous !== 'returned') {
+          voices.whenDisplayed(event.run, () => {
+            if (canSpeak() && !activityFocus.active()) voices.report(event.run, store.state, Date.now());
+          });
+        } else voices.work(event, previous, store.state, Date.now());
+      }
     }
     if (incoming?.source === 'review' && stage) direct(incoming);
     if (event.type === 'snapshot') resolve();
   }));
   desktop.onConnection(connected => {
     store.setConnected(connected);
+    if (!connected) voices?.disconnected();
     if (!connected && !store.state.companionId) $('loading').querySelector('span').textContent = '正在重新连接后台…';
   });
   await firstSnapshot;
@@ -88,12 +98,9 @@ async function start() {
     onOpenTask: params => openTaskResult(nav,params),
     onOpenCard: card => nav.open('card', card, { replace: true }),
     onSent: () => { userSendAt = Date.now(); sounds.play('send'); },
+    takeVoice: record => voices?.takeDisplay(record),
     onHer: firstBubbleOf => {
       sounds.play('receive');
-      if (voices && firstBubbleOf?.source === 'notification' && !activityFocus.active() && canSpeak()) {
-        const key = reportVoice(firstBubbleOf, store.state);
-        if (key) voices.offer(key, Date.now());
-      }
       if (firstBubbleOf?.trigger === 'introduction') tour?.firstVisit(chat.expanded());
     },
     onLink: (href, opener) => {
@@ -145,7 +152,7 @@ async function start() {
     }
     return true;
   }
-  let voicedTransition = false;
+  let voicedTransition = false, voicePhase;
   desktop.pomodoro.onChime(kind => {
     if (!voicedTransition && !voices?.blocksChime(Date.now())) music.chime(kind);
     voicedTransition = false;
@@ -165,9 +172,17 @@ async function start() {
       remind('休息结束啦，我们继续吧。');
     }
     crt?.update({ focus });
-    if (transitioned) voicedTransition = false;
-    if (voices && action && (transitioned || action !== 'tick')) {
-      const accepted = voices.timer(action, phase, { ...state.settings, sound: state.settings.sound && canSpeak() }, Date.now());
+    // The command receipt and the live clock can describe the same phase.
+    // Only a live edge may speak. Keep the old ID for the final tick.
+    const previous = voicePhase;
+    if (action || !voicePhase) voicePhase = phase;
+    const duplicate = transitioned && action === 'tick' && previous?.id === phase?.id;
+    if (transitioned) voicedTransition = duplicate;
+    const clockReset = action === 'tick' && !transitioned &&
+      (previous?.id !== phase?.id || previous?.paused !== phase?.paused);
+    if (voices && action && !duplicate && (transitioned || action !== 'tick' || clockReset)) {
+      const accepted = voices.timer(clockReset ? 'sync' : action, phase,
+        { ...state.settings, sound: state.settings.sound && canSpeak() }, Date.now(), previous);
       if (transitioned && accepted) {
         // A natural boundary has exactly one sound. Fall back to the timer
         // chime if this pose cannot speak now, never deliver both later.
@@ -498,6 +513,7 @@ async function start() {
         director.elapse(stage, Date.now());
         director.returned(awayMs);
         direct();
+        voices?.stop(stage.state().action);
         syncShot();
         crt.pause(false);
         stage.resume();

@@ -133,7 +133,7 @@ export class Director {
    *   focusing: a focus phase is counting, not paused; pomodoro: a focus set is on, rests included)
    * @param {{action:string, frame?:number, pending?:string|null, ready:boolean, touching?:boolean, phonePushInMs?:number, camera:{target:string}}} scene performer state
    * @returns {{perform?:string, quiet?:boolean, reply:boolean, follow:boolean, shot?:'main'|'phone'|'crt'|'portrait',
-   *   holdReply:boolean, greet?:boolean, herPlay?:boolean, voice?:'startup'|'welcome'}} quiet: she picks up the phone herself, without the message bubble
+   *   holdReply:boolean, greet?:boolean, herPlay?:boolean, naturalWake?:boolean, voice?:'startup'|'welcome'}} quiet: she picks up the phone herself, without the message bubble
    */
   step(f, scene) {
     const p = this.prev, now = f.now;
@@ -216,6 +216,10 @@ export class Director {
     out.perform = this.exit(scene.action, want, now);
     // Only the user's message arrives as a bubble; when she reaches out or reports, she just picks it up.
     if (want === 'phone-reading' && out.perform && !this.phone.user) out.quiet = true;
+    // The same wake clip also leads to work or a return greeting. Only a
+    // nap that has reverted to idle on its own can trigger the wake line.
+    if (out.perform === 'wake-up/seated-idle' && want === 'seated-idle' && !this.returnGreeting &&
+        this.activity?.kind === 'seated-idle') out.naturalWake = true;
     if (out.perform === 'handheld-dock/seated-idle' && this.playedThrough) out.herPlay = true;
     if (out.perform?.startsWith('handheld-')) this.playedThrough = false;
     return out;

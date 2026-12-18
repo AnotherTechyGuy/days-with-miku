@@ -105,7 +105,7 @@ export function documentMarkdown(text, file) {
   return bareUrls(markdown(text, chipLinks(undefined, folder)));
 }
 
-export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent, onLink, onHer, currentAction, onExpand }) {
+export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent, onLink, onHer, takeVoice, currentAction, onExpand }) {
   const $ = id => document.getElementById(id);
   const chat = $('chat'), stream = $('stream'), input = $('input'), ctxRow = $('ctx'), comp = $('comp');
   const opener = $('chat-open'), badge = opener.querySelector('.badge'), peek = $('chat-peek'), latest = $('chat-latest');
@@ -198,6 +198,11 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
       }
       list.push({ key: `${key}/${i}`, her: true, at, card, documentPath, peek: plainLine(part), html: `<div class="av"></div>${html}` });
     });
+    // A notification can open with a greeting and reveal its result several
+    // bubbles later. Mark the final visible part, once delivery is complete.
+    const last = list.at(-1);
+    if (!history && !more && run?.source === 'notification' && run.status === 'returned' &&
+        last?.her && last.key.startsWith(key + '/')) last.report = run;
     if (entries && lastCard < 0) list.push({ key: key + '/entries', her: true, at, html: `<div class="av"></div><div class="entries">${entries}</div>` });
     return { pending, more };
   }
@@ -414,6 +419,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     if (pageError) list.unshift({key:'history-error',sys:true,html:'<button data-retry-history>未能加载更早的消息，点击重试</button>'});
     const keep = new Set(list.map(item => item.key));
     for (const [key, el] of nodes) if (!keep.has(key)) { el.remove(); nodes.delete(key); }
+    const prompts = [];
     let previous = null;
     list.forEach((item, i) => {
       let el = nodes.get(item.key);
@@ -445,13 +451,30 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
         button.onclick = () => onOpenCard({ ...item.card, opener: button });
       }
       if (previous ? previous.nextSibling !== el : stream.firstChild !== el) (previous ? previous.after(el) : stream.prepend(el));
+      if (item.ask || item.report) {
+        const speak = takeVoice?.(item.ask?.request ?? item.report);
+        if (speak) prompts.push({key:item.key, el, speak});
+      }
       // Animate only new bubbles without changing the scroll anchor.
       if (arriving) animate(el, [{ opacity: .28, translate: '0 .35rem' }, { opacity: 1, translate: '0 0' }]);
       previous = el;
     });
-    attention(list);
+    const preview = attention(list);
     if (pinned) stream.scrollTop = stream.scrollHeight;
     else if (anchor && anchor.el.isConnected) stream.scrollTop += anchor.el.getBoundingClientRect().top - anchor.top;
+    // A hidden or scrolled-away prompt is consumed too. Scrolling back later
+    // must not replay it. Only measure layout for fresh voice events.
+    if (prompts.length && !chat.hidden && !document.hidden) {
+      const view = expanded && stream.getBoundingClientRect();
+      for (const {key, el, speak} of prompts) {
+        if (!expanded) {
+          if (preview === key) speak();
+        } else {
+          const box = el.getBoundingClientRect();
+          if (box.bottom > view.top && box.top < view.bottom) speak();
+        }
+      }
+    }
     checkHistory();
   }
 
@@ -473,10 +496,11 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     // What needs the user stays until it is handled; her newest line shows for a few seconds.
     const urgent = list.findLast(item => item.ask || item.key === 'storage-error') ??
       list.findLast(item => item.urgent && !seen.has(item.key));
-    if (urgent) { urgentShown = true; return showPeek(urgent.text, true); }
+    if (urgent) { urgentShown = true; showPeek(urgent.text, true); return urgent.key; }
     if (urgentShown) { urgentShown = false; hidePeek(); }
     const newest = unread.at(-1);
     if (newest && newest.key !== peeked) { peeked = newest.key; showPeek(newest.peek, false, PEEK_MS); }
+    if (newest && !peek.hidden) return newest.key;
   }
   function showPeek(text, system, ms) {
     clearTimeout(peekTimer);
