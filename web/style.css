@@ -23,9 +23,10 @@ body.ui-hidden #ui>*{pointer-events:none}
 .music .tt>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .music .tt b{font-weight:var(--weight-medium)}
 .music .tt span{color:var(--muted);font-size:var(--text-label)}
-.music .ctl{display:flex;align-items:center;flex:none;gap:var(--space-3);color:rgba(236,229,214,.85)}
-.music .ctl button,.focus-strip button{display:grid;place-items:center;width:var(--hit-min);height:var(--hit-min);border-radius:50%}
-.music .ctl button:hover,.focus-strip button:hover{color:#fff}
+.music .ctl{display:flex;align-items:center;flex:none;gap:var(--space-3)}
+.music .ctl,.chat-close{color:rgba(236,229,214,.85)}
+.music .ctl button,.focus-strip button,.chat-close{display:grid;place-items:center;width:var(--hit-min);height:var(--hit-min);border-radius:50%}
+.music .ctl button:hover,.focus-strip button:hover,.chat-close:hover{color:#fff}
 .music .pp .i,.focus-strip :is(.focus-start,[data-focus="pause"],[data-focus="resume"],[data-focus="end"]) .i{fill:currentColor;stroke:none}
 
 .music .bar{position:absolute;left:0;right:0;bottom:calc(-1 * var(--bar-offset));height:.13rem;background:rgba(236,229,214,.2)}
@@ -48,7 +49,8 @@ body.ui-hidden #ui>*{pointer-events:none}
 #rail-actions{display:contents}
 
 /* ---------- chat ---------- */
-.chat{position:absolute;left:2.2rem;bottom:2.2rem;top:5rem;width:34rem;display:flex;flex-direction:column;gap:var(--space-6);transition:width var(--duration-normal) var(--ease-out)}
+.chat{--chat-top:max(5rem, var(--music-top) + var(--hit-min));position:absolute;left:2.2rem;bottom:2.2rem;top:var(--chat-top);width:34rem;display:flex;flex-direction:column;gap:var(--space-6);transition:width var(--duration-normal) var(--ease-out)}
+.chat-close{position:absolute;left:0;top:calc(var(--music-top) - var(--chat-top))}
 body.panel-open .chat:not(.closed){width:28rem}
 .stream{margin-bottom:calc(0px - var(--space-6));padding-bottom:var(--space-6);flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--space-6);overflow-y:auto;scrollbar-width:none;padding-top:3rem;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem);mask-image:linear-gradient(180deg,transparent 0,#000 3.5rem)}
 .chat:has(#chat-latest:not([hidden])) .stream{mask-image:linear-gradient(transparent,#000 3.5rem,#000 calc(100% - 1.4rem),transparent)}

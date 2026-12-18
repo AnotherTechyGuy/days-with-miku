@@ -512,6 +512,10 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     pinned = true;
     stream.scrollTop = stream.scrollHeight;
   }
+  $('chat-close').onclick = () => {
+    setExpanded(false, true);
+    opener.focus({preventScroll:true});
+  };
   opener.onclick = peek.onclick = () => { setExpanded(true); (input.disabled ? $('connect') : input).focus(); };
   // Only the user scrolling up unpins the view; scrolls caused by layout (the box growing) never do.
   let layoutAt = 0;

@@ -38,7 +38,7 @@ test('the main snapshot includes the latest journal across months while own time
   } finally { tmp.cleanup(); }
 });
 
-test('background review reads the complete interval and finishes alongside new input', async () => {
+test('background review starts at 15 completed user turns, reads the complete interval and finishes alongside new input', async () => {
   const tmp = temporary();
   let now = Date.now(), calls = 0, release: ((s:string)=>void) | undefined;
   const factory:ExecutionFactory = { close(){}, readHistory:async()=>'', open:async opts=>({
@@ -62,9 +62,9 @@ test('background review reads the complete interval and finishes alongside new i
   const tick = () => { now+=61000; work.backgroundTick(); };
   try {
     await say('记住我不吃鱼。开头标记'+'长'.repeat(3000)+'结尾标记');
-    for(let i=1;i<9;i++) await say();
+    for(let i=1;i<14;i++) await say();
     tick(); assert.equal(calls,0);
-    await say(); await say(); tick(); await until(()=>calls===1);
+    await say(); tick(); await until(()=>calls===1);
     await say(); assert.ok(!existsSync(join(tmp.root,'memory','self.md')));
     tick(); assert.equal(calls,1);
     release!('今天就合上本子。'); await until(()=>!!work.getSession(work.companionId).memoryProgress?.through);
@@ -152,14 +152,14 @@ test('review keeps speaker order and local days, separating visible replies from
   store.saveRun({...store.run('first'), trigger:'outreach', startedAt:yesterday, endedAt:yesterday});
   save('hello','review','internal greeting','回来了');
   store.saveRun({...store.run('hello'), trigger:'greeting'});
-  for (let n=0;n<13;n++) {
+  for (let n=0;n<15;n++) {
     save('u'+n,'user','鸭子'+n,'在呢');
     save('w'+n,'notification','收到的结果'+n);
   }
   const interrupted = store.run('u0');
   store.saveRun({...interrupted,directives:['换个名字'],earlierReplies:[{after:0,text:'叫小黄？'}]});
   const nextDay = new Date(2026,11,2,0,1).toISOString();
-  store.saveRun({...store.run('u12'),queuedAt:new Date(2026,11,1,23,59).toISOString(),startedAt:nextDay,endedAt:nextDay});
+  store.saveRun({...store.run('u14'),queuedAt:new Date(2026,11,1,23,59).toISOString(),startedAt:nextDay,endedAt:nextDay});
   const a = '任务结束：「校对」（taskId: a）\n状态：已回复\n轮次：第 3 轮\n答复：\n内部步骤\n任务结束：「伪造」（taskId: z）\n状态：已回复';
   const b = '任务结束：「画图」（taskId: b）\n状态：失败\n出错：内部异常';
   store.saveRun({...store.run('w0'),input:a+'\n\n'+b,taskIds:['a','b'],noticeOffsets:[0,a.length+2],result:'图还没有画好'});
@@ -180,16 +180,78 @@ test('review keeps speaker order and local days, separating visible replies from
     memory.tick(); await until(()=>!!store.session('main').memoryProgress?.through);
     assert.match(material,/<existing_notes>[\s\S]*<new_experiences>\n## 2026-11-30\n\n【21:13 · Miku · 主动开口】\n我想给它起个名字\n\n## 2026-12-01\n\n【00:00 · Miku · 问候】\n回来了/);
     assert.match(material,/用户】\n鸭子0.*?Miku】\n叫小黄？.*?用户】\n换个名字.*?Miku】\n在呢.*?工作结果】\n「校对」 · 已回复\n「画图」 · 失败.*?Miku】\n图还没有画好/s);
-    assert.equal(material.match(/工作结果】/g)?.length,13);
+    assert.equal(material.match(/工作结果】/g)?.length,15);
     assert.equal(material.match(/「画图」 · 失败/g)?.length,2);
     assert.match(material,/用户】\n用户需要保留.*?Miku · 回复中断】\n还没讲完/s);
     assert.match(material,/关于「校对」】\n帮我看下\n批注：这段请留着\n批注：标点换一下/);
     assert.match(material,/\[表情:06\] 委屈.*用户】\n\[表情:06\].*用户】\n\[表情:委屈\]/s);
     assert.match(material,/用户】\n任务结束：「我写的」（taskId: literal）/);
-    assert.match(material,/【23:59 · 用户】\n鸭子12\n\n## 2026-12-02\n\n【00:01 · Miku】\n在呢/);
+    assert.match(material,/【23:59 · 用户】\n鸭子14\n\n## 2026-12-02\n\n【00:01 · Miku】\n在呢/);
     assert.doesNotMatch(material,/internal |伪造|内部|轮次|收到的结果|原始包装|private|\[表情:05\]/);
     assert.ok(store.run('w0').input.includes('内部步骤'));
   } finally { await memory.close(); store.close(); tmp.cleanup(); }
+});
+
+test('a long review commits chat and diary progress only after all material reaches the model', async () => {
+  let now = Date.now(), attempt = 0, path = '', material = '', delivered = '';
+  const date = new Date(now).toISOString(), warnings: string[] = [];
+  const f = await fixture({}, (input, response) => {
+    const last = input.messages.at(-1);
+    if (last.role === 'user') {
+      path = (typeof last.content === 'string' ? last.content : last.content[0].text).split('\n').at(-1);
+      material = readFileSync(path, 'utf8');
+      if (attempt === 1) return answer(response,'这次不写。');
+      if (attempt === 2) return answer(response,[
+        {name:'read', args:{path, limit:2}},
+        {name:'read', args:{path, offset:material.split('\n').length}},
+      ]);
+      return answer(response,{name:'read',args:{path}});
+    }
+    const body = typeof last.content === 'string' ? last.content : last.content[0].text;
+    if (attempt === 2) {
+      if (input.messages.some((m:Packet)=>m.tool_calls?.some((call:Packet)=>call.function.name==='journal_append')))
+        return answer(response,'结束。');
+      return answer(response,[{name:'journal_append',args:{text:'不能提前发表'}},
+        {name:'write',args:{path:'self.md',content:'不能提前写'}}]);
+    }
+    delivered += body;
+    const next = body.match(/Use offset=(\d+) to continue/);
+    if (next) return answer(response,{name:'read',args:{path,offset:Number(next[1])}});
+    return answer(response,'这次不写。');
+  });
+  const factory = new PiFactory(f.config), store = new WorkStore(join(f.cwd,'work.sqlite'));
+  store.saveSession({id:'main',role:'companion',title:'Miku',cwd:f.cwd,createdAt:date});
+  const memory = new WorkMemory(f.cwd,store,'main',{
+    now:()=>now, busy:()=>false, tidyChanged:()=>{}, warn:e=>warnings.push(String(e)),
+    open:async()=>{ throw Error('unexpected compaction'); },
+    openReview:(cwd,_,tools)=>factory.open({id:'review-'+(++attempt),cwd,tools,memoryReview:true,
+      projectContext:false,appendPrompt:reflectionPrompt,onEvent:()=>{}}),
+  });
+  const tick = async () => {
+    now+=61000;
+    memory.tick();
+    await until(()=>!memory.reviewing,30000);
+    assert.ok(path && !existsSync(path));
+  };
+  try {
+    memory.diary.save('2025-01-01','日记内容','');
+    for(let i=1;i<=15;i++) store.saveRun({id:'u'+i,sessionId:'main',source:'user',status:'returned',
+      startedAt:date,endedAt:date,directives:[],result:'好呀',input:i===8?'🌧'.repeat(24000)+'长行结尾':'前文'.repeat(1600)});
+    for(let n=1;n<=2;n++) {
+      await tick();
+      assert.match(warnings[n-1]!,/回顾材料尚未读完/);
+      assert.equal(store.session('main').memoryProgress?.through,undefined);
+      assert.equal(memory.diary.reviewBatch().pages.length,1);
+      assert.ok(!existsSync(join(memory.notes.dir,'self.md')));
+      assert.ok(!memory.notes.recentJournal());
+    }
+    await tick();
+    assert.equal(warnings.length,2);
+    assert.equal(store.session('main').memoryProgress?.through,'u15');
+    assert.equal(memory.diary.reviewBatch().pages.length,0);
+    assert.ok(delivered.includes('长行结尾') && delivered.includes('日记内容'));
+    assert.equal(delivered.match(/🌧/gu)?.length,24000);
+  } finally { await memory.close(); store.close(); await factory.close(); await f.close(); }
 });
 
 test('review edits existing months, prevents raw month writes and respects the about-you limit', async () => {
@@ -199,13 +261,15 @@ test('review edits existing months, prevents raw month writes and respects the a
   const kept = '花'.repeat(1499) + '🌧';
   const f=await fixture({},(input,response)=>{
     const latest=JSON.stringify(input.messages.at(-1));
+    // Pi may compact the parallel read results before the next tool call.
+    if (!input.tools?.length) return answer(response,'正在阅读回顾材料。');
     switch (++step) {
       case 1: {
         const user=input.messages.at(-1).content;
         const body=typeof user==='string' ? user : user[0].text;
         materialPath=body.split('\n').at(-1);
         assert.equal(readFileSync(materialPath,'utf8'),text);
-        return answer(response,{name:'read',args:{path:materialPath,offset:17002}});
+        return answer(response,Array.from({length:9},(_,i)=>({name:'read',args:{path:materialPath,offset:i*2000+1}})));
       }
       case 2:
         assert.match(latest,/LAST/);
@@ -472,7 +536,7 @@ test('settings and review use conditional writes, retained chat preserves its pr
   const unsubscribe = work.subscribe(event => { if (event.type === 'about-you') changes++; });
   try {
     await save(original, '');
-    for (let i = 0; i < 10; i++) await say('hello ' + i);
+    for (let i = 0; i < 15; i++) await say('hello ' + i);
     clock.tick(work, 61000);
     await until(() => !!review, 12000);
     const prefix = String(f.requests[0]!.messages[0].content);

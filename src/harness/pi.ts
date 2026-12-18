@@ -21,7 +21,7 @@ import { readSession } from './history.js';
 import { knownTokens } from './usage.js';
 import { compressImages, media } from './media.js';
 import { configureSessionShell } from './shell.js';
-import { applyCompanionContextWindow, companionContext, companionInputIndex, companionMaintenance, companionSummarizer, environmentType, labelChatSearchResults, outreachType, promptReview, workUpdateType, type CompanionAttachmentInput } from './companion-context.js';
+import { applyCompanionContextWindow, companionContext, companionInputIndex, companionMaintenance, companionSummarizer, environmentType, labelChatSearchResults, outreachType, reviewInput, workUpdateType, type CompanionAttachmentInput } from './companion-context.js';
 
 type OpenOptions = Parameters<ExecutionFactory['open']>[0];
 const skillReviewTools = new Set(['skills_list', 'skill_view', 'skill_manage', 'read', 'grep', 'find', 'ls']);
@@ -523,8 +523,9 @@ export class PiSessionFactory implements ExecutionFactory {
     const summarize = companionSummarizer(runtime, this.recordResponse);
     const webAccess = this.webAccess && !privateReview;
     const extensionsWithWeb = webAccess ? [...native.extensions, webAccessExtension] : native.extensions;
-    const extensionFactories: (ExtensionFactory | InlineExtension)[] = options.memoryReview
-      ? [memoryReviewGuard(options.cwd, native.resolveToolPath)] : isolatedResources ? [] : reviewSource ? [...native.extensions, pi => {
+    const review = options.memoryReview ? reviewInput(options.cwd, native.resolveToolPath) : undefined;
+    const extensionFactories: (ExtensionFactory | InlineExtension)[] = review
+      ? [review.guard, memoryReviewGuard(options.cwd, native.resolveToolPath)] : isolatedResources ? [] : reviewSource ? [...native.extensions, pi => {
         pi.on('tool_call', async ({ toolName }) => {
           const source = toolSource(pi, toolName)?.source;
           if (!skillReviewTools.has(toolName) || (source !== 'builtin' && source !== 'sdk')) return { block: true, reason:
@@ -862,7 +863,7 @@ export class PiSessionFactory implements ExecutionFactory {
             }
           }
           turn.signal.throwIfAborted();
-          if (options.memoryReview) await promptReview(session, text, turn.signal);
+          if (review) await review.prompt(session, text, turn.signal);
           else if (current.speakingFirst) {
             speakingFirst = true;
             await session.sendCustomMessage({

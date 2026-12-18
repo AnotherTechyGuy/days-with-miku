@@ -20,6 +20,21 @@ export async function checkRoom(window, profile, capture) {
   window.focus();
   window.setContentSize(1280,720);
   if (await read('document.querySelector("#chat").classList.contains("closed")')) await click('#chat-open');
+  const checkClose = async () => {
+    const box = await read(`(() => {
+      const close = document.getElementById('chat-close'), r = close.getBoundingClientRect();
+      const music = document.querySelector('.music .ctl button'), hit = music.getBoundingClientRect();
+      const style = getComputedStyle(close), icon = button => getComputedStyle(button.querySelector('.i'));
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return { x, y, aligned: r.left === document.getElementById('stream').getBoundingClientRect().left &&
+        r.top >= 0 && r.bottom <= document.getElementById('stream').getBoundingClientRect().top + 1 &&
+        r.width === hit.width && r.height === hit.height && icon(close).width === icon(music).width &&
+        icon(close).height === icon(music).height && style.borderWidth === '0px' &&
+        style.backgroundColor === 'rgba(0, 0, 0, 0)' && close.contains(document.elementFromPoint(x,y)) };
+    })()`);
+    assert.ok(box.aligned, '收起按钮应与聊天左边缘对齐，与音乐控件同尺寸、透明无边框且不遮挡消息');
+    return box;
+  };
   const touch = async () => {
     const {x,y} = await read('mikuCheck.head()');
     for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({
@@ -27,6 +42,27 @@ export async function checkRoom(window, profile, capture) {
     });
   };
   await until('innerWidth===1280 && innerHeight===720 && !document.body.matches(".opening,.away,[data-intro]")');
+  await wait(400);
+  const close = await checkClose();
+  await read("document.querySelector('#input').value='未发送的草稿'");
+  for (const type of ['mouseDown','mouseUp']) page.sendInputEvent({
+    type, x:Math.round(close.x), y:Math.round(close.y), button:'left', clickCount:1,
+  });
+  await until("document.activeElement.id==='chat-open' && !document.querySelector('#chat-close').checkVisibility()");
+  await click('#chat-open');
+  assert.equal(await read("document.querySelector('#input').value"), '未发送的草稿');
+  await read("document.querySelector('#input').value=''");
+  window.setContentSize(960,540);
+  page.setZoomFactor(1.25);
+  await wait(400);
+  await checkClose();
+  await capture('chat-close-125');
+  await read("document.getElementById('chat-close').focus()");
+  for (const type of ['keyDown','char','keyUp']) page.sendInputEvent({type,keyCode:'Enter'});
+  await until("document.activeElement.id==='chat-open' && !document.body.classList.contains('chat-full')");
+  page.setZoomFactor(1);
+  window.setContentSize(1280,720);
+  await click('#chat-open');
   await wait(400);
   await until('mikuCheck.scene().ready && mikuCheck.scene().camera.arrived && ["phone-reading","seated-idle","typing","handheld-play"].includes(mikuCheck.scene().action)', 30000);
   await touch();

@@ -30,9 +30,13 @@ Miku 作为**主 Agent**，负责规划任务和核对结果。多个**子 Agent
 
 ## 快速开始
 
-Windows x64 安装包发布后，可在 [GitHub Releases](https://github.com/freezinlove/days-with-miku/releases) 下载 `Days-with-Miku-Setup-版本号-x64.exe`。安装版自带运行时，首次使用仍需接入自己的模型。当前未使用 Windows 代码签名，启用了智能应用控制的设备可能阻止运行。请勿关闭系统保护；也可以按下面的步骤从源码运行。
+### Windows 安装版
 
-更新、备份、迁移和卸载见[安装版说明](docs/usage.md#windows-安装版)。
+从 [GitHub Releases](https://github.com/freezinlove/days-with-miku/releases/latest) 下载 Windows x64 安装包 `Days-with-Miku-Setup-版本号-x64.exe`，运行安装程序。安装版自带运行时，首次聊天前请先[配置模型](#配置模型)。
+
+当前安装包未使用 Windows 代码签名，智能应用控制可能阻止运行。请保留系统保护，遇到拦截时可从源码启动。校验、更新、备份、迁移和卸载见[安装版说明](docs/usage.md#windows-安装版)。
+
+### 从源码启动
 
 在 Windows 上安装 [Node.js 24 或更高版本](https://nodejs.org/) 和 [Git](https://git-scm.com/) 后，在 PowerShell 里运行以下命令即可启动。
 
@@ -44,8 +48,6 @@ npm run desktop
 ```
 
 房间资源随仓库提供，无需安装 Blender。使用 Skill 扫描与补丁功能需要 Python 3.11 或更高版本。
-
-房间里的日语短句和面部动画也随仓库提供。查看 [27 个语音情景](scene/voice/README.md) 或 [桌面触发与 Three.js 接入指南](scene/voice/integration-guide.md)。
 
 ### 配置模型
 

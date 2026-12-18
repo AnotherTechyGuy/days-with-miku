@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { contextSources, contextSummaryFallback, contextSummaryInput, contextSummaryLimit,
   contextSummaryNote, contextSummaryPrompt, contextSummaryShorten } from '../companion/index.js';
 import { matchQuoteInput, type piNative } from './native.js';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { DEFAULT_MAX_BYTES, isReadToolResult } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionContext, ExtensionFactory, ModelRuntime,
   SessionBeforeCompactEvent, SettingsManager } from '@earendil-works/pi-coding-agent';
 
@@ -56,25 +57,68 @@ export function companionContext(companionPrompt: string | undefined, notes: () 
   };
 }
 
-export async function promptReview(session: AgentSession, conversation: string, signal: AbortSignal) {
-  const model = session.model;
-  if (!model) throw new Error('回顾会话还没有模型');
-  const reserve = Math.min(session.settingsManager.getCompactionSettings(model).reserveTokens, model.maxTokens);
-  const estimatedTokens = Math.ceil((Buffer.byteLength(session.systemPrompt) + Buffer.byteLength(conversation)) / 3);
-  if (estimatedTokens < model.contextWindow - reserve) {
-    await session.prompt(conversation, {expandPromptTemplates:false});
-  } else {
-    // An oversized first input cannot be compacted by Pi. Its native tools can read a file in parts.
-    const path = join(tmpdir(),'miku-review-' + randomUUID() + '.txt');
-    await writeFile(path,conversation,{flag:'wx',mode:0o600});
-    try {
-      signal.throwIfAborted();
-      await session.prompt('这次回顾的材料太长，放在这里了。分段读到最后，再写手记。\n' + path,{expandPromptTemplates:false});
-    } finally { await rm(path,{force:true}); }
+// Keep coverage outside the transcript so Pi compaction cannot erase it.
+export function reviewInput(cwd: string, pathFor: (path: string, cwd: string) => string) {
+  let pending: { path: string; lines: string[]; unread: Uint8Array; next: number } | undefined;
+  const guard: ExtensionFactory = pi => {
+    pi.on('tool_call', ({ toolName }) => {
+      if (pending && pending.next >= 0 && toolName !== 'read')
+        return { block: true, reason: '请先读完回顾材料，从 offset=' + (pending.next + 1) + ' 继续读取。' };
+    });
+    pi.on('tool_result', event => {
+      if (!pending || event.isError || !isReadToolResult(event)) return;
+      const { path, offset = 1, limit = pending.lines.length } = event.input;
+      if (typeof path !== 'string' || relative(pending.path, pathFor(path, cwd)) ||
+          typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 1 ||
+          typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) return;
+      const first = event.content[0];
+      if (first?.type !== 'text') return;
+      // Exclude Pi's continuation notice for both automatic truncation and an explicit limit.
+      const text = event.details?.truncation?.content ?? first.text;
+      let index = offset - 1;
+      for (const line of text.split('\n', limit)) {
+        if (line !== pending.lines[index]) break;
+        pending.unread[index++] = 0;
+      }
+    });
+    // Writes requested alongside the final read cannot have used its result yet.
+    pi.on('turn_end', () => {
+      if (pending) pending.next = pending.unread.indexOf(1);
+    });
+  };
+
+  async function prompt(session: AgentSession, conversation: string, signal: AbortSignal) {
+    const model = session.model;
+    if (!model) throw new Error('回顾会话还没有模型');
+    const reserve = Math.min(session.settingsManager.getCompactionSettings(model).reserveTokens, model.maxTokens);
+    const estimatedTokens = Math.ceil((Buffer.byteLength(session.systemPrompt) + Buffer.byteLength(conversation)) / 3);
+    let incomplete = false;
+    if (estimatedTokens < model.contextWindow - reserve) {
+      await session.prompt(conversation, {expandPromptTemplates:false});
+    } else {
+      // Native read cannot return even one line if it exceeds its byte cap.
+      const lines = conversation.split('\n').flatMap(line => Buffer.byteLength(line) <= DEFAULT_MAX_BYTES
+        ? [line] : line.match(/.{1,8192}/gsu)!);
+      const unread = Uint8Array.from(lines, line => line.length ? 1 : 0);
+      const path = join(tmpdir(),'miku-review-' + randomUUID() + '.txt');
+      await writeFile(path,lines.join('\n'),{flag:'wx',mode:0o600});
+      try {
+        pending = { path, lines, unread, next: unread.indexOf(1) };
+        signal.throwIfAborted();
+        await session.prompt('这次回顾的材料太长，放在这里了。分段读到最后，再写手记。\n' + path,{expandPromptTemplates:false});
+        signal.throwIfAborted();
+        incomplete = pending.next >= 0;
+      } finally {
+        pending = undefined;
+        await rm(path,{force:true});
+      }
+    }
+    const last = session.messages.at(-1);
+    if (last?.role !== 'assistant' || last.stopReason !== 'stop')
+      throw new Error(last?.role === 'assistant' && last.errorMessage || '回顾没有完成');
+    if (incomplete) throw new Error('回顾材料尚未读完，已保留本批内容等待重试。');
   }
-  const last = session.messages.at(-1);
-  if (last?.role !== 'assistant' || last.stopReason !== 'stop')
-    throw new Error(last?.role === 'assistant' && last.errorMessage || '回顾没有完成');
+  return { guard, prompt };
 }
 
 export const companionKeepRecentTokens = (window: number) => Math.min(20_000, Math.floor(window * 0.15));

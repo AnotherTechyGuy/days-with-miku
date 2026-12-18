@@ -276,20 +276,20 @@ input:is([type=checkbox],[type=range]):disabled{opacity:.55;cursor:default}
 }
 
 /* Subtle color changes keep labels and hit areas still. */
-:is(.ib,.ib0,.b1,.b2,.provider-choices button,.file-tab,.changes-tab,.menu button,.seg button,.music .ctl button,.focus-strip button,.sticker-pages button,.set nav button,.diary-nav button){
+:is(.ib,.ib0,.b1,.b2,.provider-choices button,.file-tab,.changes-tab,.menu button,.seg button,.music .ctl button,.chat-close,.focus-strip button,.sticker-pages button,.set nav button,.diary-nav button){
   transition:color var(--duration-quick),background-color var(--duration-quick),opacity var(--duration-quick),box-shadow var(--duration-normal) var(--ease-out)
 }
 
 /* Only the inner artwork springs. The badge, ring, and target stay put. */
 @media(prefers-reduced-motion:no-preference){
-  :is(.ib,.rb,.ib0,.send,.focus-strip button,.music .ctl button)>.i,.chat-open .portrait,.sticker-grid .sticker{
+  :is(.ib,.rb,.ib0,.send,.focus-strip button,.music .ctl button,.chat-close)>.i,.chat-open .portrait,.sticker-grid .sticker{
     transition:scale var(--return-time,150ms) var(--ease-spring),rotate var(--duration-normal) var(--ease-out);
   }
   .chat-open,.sticker-grid{--press-scale:.88;--return-time:var(--duration-normal)}
-  .focus-strip,.music .ctl{--press-scale:.96;--return-time:var(--duration-quick)}
-  :is(.ib,.rb,.ib0,.send,.focus-strip button,.music .ctl button):not(:disabled):hover>.i,.chat-open:hover .portrait{scale:1.05}
+  .focus-strip,.music .ctl,.chat-close{--press-scale:.96;--return-time:var(--duration-quick)}
+  :is(.ib,.rb,.ib0,.send,.focus-strip button,.music .ctl button,.chat-close):not(:disabled):hover>.i,.chat-open:hover .portrait{scale:1.05}
   .sticker-grid button:hover .sticker{scale:1.075}
-  :is(.ib,.rb,.ib0,.send,.music .ctl button,.focus-strip button):not(:disabled):active>.i,
+  :is(.ib,.rb,.ib0,.send,.music .ctl button,.chat-close,.focus-strip button):not(:disabled):active>.i,
   .chat-open:active .portrait,.sticker-grid button:active .sticker{
     scale:var(--press-scale,.92);transition-duration:45ms;transition-timing-function:var(--ease-out)
   }

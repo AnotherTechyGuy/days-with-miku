@@ -228,7 +228,7 @@ test('normal review receives new material and old page context, retries without 
     work.commentDiary(comment);
     work.commentDiary({...comment,date:'2026-12-01'});
     tick();
-    for(let i=0;i<9;i++) await say();
+    for(let i=0;i<14;i++) await say();
     tick();assert.equal(reviews().length,0);
     assert.ok(factory.environments.every(e=>!e.text.includes('日记')));
     await say();tick();await until(()=>reviews().length===1);
@@ -264,7 +264,7 @@ test('normal review receives new material and old page context, retries without 
     assert.match(env,/我给对方写于 11 月 23 日的日记留过言：「雨声留下。」/);
     assert.match(env,/我给自己写于 11 月 23 日的日记留过言：「你的那扇。」/);
     assert.doesNotMatch(env,/回顾中编辑|那扇灯|。」。/);
-    for(let i=1;i<10;i++)await say();
+    for(let i=1;i<15;i++)await say();
     assert.doesNotMatch(factory.environments.at(-1)!.text,/日记留过言/);
     tick();await until(()=>reviews().length===3);
     const third=reviews()[2]!;

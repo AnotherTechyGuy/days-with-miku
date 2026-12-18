@@ -8,15 +8,16 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 
 | 使用内容 | 创作者及来源 | 项目中的使用方式 |
 | --- | --- | --- |
-| CRT 小游戏封面与局内像素图 | [Zwdmw001 提交的三款独立小游戏](https://github.com/freezinlove/days-with-miku/commit/6685c527773d9236653bdb188dac086e02030baf) | 直接使用该版本内嵌的 PNG，保存在 [web/games/art/](web/games/art/)。原图作者与对外分发许可待核实 |
-| Miku V4 | [ISAO · WITCH★CRAFT](https://booth.pm/ja/items/5381802) | 角色外观、贴图与模型。项目制作了动画绑定、动作和实时材质 |
+| Miku V4 | [ISAO · WITCH★CRAFT](https://booth.pm/ja/items/5381802) | 角色外观、贴图与模型。项目制作了动画绑定、动作和实时材质。作者在发布页列明禁止商用与再分发，分发模型数据须另行获得许可 |
 | 头像、聊天表情与应用图标原画 | [miratsu（みらつ）](https://x.com/miratsu169) | 用于聊天界面、表情选择和应用图标 |
 | Hatsune Miku Plushie | [revsworks](https://sketchfab.com/3d-models/hatsune-miku-plushie-22e25b5fbd444102a175c088e14eb541) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 桌上布偶 Fufu，调整布面着色与摆位，加入绑定和待机动作 |
 | Wireless Game Controller | [tevy](https://tevy.dev/models/game-controller) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 调整手柄方向和材质，配合桌面支座 |
 | Mintendo Pack | [Oddloop](https://oddloop42.itch.io/mintendo-pack) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 双屏掌机，配合开合与握持动作 |
 | Furniture Kit | [Kenney](https://kenney.nl/assets/furniture-kit) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | 工程中标为 Kenney 的键盘和鼠标基础网格 |
 
-封面与页尾插画使用 [Krea 2 Turbo](https://huggingface.co/krea/Krea-2-Turbo) 生成，封面另行叠加项目字标。三张拍立得取自应用的 Three.js 实时场景。
+CRT 上的三款小游戏及其[封面和局内像素图](web/games/art/)由项目团队原创。
+
+README 封面与页尾插画使用 [Krea 2 Turbo](https://huggingface.co/krea/Krea-2-Turbo) 生成，封面另行叠加项目字标。三张拍立得取自应用的 Three.js 实时场景。
 
 ## 音乐与声音
 

@@ -114,7 +114,7 @@ export class WorkMemory {
     if (!this.review) {
       const runs = this.store.memoryRuns(this.id,progress.through);
       const ownTime = this.store.ownTimeRuns(progress.ownTimeThrough);
-      if (ownTime.length >= 3 || runs.filter(r => r.source === 'user' && r.status === 'returned').length >= 10) {
+      if (ownTime.length >= 3 || runs.filter(r => r.source === 'user' && r.status === 'returned').length >= 15) {
         this.review = this.reviewNotes(runs, ownTime).catch(e => {
           if (!this.closing) this.options.warn(e);
         }).finally(() => { this.review = undefined; });

@@ -233,7 +233,8 @@ test('threshold compaction labels Pi messages, and review still receives the ori
     }
     const d = new Date(persisted.find(entry => entry.message?.role === 'user' && text(entry.message) === 'THRESHOLD_SPLIT_PREFIX')!.message.timestamp);
     assert.deepEqual(compacted(ref).map(entry => entry.summary), [note(d) + '\n阈值整理']);
-    for (let i = 0; i < 6; i++) await send('REVIEW_INTERVAL_' + i);
+    // Six completed user turns above count toward the 15-turn review.
+    for (let i = 0; i < 9; i++) await send('REVIEW_INTERVAL_' + i);
     offset += 61_000;
     work.backgroundTick();
     await until(() => !!work.getSession(id).memoryProgress?.through, 8000);
