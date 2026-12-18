@@ -1,7 +1,7 @@
 // Decode bundled samples once. Nothing is scheduled while waiting for a file.
-const ui = { click: .37, open: 1, close: .44, on: .45, off: 2, send: 1.7, receive: .50 };
+const ui = { click: .74, open: 1.4, close: .62, on: .63, off: 2.8, send: 2.4, receive: .70, touch: .68, crt: 1.15 };
 const alerts = { SeDeviceFound_Dtt: 4.75, SeDialogOpen_Accent: 2.8 };
-const voice = { startup: .6, welcome: .6 * .81 };
+const voice = { startup: .94, welcome: .76 };
 
 export function createSounds({ volume, startupVoice }) {
   const ctx = new AudioContext();
@@ -11,8 +11,17 @@ export function createSounds({ volume, startupVoice }) {
   output.connect(ctx.destination);
   master.connect(output);
   const voiceOutput = ctx.createGain();
-  voiceOutput.gain.value = .6;
+  voiceOutput.gain.value = .94;
   voiceOutput.connect(master);
+  // Independent from chime ducking so simultaneous releases cannot cancel each other.
+  const musicOutput = ctx.createGain();
+  musicOutput.gain.value = .45;
+  musicOutput.connect(output);
+  function duckVoice(active) {
+    const now = ctx.currentTime;
+    musicOutput.gain.cancelAndHoldAtTime(now);
+    musicOutput.gain.linearRampToValueAtTime(active ? .45 * .45 : .45, now + (active ? .1 : .6));
+  }
   let timer, fadingTo;
   function audioState({ muteAway, background }) {
     const silent = muteAway && background;
@@ -65,7 +74,7 @@ export function createSounds({ volume, startupVoice }) {
   }
   document.addEventListener('visibilitychange', syncVolume);
   return {
-    syncVolume, output, chime, voiceOutput,
+    syncVolume, output, chime, voiceOutput, musicOutput, duckVoice,
     canSpeak: () => !speaking && !hidden(),
     audioState,
     play(name, onVoiceEnd) {
@@ -87,7 +96,8 @@ export function createSounds({ volume, startupVoice }) {
       source.connect(sample.level);
       if (isVoice) {
         speaking = source;
-        source.onended = () => { speaking = undefined; onVoiceEnd?.(Date.now()); };
+        duckVoice(true);
+        source.onended = () => { speaking = undefined; duckVoice(false); onVoiceEnd?.(Date.now()); };
       }
       source.start();
       return true;

@@ -4,7 +4,7 @@
   "language": "ja",
   "fps": 30,
   "sampleRate": 48000,
-  "performerSha256": "1a884df20e459cafd49ca222bdde46c302f67a8a0d33ff3782fb64a127458a7a",
+  "performerSha256": "0732b9b4105ca71a1f80a4f826a6b67117a0cf8c412386b41e543b151be4a554",
   "mouthSupplement": "mouth-e.json",
   "audioRoot": "../../web/media/voice/ja/",
   "events": [

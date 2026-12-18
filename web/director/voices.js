@@ -1,18 +1,14 @@
-import { roomDay } from './director.js';
-
 const workGap = 5 * 60_000;
 const gestures = {
   'recline-and-yawn': 'life-yawn', 'headphone-listen': 'life-music', 'chin-rest': 'life-chin',
 };
-const handheld = new Set(['life-play', 'life-dock']);
+const focusPoses = new Set(['typing','seated-idle','phone-reading','chin-rest','headphone-listen',
+  'typing-to-idle','idle-to-typing','phone-to-typing']);
 
-// Pick the recording separately from deciding whether this opportunity speaks.
-export function chooseTake(event, history, random = Math.random) {
+// Only an audible start advances the per-launch choice. Persistent records track task/group limits.
+export function chooseTake(event, lastId, random = Math.random) {
   const [a,b] = event.takes;
-  const last = history[event.key];
-  if (!last) return random() < .5 ? a : b;
-  const repeat = last.streak < 2 && random() < .25;
-  return (last.id === a.id) === repeat ? a : b;
+  return lastId ? (lastId === a.id ? b : a) : (random() < .5 ? a : b);
 }
 
 function onEntry(action, facts, out) {
@@ -34,10 +30,6 @@ const alternatives = {
   'work-accept': ['phone-reading','phone-putdown','idle-to-typing','phone-to-typing'],
   'work-continue': ['phone-reading','phone-putdown','idle-to-typing','phone-to-typing'],
   'work-success': ['typing','seated-idle','typing-to-idle'],
-  'focus-start': ['typing'], 'focus-next': ['typing'], 'focus-last': ['idle-to-typing'],
-  'focus-done': ['seated-idle'], 'focus-rest': ['typing-to-idle'],
-  'focus-long': ['typing-to-idle'], 'focus-complete': ['seated-idle'],
-  'focus-resume': ['idle-to-typing'], 'focus-pause': ['typing-to-idle'],
 };
 
 function userTask(task, state) {
@@ -62,7 +54,8 @@ export class VoiceDirector {
     this.save = save;
     this.random = random;
     this.lastHead = -Infinity;
-    this.typing = {};
+    this.lastTake = new Map();
+    this.seenGestures = new Set();
     this.lastEnd = -Infinity;
     const now = Date.now();
     // Keep the small per-line history, never a log of event or task IDs.
@@ -71,11 +64,6 @@ export class VoiceDirector {
       if (!Number.isFinite(item?.at) || !(takes?.some(t => t.id === item.id) || key === 'daily-intro')) {
         delete history[key];
       } else {
-        // Migrate the previous per-situation record without its old shared cooldown.
-        if (!item.day && (key.startsWith('daily-') || handheld.has(key))) {
-          item.day = roomDay(item.at);
-          if (handheld.has(key)) item.skip = true;
-        }
         if (Number.isFinite(item.end) && item.at <= now && item.end - item.at <= 5000)
           this.lastEnd = Math.max(this.lastEnd, item.end);
       }
@@ -103,10 +91,8 @@ export class VoiceDirector {
   }
 
   remember(key, id, now, end) {
-    const last = this.history[key];
-    const item = {at:now, end, id, streak:last?.id === id ? 2 : 1};
-    if (key.startsWith('daily-') || handheld.has(key)) item.day = roomDay(now);
-    if (handheld.has(key)) item.skip = true;
+    const item = {at:now, end, id};
+    this.lastTake.set(key, id);
     if (key.startsWith('focus-')) {
       item.group = this.group;
       item.round = this.phase?.round;
@@ -116,36 +102,24 @@ export class VoiceDirector {
     this.save(this.history);
   }
 
-  free(key, now) {
-    const gap = key === 'touch-gaming' ? 2000 : 3000;
-    return !this.player.active && now - this.lastEnd >= gap;
+  free(now) {
+    return !this.player.active && now - this.lastEnd >= 1000;
   }
 
   // Only a cue tied to the current action can span ticks. Busy arrivals
   // are discarded at the source, including during the silent lead-in.
-  offer(key, now, valid = () => true) {
+  offer(key, now, valid = () => true, wakeByMessage = false) {
     const event = this.player.events.get(key);
-    if (!event || this.cue || !this.free(key, now) || !valid()) return false;
-    const last = this.history[key];
-    if (key.startsWith('daily-') && last?.day === roomDay(now)) return false;
+    if (!event || !this.free(now) || !valid()) return false;
+    // A gesture waiting for its reference frame is silent. Don't let it swallow a manual timer event.
+    if (this.cue && !(key.startsWith('focus-') && this.cue.event.key.startsWith('life-'))) return false;
     if (key.startsWith('work-')) {
       const keys = key === 'work-success' ? [key] : ['work-accept','work-continue'];
       if (keys.some(k => this.history[k]?.at <= now && now - this.history[k].at < workGap)) return false;
     }
-    this.cue = {event, take:chooseTake(event, this.history, this.random), valid};
+    const take = wakeByMessage ? event.takes[1] : chooseTake(event, this.lastTake.get(key), this.random);
+    this.cue = {event, take, valid, wakeByMessage, at:now};
     return true;
-  }
-
-  // First in each typing stretch / handheld day, then miss once and draw
-  // 1 in 4 until the next hit. Mean repeat distance = 1 + 4 opportunities.
-  occasional(key, now) {
-    const daily = handheld.has(key);
-    const last = daily ? this.history[key] : this.typing[key];
-    if (!last || (daily && last.day !== roomDay(now))) return true;
-    if (!last.skip) return this.random() < .25;
-    last.skip = false;
-    if (daily) this.save(this.history);
-    return false;
   }
 
   play(now, late = 0) {
@@ -153,12 +127,12 @@ export class VoiceDirector {
     this.cue = null;
     const {event, take} = cue;
     const key = event.key;
-    const gesture = gestures[event.baseAction] === key;
-    if (!this.free(key, now) || ((gesture || handheld.has(key)) && !this.occasional(key, now))) return false;
+    if (!this.free(now)) return false;
     this.starting = cue;
     const started = this.player.play(take.id, late, duration => {
       this.starting = null;
-      if (gesture) this.typing[key] = {skip:true};
+      if (cue.shortRest) this.lastRest = key;
+      if (key === 'touch-again') this.replied = true;
       this.remember(key, take.id, now, now + duration);
     }, end => {
       this.lastEnd = this.history[key].end = end;
@@ -169,21 +143,18 @@ export class VoiceDirector {
   }
 
   touch(action, now) {
-    let key = 'touch-gaming';
-    if (action !== 'handheld-play') {
-      const gap = now - this.lastHead;
-      this.lastHead = now;
-      if (gap >= 8000) {
-        this.headCount = 1;
-        key = 'touch-head';
-      } else {
-        if (this.headCount >= 3) return false;
-        this.headCount = gap > 4500 ? 1 : this.headCount + 1;
-        if (this.headCount !== 3) return false;
-        key = 'touch-again';
-      }
+    if (action === 'handheld-play') return this.offer('touch-gaming', now) && this.play(now);
+    const gap = now - this.lastHead;
+    this.lastHead = now;
+    if (gap >= 4000) {
+      this.headCount = 1;
+      this.replied = false;
+      return this.offer('touch-head', now) && this.play(now);
     }
-    return this.offer(key, now) && this.play(now);
+    if (gap > 3000) { this.headCount = 1; return false; }
+    this.headCount++;
+    if (this.replied || this.headCount > 3 || (this.headCount === 2 && this.random() >= .5)) return false;
+    return this.offer('touch-again', now) && this.play(now);
   }
 
   // Only the first running worker and final delivery of the current batch
@@ -226,15 +197,16 @@ export class VoiceDirector {
   }
 
   // Consume only actual transitions. The original chime has its own listener.
-  timer({state, action, transitioned}, now, visible) {
+  timer({state, action, transitioned, completed = true}, now, visible) {
     if (!state) return;
     const {phase, group, settings} = state;
     const previous = this.phase;
     this.phase = phase;
-    this.group = group?.startedAt;
-    if (phase?.kind === 'work' && !phase.paused && (!previous || previous.paused || previous.id !== phase.id)) {
-      if (this.cue && !this.cue.event.key.startsWith('focus-')) this.cue = null;
-      if (this.starting && !this.starting.event.key.startsWith('focus-')) this.cancel(this.starting.event.key);
+    if (group && group.startedAt !== this.group) {
+      this.group = group.startedAt;
+      this.lastRest = null;
+      this.restMisses = 0;
+      this.seenRest = this.seenNext = false;
     }
     if (action === 'settings' && !settings.sound) {
       this.pause = null;
@@ -247,13 +219,17 @@ export class VoiceDirector {
     if (!settings.sound || !visible) return;
     const sameGroup = key => this.group != null && this.history[key]?.group === this.group;
     if (action === 'pause' && phase?.kind === 'work' && phase.paused && previous?.id === phase.id) {
-      this.pause = {at:now, id:phase.id, checked:sameGroup('focus-pause')};
+      this.pause = phase.id;
+      if (!sameGroup('focus-pause')) this.offer('focus-pause', now);
       return;
     }
     if (phase?.paused) return;
     if (action === 'resume') {
-      if (paused && phase?.id === paused.id && now - paused.at >= 30_000 && !sameGroup('focus-resume'))
-        this.offer('focus-resume', now);
+      if (paused && phase?.id === paused && !sameGroup('focus-resume')) this.offer('focus-resume', now);
+      return;
+    }
+    if (action === 'end' && previous && !phase && !transitioned) {
+      this.offer('focus-done', now);
       return;
     }
     if (action === 'start' && phase?.round === 1 && phase.kind === 'work') {
@@ -262,14 +238,23 @@ export class VoiceDirector {
     }
     if (action !== 'tick' || !transitioned || !previous || previous.paused) return;
     if (!phase) {
-      if (previous.kind === 'work' && previous.round === settings.rounds) this.offer('focus-complete', now);
+      if (previous.kind === 'work' && previous.round === settings.rounds) {
+        this.offer(completed === false ? 'focus-done' : 'focus-complete', now);
+      }
     } else if (phase.kind === 'longRest') this.offer('focus-long', now);
     else if (phase.kind === 'rest') {
-      if (this.random() < .70) this.offer(this.random() < .5 ? 'focus-done' : 'focus-rest', now);
+      if (this.seenRest && this.restMisses < 2 && this.random() >= .5) { this.restMisses++; return; }
+      this.seenRest = true;
+      this.restMisses = 0;
+      const done = this.lastRest ? this.lastRest !== 'focus-done' : this.random() < .5;
+      if (this.offer(done ? 'focus-done' : 'focus-rest', now)) this.cue.shortRest = true;
     } else if (phase.kind === 'work' && phase.round > 1) {
       if (phase.round === settings.rounds) this.offer('focus-last', now);
-      else if (!(sameGroup('focus-next') && this.history['focus-next'].round === phase.round - 1) &&
-               this.random() < .30) this.offer('focus-next', now);
+      else {
+        const consecutive = sameGroup('focus-next') && this.history['focus-next'].round === phase.round - 1;
+        if (!this.seenNext || (!consecutive && this.random() < .5)) this.offer('focus-next', now);
+        this.seenNext = true;
+      }
     }
   }
 
@@ -277,34 +262,42 @@ export class VoiceDirector {
     const {now} = facts;
     const entered = this.action !== scene.action;
     this.action = scene.action;
-    if (entered && scene.action !== 'typing' && !gestures[scene.action]) this.typing = {};
     if (!facts.visible) { this.stop(); return; }
 
-    const allowed = ({event, valid}) => {
-      if (facts.focusing && !event.key.startsWith('focus-')) return false;
+    const allowed = ({event, valid, wakeByMessage}) => {
       if (event.key === 'life-music' && !facts.musicPlaying) return false;
-      if (event.key.startsWith('life-') && (scene.pending || scene.action !== event.baseAction)) return false;
+      if (event.key.startsWith('life-') && (scene.pending ||
+          scene.action !== (wakeByMessage ? 'wake-to-phone' : event.baseAction))) return false;
       return valid();
     };
     if (this.starting && !allowed(this.starting)) this.cancel(this.starting.event.key);
     if (this.cue && !allowed(this.cue)) this.cue = null;
-    if (this.pause && !this.pause.checked && now - this.pause.at >= 2000) {
-      this.pause.checked = true;
-      this.offer('focus-pause', now);
-    }
-    if (entered && !scene.pending && !facts.focusing) {
-      const key = onEntry(scene.action, facts, out);
-      if (key && (key !== 'life-music' || facts.musicPlaying)) this.offer(key, now);
+    if (entered && !scene.pending) {
+      const waking = scene.action === 'wake-to-phone';
+      const key = waking ? 'life-wake' : onEntry(scene.action, facts, out);
+      if (key && (key !== 'life-music' || facts.musicPlaying)) {
+        const repeat = this.seenGestures.has(key);
+        if (gestures[scene.action]) this.seenGestures.add(key);
+        if (!repeat || this.random() < .5) this.offer(key, now, undefined, waking);
+      }
     }
     if (!this.cue) return;
-    const {event, take} = this.cue;
+    const {event, take, at, wakeByMessage} = this.cue;
+    if (event.key.startsWith('focus-')) {
+      // A timer event can bridge a pose change, never an occupied audio channel.
+      if (now - at > 600 || !this.free(now)) this.cue = null;
+      else if (!scene.pending && !scene.touching && focusPoses.has(scene.action)) this.play(now);
+      return;
+    }
     if (scene.pending || scene.touching) { this.cue = null; return; }
-    if (scene.action !== event.baseAction) {
+    if (!wakeByMessage && scene.action !== event.baseAction) {
       if (alternatives[event.key]?.includes(scene.action)) this.play(now);
       else this.cue = null;
       return;
     }
-    const late = event.sync === 'action' ? scene.frame - take.referenceStartFrame : 0;
+    // 13B has eight silent frames. The sleep-eye shape clears at wake-to-phone F31.
+    const reference = wakeByMessage ? 23 : take.referenceStartFrame;
+    const late = event.sync === 'action' ? scene.frame - reference : 0;
     if (late < 0) return;
     if (late > 5) this.cue = null;
     else this.play(now, late);

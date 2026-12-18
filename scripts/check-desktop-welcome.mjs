@@ -123,7 +123,7 @@ export async function checkResume(window, capture) {
   const wave = "mikuCheck.scene()?.action === 'seated-greeting'";
   visibility('paused', 60000);
   await waitFor('document.getElementById("curtain").open', '模拟离开前未停绘');
-  visibility('visible', 30 * 60000);
+  visibility('visible', 15 * 60000);
   await waitFor(wave, '长时间离开后未通过现有出口进入坐姿问候');
   await waitFor(wave+" && mikuCheck.scene().frame >= 69", '坐姿问候未实际播放到挥手');
   console.log('后台回来挥手', await read('mikuCheck.scene().frame'));
@@ -146,7 +146,7 @@ export async function checkResume(window, capture) {
   await capture('repeat-ribbons');
   await waitFor("!document.body.classList.contains('opening')", '重开问候未交给桌面');
   assert.equal(await covered(),false);
-  console.log('30 分钟隐藏事件及同日重开：坐姿问候、色带与配音记录通过');
+  console.log('15 分钟隐藏事件及同日重开：坐姿问候、色带与配音记录通过');
   await waitFor('mikuCheck.scene().ready', '同日重开未进入稳定循环');
   const checks = await read(`(async () => {
     const original = Date.prototype.getHours;
@@ -351,6 +351,11 @@ export async function checkWelcome(window, capture) {
   assert.equal(await read(chooser + '.querySelectorAll("[data-relay]").length'), 2);
   assert.ok(await read('document.querySelector("#connection [data-back]").hidden'));
   await wait(300); await capture('connection');
+  await click('#connection [data-native=deepseek]');
+  await click('#connection .model-directory-row');
+  await wait(200);
+  await capture('deepseek-selected');
+  await click('#connection [data-back]');
   await click('#connection summary');
   assert.ok(await read(chooser + '.querySelector("details[open] [data-native=openai]").checkVisibility()'));
   await click('#connection [data-native=openai]');
@@ -393,8 +398,12 @@ export async function checkWelcome(window, capture) {
     const endpoint = 'http://127.0.0.1:' + relay.address().port + '/v1';
     await read(`document.querySelector('[data-endpoint]').value=${JSON.stringify(endpoint)};
       document.querySelector('[data-secret]').value='fixture';
-      document.querySelector('[data-model]').value='hello'`);
-    await click('#connection [data-add-model]');
+      document.querySelector('[data-secret]').dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector('[data-model]').value='hello';
+      document.querySelector('[data-model]').dispatchEvent(new Event('input',{bubbles:true}))`);
+    await until('document.querySelector("[data-directory-status]").textContent.includes("目录为空")');
+    assert.equal(sent,0,'自动发现不能发起推理');
+    await read(`document.querySelector('[data-model]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
     await click('#connection [type=submit]');
     await until('document.querySelector("#connection [data-note]")?.textContent.includes("连接未完成")');
     assert.equal(await read('document.querySelector("#connection [role=option][aria-selected=true] .model-directory-id").textContent'), 'hello');

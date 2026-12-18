@@ -21,7 +21,7 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
   let volume = .5, playlists = [];
   const output = sounds.output, context = output.context;
   const ducking = context.createGain();
-  ducking.connect(output);
+  ducking.connect(sounds.musicOutput);
   function chime(kind) {
     if (!sounds.chime(kind)) return;
     const gain = ducking.gain, now = context.currentTime;

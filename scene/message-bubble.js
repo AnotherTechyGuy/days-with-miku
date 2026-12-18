@@ -15,7 +15,7 @@ function monitorPoint(mesh) {
 
 const shape = 'M32 49C32 26 51 18 81 18S132 28 132 50C132 73 111 82 78 81Q72 81 66 80Q55 92 38 91Q48 83 48 75Q32 67 32 49Z';
 const star = 'M0-13Q1-2 10 0Q1 2 0 13Q-1 2-10 0Q-1-2 0-13';
-const duration = 1350;
+const duration = 1650;
 
 function artwork() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -47,7 +47,7 @@ function artwork() {
 // The stage supplies the camera and its existing clock, including pauses.
 export function messageBubble(canvas, monitor, camera, head, expandedFrame) {
   const anchor = monitor && monitorPoint(monitor);
-  const travelMs = (expandedFrame-1)*1000/30;
+  const travelMs = (expandedFrame-1)*1250/30;
   let svg, age, animations;
   function clear() {
     if (!svg) return;
@@ -77,12 +77,12 @@ export function messageBubble(canvas, monitor, camera, head, expandedFrame) {
       { transform:'translateY(-26%) scale(.62) rotate(-9deg)', opacity:0 },
     ], 0, duration);
     svg.querySelectorAll('g[fill] circle').forEach((dot,i) => {
-      animate(dot, [{transform:'none'}, {transform:'translateY(-9px)'}, {transform:'none'}], 325+i*90, 350);
+      animate(dot, [{transform:'none'}, {transform:'translateY(-9px)'}, {transform:'none'}], 405+i*105, 430);
     });
     svg.querySelectorAll('g[stroke] path').forEach((spark,i) => {
       spark.style.transformOrigin = 'center';
       spark.style.transformBox = 'fill-box';
-      animate(spark, [{scale:'0',opacity:0},{scale:'1.2',opacity:1,offset:.28},{scale:'0',opacity:0}], 175+i*60, 700);
+      animate(spark, [{scale:'0',opacity:0},{scale:'1.2',opacity:1,offset:.28},{scale:'0',opacity:0}], 220+i*75, 850);
     });
   }
   function tick(dt) {

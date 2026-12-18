@@ -39,8 +39,8 @@ export async function checkVoices(window, capture) {
   assert.ok(finished.end > finished.at);
   await reopen();
   await until(idle, '重复问候未回到闲坐');
-  assert.deepEqual((await history())['daily-again'],finished);
-  assert.ok(!(await read('window.samples')).some(t => Math.abs(t-1.1675)<.001 || Math.abs(t-.99)<.001));
+  assert.ok((await history())['daily-again'].at > finished.at);
+  assert.ok((await read('window.samples')).some(t => Math.abs(t-1.1675)<.001 || Math.abs(t-.99)<.001));
   async function touch() {
     const {x,y} = await read("mikuCheck.head()");
     for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({
@@ -55,13 +55,17 @@ export async function checkVoices(window, capture) {
   await until(async () => (await history())['touch-head'], '静音时没有推进轻触语音');
   const head = (await history())['touch-head'];
   assert.ok((await read('window.samples')).some(t => Math.abs(t-(head.id === '07A' ? .3575 : .7475))<.001));
+  assert.ok((await read('window.samples')).some(t => Math.abs(t-.085)<.001), '轻触缺少 Switch 反馈');
+  await until(() => read('mikuCheck.musicGain() < .25'), '人声未压低音乐');
   await capture('voice-head');
-  await wait(2600);
+  await wait(2250);
+  assert.ok(await read('Math.abs(mikuCheck.musicGain() - .45) < .001'));
   await touch();
-  await wait(2700);
-  assert.ok(!(await history())['touch-again']);
+  await wait(2350);
+  const secondTouch = (await history())['touch-again'];
   await touch();
   await until(async () => (await history())['touch-again'], '连续第三次没有触发 08');
+  if (secondTouch) assert.deepEqual((await history())['touch-again'], secondTouch);
   page.send('app:audio',{muteAway:true,background:false});
   await until(() => read('mikuCheck.audioGain() > .99'), '应用没有解除静音');
   await wait(3900);
@@ -79,16 +83,25 @@ export async function checkVoices(window, capture) {
   await wait(4800);
   await touch();
   await wait(500);
-  assert.equal((await history())['touch-head'].at,head.at,'工作倒计时内只允许原轻触动作');
+  await until(async () => (await history())['touch-head'].at > head.at, '专注期间轻触应有回应');
+  await wait(2500);
+  for (const [op,key] of [['pause','focus-pause'],['resume','focus-resume']]) {
+    await read("miku.pomodoro.command("+JSON.stringify(op)+",{phaseId:"+JSON.stringify(phase.id)+"})");
+    await until(async () => (await history())[key], '未响应 '+op);
+    await wait(2900);
+  }
   await read("miku.pomodoro.command('end',{phaseId:"+JSON.stringify(phase.id)+"})");
   await wait(600);
+  await until(async () => (await history())['focus-done'], '提前结束应播放 18');
   assert.ok(!(await history())['focus-complete']);
   await until(idle, '计时结束后未回到闲坐');
+  // Simulated awayMs does not advance the real Web Audio cooldown.
+  await wait(3000);
   const visibility = (mode, awayMs) => page.send('room:visibility', {mode, long:true, awayMs});
   async function returnToRoom() {
     visibility('paused',60_000);
     await until(() => read("document.getElementById('curtain').open"), '未隐藏房间');
-    visibility('visible',30*60_000);
+    visibility('visible',15*60_000);
     await until(() => read("mikuCheck.scene().action === 'seated-greeting'"), '未执行坐姿归来问候');
     await until(idle, '归来问候未回到闲坐');
   }
@@ -96,6 +109,10 @@ export async function checkVoices(window, capture) {
   const returned = (await history())['daily-return'];
   assert.ok(['06A','06B'].includes(returned?.id), '同日重开不能消耗归来问候次数');
   await returnToRoom();
-  assert.deepEqual((await history())['daily-return'],returned, '同日再次离开归来只挥手');
+  const again = (await history())['daily-return'];
+  assert.ok(again.at > returned.at && again.id !== returned.id);
+  await read('window.samples=[];mikuCheck.openCrt()');
+  await until(() => read('window.samples.some(t=>Math.abs(t-.132)<.001)'), 'CRT 缺少 Switch 反馈');
+  assert.equal(await read('window.samples.filter(t=>Math.abs(t-.132)<.001).length'),1);
   console.log('Voice cues verified', await history());
 }

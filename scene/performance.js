@@ -420,7 +420,7 @@ export function performancePlayer(model, meta, preset, props, onCamera, messages
     setFollow(value){follow=value;},
     state:()=>({action:current.key,frame:local(current),period:meta.clips[current.key].period,destination,reply,follow,
       phonePushInMs:pushFrame(current.key)==null ? undefined : (pushFrame(current.key)-current.frame)*1000/fps,
-      ready:ready(),touchAvailable:!!touches[current.key],touching:touch.active,pending:pendingMessage?.key||null,lastExit,
+      ready:ready(),touchAvailable:!!touches[current.key],touching:touch.active,touchCooling:touch.cooling,pending:pendingMessage?.key||null,lastExit,
       scheduled:scheduled?{edge:scheduled.edge.id,label:scheduled.edge.label,frame:scheduled.frame}:null}),
   };
 }

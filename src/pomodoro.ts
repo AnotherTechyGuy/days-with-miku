@@ -13,7 +13,7 @@ type Action = typeof actions[number];
 export type PomodoroNode =
   | { kind: 'start' }
   | { kind: 'work' }
-  | { kind: 'rest'; skippedAfterMs?: number }
+  | { kind: 'rest'; workMs: number; skippedAfterMs?: number }
   | { kind: 'end'; reason: 'end' | 'skip' | 'elapsed'; workedMs?: number; rounds: number; plannedMs: number };
 export interface PomodoroTransition {
   before?: PomodoroPhase;
@@ -145,7 +145,7 @@ export class Pomodoro {
     return String(day);
   }
 
-  command(input: Record<string, unknown>) {
+  command(input: Record<string, unknown>): { attached: boolean; owned?: boolean; state: PomodoroState; transitioned?: boolean; completed?: boolean } {
     const action = input.action as Action, owner = input.owner;
     if (!actions.includes(action) || typeof owner !== 'string' || !owner) throw Error('无效的番茄钟操作');
     const now = this.now();
@@ -199,7 +199,7 @@ export class Pomodoro {
           const reason = current && (action === 'end' || action === 'skip') ? action : 'elapsed';
           node = { kind: 'end', reason, workedMs: saved.group?.workedMs, rounds, plannedMs: work * rounds * minute };
         } else if (after.kind !== 'work') {
-          node = { kind: 'rest', skippedAfterMs: current?.kind === 'work' ? current.durationMs - current.remainingMs : undefined };
+          node = { kind: 'rest', workMs: work * minute, skippedAfterMs: current?.kind === 'work' ? current.durationMs - current.remainingMs : undefined };
         } else node = { kind: !initial || after.round === 1 ? 'start' : 'work' };
       }
       if (!after) { delete saved.group; delete saved.owner; }
@@ -213,7 +213,8 @@ export class Pomodoro {
     this.owner = action === 'detach' ? undefined : owner;
     const state = this.snapshot(now);
     this.changed?.({ before, state, action, node });
-    return { attached: true, state, transitioned: !reset && transitioned };
+    return { attached: true, state, transitioned: !reset && transitioned,
+      ...(node?.kind === 'end' && { completed: node.reason === 'elapsed' && node.workedMs === node.plannedMs }) };
   }
 
   close() { this.db.close(); }

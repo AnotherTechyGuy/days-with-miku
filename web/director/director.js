@@ -3,9 +3,8 @@
 // legal exit when the performer is ready. Single commands are never queued.
 
 const MIN = 60_000;
-/** @type {{touchCooldown:number, handheldCooldown:number, quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
+/** @type {{quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
 export const timing = {
-  touchCooldown: 2_500, handheldCooldown: 3_000,
   // Phone: how long she holds it after her last bubble shows (a chat with the user, a turn she started, the focus start)
   quietChat: 18_000, afterOwn: 5_000, afterFocusStart: 2_000, afterDelegation: 2_000,
   // Idle life
@@ -60,7 +59,6 @@ export class Director {
     this.startupVoice = startupVoice;
     this.phone = null;            // {user, since, last, delegated, trigger?}
     this.onTouch = onTouch;
-    this.nextTouch = 0;
     this.returnGreeting = false;
     this.prev = {};               // previous facts, for edge detection
     this.idleSince = null; this.activity = null; this.nextGesture = null;
@@ -69,7 +67,7 @@ export class Director {
   between([a, b]) { return a + (b - a) * this.random(); }
 
   canTouch(scene, now) {
-    return now >= this.nextTouch && scene.ready && !scene.pending && !scene.scheduled && !scene.touching &&
+    return !scene.touchCooling && scene.ready && !scene.pending && !scene.scheduled && !scene.touching &&
       touchLoops.has(scene.action) && scene.camera.arrived && ['main', 'phone'].includes(scene.camera.target) &&
       !this.prev.panelOpen && !this.prev.choosingMusic && !this.prev.returnToRoom;
   }
@@ -78,7 +76,6 @@ export class Director {
     const scene = stage.state();
     if (!this.canTouch(scene, now)) return false;
     if (!stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
-    this.nextTouch = now + (scene.action === 'handheld-play' ? timing.handheldCooldown : timing.touchCooldown);
     this.onTouch?.(scene.action, now);
     return true;
   }
@@ -104,7 +101,7 @@ export class Director {
   }
 
   returned(awayMs) {
-    this.returnGreeting = awayMs >= 30 * MIN;
+    this.returnGreeting = awayMs >= 15 * MIN;
     if (this.returnGreeting) this.activity = null;
   }
 

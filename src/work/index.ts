@@ -104,7 +104,7 @@ export class WorkService {
   private roomAction?: RoomAction;
   private focusState?: PomodoroState;
   private focusRest?: Extract<FocusNode, { kind: 'rest' }>;
-  private focusNode?: { node: FocusNode; at: number };
+  private focusNode?: { node: FocusNode; at: number; wait?: string };
   private readonly focusSpoken = new Map<FocusNode['kind'], number>();
   private greeting?: { awayMs: number; firstToday: boolean; at: number };
   private chat: { userAt?: number; replyAt?: number };
@@ -260,11 +260,11 @@ export class WorkService {
 
   // A local greeting is a finished turn in the existing chat. It opens no
   // runtime. Its text reaches Pi through the next ordinary saved environment.
-  introduce(heard: boolean) {
+  introduce(_heard: boolean) {
     const main = this.getSession(this.companionId);
     if (main.ref || this.store.lastRun(main.id)) return { introduced: false };
     this.greeting = undefined;
-    this.speak(main, 'introduction', firstHello(heard));
+    this.speak(main, 'introduction', firstHello());
     return { introduced: true };
   }
 
@@ -273,7 +273,10 @@ export class WorkService {
     const firstVisit = this.presence.lastHereAt === undefined;
     const now = this.now(), greeting = this.presence.report(state, now, restored);
     if (greeting) this.outreach.resetUnanswered();
-    if (state === 'away') this.focusNode = undefined;
+    if (state === 'away' && this.focusNode) {
+      this.focusTrace('drop: away');
+      this.focusNode = undefined;
+    }
     if (state === 'away' || this.focusState?.phase && !this.focusState.phase.paused) this.greeting = undefined;
     else if (!restored && greeting && this.companionModel() && !this.store.hasQueuedCompanion(this.companionId)
         && this.active.get(this.companionId)?.record.source !== 'user') {
@@ -285,7 +288,10 @@ export class WorkService {
     }
   }
 
-  reportRoomAction(action?: RoomAction) { this.roomAction = action; }
+  reportRoomAction(action?: RoomAction) {
+    if (action !== this.roomAction && (this.focusState?.phase || this.focusNode)) this.focusTrace('pose: ' + (action ?? 'hidden'));
+    this.roomAction = action;
+  }
 
   reportListening({ file, title, artist, playing }: Record<string, unknown>) {
     if (file === '') { this.listening = undefined; return; }
@@ -300,6 +306,10 @@ export class WorkService {
   arcadeStandings() { return this.arcade.summaries(); }
   playArcade(input: Record<string, unknown>) { return this.arcade.play(input); }
 
+  private focusTrace(reason: string) {
+    if (process.env.MIKU_DEBUG_FOCUS === '1') console.info('[focus]', this.timestamp(), reason);
+  }
+
   focusChanged(state: PomodoroState, node?: PomodoroTransition['node']) {
     if (state.phase?.id !== this.focusState?.phase?.id)
       this.focusRest = node?.kind === 'rest' ? node : undefined;
@@ -307,19 +317,27 @@ export class WorkService {
     const phase = state.phase;
     if (phase && !phase.paused) this.greeting = undefined;
     if (!node) {
-      if (!phase) this.focusNode = undefined;
+      if (!phase && this.focusNode) {
+        this.focusTrace('drop: phase cleared');
+        this.focusNode = undefined;
+      }
       return;
     }
     const now = this.now();
-    this.focusNode = node.kind === 'work' || node.kind === 'rest' && phase?.round !== 1 ||
-      !this.presence.here || !this.companionModel() || now - (this.focusSpoken.get(node.kind) ?? -Infinity) < minute
-      ? undefined : { node, at: now };
+    if (this.focusNode) this.focusTrace('replaced: ' + this.focusNode.node.kind);
+    const skip = node.kind === 'work' || node.kind === 'rest' && phase?.round !== 1 ? 'later round'
+      : !this.presence.here ? 'away' : !this.companionModel() ? 'no model'
+      : now - (this.focusSpoken.get(node.kind) ?? -Infinity) < minute ? 'cooldown' : '';
+    this.focusTrace(node.kind + (skip ? ' dropped: ' + skip : ' pending'));
+    this.focusNode = skip || node.kind === 'work' ? undefined : { node, at: now };
   }
 
   private environment(active?: ActiveRun) {
     const now = this.now();
     // A focus turn carries the transition itself instead of a second timer report.
-    const focus = active?.record.trigger?.startsWith('focus-') ? undefined : this.focusState;
+    const trigger = active?.record.trigger;
+    const occasion = trigger?.startsWith('focus-') ? 'focus' : trigger === 'greeting' || trigger === 'outreach' || trigger === 'arcade' ? trigger : undefined;
+    const focus = this.focusState;
     const mainChat = active && !active.privateInput;
     this.presence.tick(now);
     const lastHereAt = this.presence.lastHereAt;
@@ -347,7 +365,7 @@ export class WorkService {
     const environment = environmentLine({
       now: new Date(now), here: this.presence.here, lastHere: lastHereAt === undefined ? undefined : new Date(lastHereAt),
       focus: focus?.phase && { ...focus.phase, rounds: focus.settings.rounds, rest: this.focusRest },
-      listening: song && { ...song, file: line(song.file), title: line(song.title), artist: song.artist && line(song.artist) },
+      occasion, listening: song && { ...song, file: line(song.file), title: line(song.title), artist: song.artist && line(song.artist) },
       diaryReplies: replies?.notes,
       arcadeScores: updates,
       introduction: intro ? this.getRun(intro)?.result : undefined,
@@ -405,7 +423,15 @@ export class WorkService {
 
   private lifeTick(now: number) {
     this.presence.tick(now);
-    if (this.focusNode && now - this.focusNode.at >= minute) this.focusNode = undefined;
+    if (this.focusNode && now - this.focusNode.at >= minute) {
+      this.focusTrace('expired: ' + this.focusNode.node.kind);
+      this.focusNode = undefined;
+    }
+    if (this.focusNode && process.env.MIKU_DEBUG_FOCUS === '1') {
+      const wait = this.lifeBusy() ? 'busy' : this.draft ? 'draft' : now < this.inputUntil ? 'typing' : '';
+      if (wait && wait !== this.focusNode.wait) this.focusTrace('waiting: ' + wait);
+      this.focusNode.wait = wait;
+    }
     if (this.greeting && now - this.greeting.at >= minute) this.greeting = undefined;
     if (this.lifeBusy()) return;
     const main = this.getSession(this.companionId);
@@ -416,9 +442,14 @@ export class WorkService {
       if (this.focusNode) {
         const { node, at } = this.focusNode;
         this.focusNode = undefined;
-        if (!configured()) return;
+        if (!configured()) return this.focusTrace('drop: model removed');
+        this.focusTrace('opening: ' + node.kind);
         this.speak(main, `focus-${node.kind}`, environment => {
-          if (this.now() - at >= minute || this.focusState?.phase?.id !== phase?.id) return;
+          if (this.now() - at >= minute || this.focusState?.phase?.id !== phase?.id) {
+            this.focusTrace('drop: expired or phase changed');
+            return;
+          }
+          this.focusTrace('request: ' + node.kind);
           this.focusSpoken.set(node.kind, this.now());
           return focusInput({ environment, node });
         });
@@ -1577,7 +1608,10 @@ export class WorkService {
           const prompt = active.privateInput(environment!, active);
           if (prompt !== undefined) return active.handle!.run(prompt);
         })();
-        if (!pending) { run.status = 'interrupted'; return; }
+        if (!pending) {
+          if (run.trigger?.startsWith('focus-')) this.focusTrace('interrupted before request: ' + run.trigger);
+          run.status = 'interrupted'; return;
+        }
         // Observe rejection immediately while queued steering is being delivered.
         // The original promise is still awaited below; failures are not treated as success.
         void pending.catch(() => {});

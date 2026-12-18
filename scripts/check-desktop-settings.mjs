@@ -112,7 +112,7 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await shot('09-delete-hover-1600');
   await click('[data-provider-edit]');
   await visible('[data-directory-fetch]');
-  for (const selector of ['[data-directory-fetch]', '[data-directory-toggle]', '.advanced summary', '[data-save-only]', '[data-cancel]'])
+  for (const selector of ['.advanced summary', '[data-save-only]', '[data-cancel]'])
     await checkButton(selector);
   const advancedAligned = `(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();

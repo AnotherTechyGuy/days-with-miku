@@ -154,6 +154,7 @@ assert.deepEqual(Object.keys(touches).sort(),['handheld-play','phone-reading','s
       measureSleeve(reference);
       const hands=(clip.release ? ['右'] : ['左','右']).map(s=>model.scene.getObjectByName(s+'手首2'));
       const saved=hands.map(h=>h.getWorldPosition(new Vector3()));
+      layer.advance(3); // next independent trial starts beyond the touch recovery
       assert(layer.play(loop));
       assert(!layer.play(loop));
       const tails=tips.map(tip=>{
@@ -601,7 +602,11 @@ frame(8);
 assert(player.state().touching && player.state().frame!==phoneAt && !player.touch());
 player.fadeTouch();
 frame(5);
-assert(!player.state().touching);
+assert(!player.state().touching && player.state().touchCooling);
+frame(2);
+assert(!player.touch());
+frame(1);
+assert(!player.state().touchCooling);
 console.log('Verified loop exits, reaction timing, grip, authored handoffs, thumb mask and both idle-message destinations at four reaction phases.');
 // The putdown hair keeps its authored clock when it becomes the outgoing clip.
 player.toggleReply();

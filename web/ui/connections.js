@@ -425,7 +425,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   // ---- adding a service ----
   const backButton = `<button type="button" class="ib" data-back aria-label="返回模型设置">${icon('back')}</button>`;
   const testAction = label => `<div class="connection-actions">
-    <small>测试会发送一次请求，可能计费。</small><button type="submit" class="b1">${label}</button></div>`;
+    <button type="submit" class="b1">${label}</button></div>`;
 
   function chooser() {
     const known = new Map(providers.native.map(p => [p.id, p]));
@@ -500,7 +500,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       ${dialog ? testAction('测试并保存') : `<div class="connection-submit">
         <div class="fld" hidden><label for="settings-test-model">测试模型</label><select id="settings-test-model" data-test-model></select></div>
         <div class="connection-actions"><button type="submit" class="b1">测试并保存</button><button type="submit" class="b2" data-save-only>仅保存</button><button type="button" class="b2" data-cancel>取消</button></div>
-        <small>仅测试一个模型，会发送一次请求，可能计费。</small></div>`}
+        </div>`}
       <div data-note role="status"></div></form>`, name);
     $('form').addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && event.target.matches('input')) event.preventDefault();
@@ -540,7 +540,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     if (focusModel && !dialog) form.querySelector('.advanced').open = true;
     const draft = () => ({ provider: p.id, apiKey: form.querySelector('[data-secret]')?.value.trim() ?? '' });
     const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? initial.slice(0, 1) : initial,
-      presets: p.presets ?? p.models, single: !!dialog, open: !p.configured || !!dialog,
+      presets: p.presets ?? p.models, single: !!dialog, hasKey: p.hasKey || p.external || p.sharedAuth === 'api_key',
       canDiscover: p.canDiscover, canAddModel: p.canAddModel,
       onChange(ids) {
         const warning = !dialog && p.configured && impact(p.id, ids);
@@ -642,7 +642,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const draft = () => ({ id: p.id, api: protocol(), baseUrl: $('[data-endpoint]').value.trim(), apiKey: $('[data-secret]').value.trim() });
 
     const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? ids.slice(0, 1) : ids, single: !!dialog,
-      open: !editing || !!dialog,
+      hasKey: p.hasKey,
       onChange(ids) {
         const warning = editing && impact(p.id, ids);
         $('[data-model-impact]').textContent = warning ? '保存后，' + warning + pinned : '';

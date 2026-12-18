@@ -94,7 +94,7 @@ test('desktop introduction needs no model, survives restart and reaches only the
     assert.equal(f.work.introduce(true).introduced,true);
     const [intro] = f.work.snapshot().runs;
     assert.equal(intro?.trigger,'introduction');
-    assert.match(intro!.result!,/台下就你一个人/);
+    assert.match(intro!.result!,/刚才还在想，你什么时候会来呢/);
     assert.equal(f.work.introduce(false).introduced,false);
     assert.equal(f.factory.opened.length,0);
     configured = true;
@@ -102,13 +102,13 @@ test('desktop introduction needs no model, survives restart and reaches only the
     assert.equal(f.work.snapshot().runs.length,1);
     await f.restart();
     assert.equal(f.work.introduce(true).introduced,false);
-    assert.match(await f.work.searchCompanionChat({query:'台下'}),/台下/);
+    assert.match(await f.work.searchCompanionChat({query:'热闹一点'}),/热闹一点/);
     f.tick(11 * min);
     await f.say('我也有点紧张');
-    assert.match(f.factory.environments.at(-1)!.text,/台下就你一个人/);
+    assert.match(f.factory.environments.at(-1)!.text,/刚才还在想，你什么时候会来呢/);
     assert.doesNotMatch(f.factory.environments.at(-1)!.text,/才回我上次主动发的消息/);
     await f.say('吃饭啦');
-    assert.doesNotMatch(f.factory.environments.at(-1)!.text,/台下就你一个人/);
+    assert.doesNotMatch(f.factory.environments.at(-1)!.text,/刚才还在想，你什么时候会来呢/);
   } finally { await f.close(); }
 });
 
@@ -120,7 +120,7 @@ test('skipping the opening precedes first presence and existing conversations ne
     f.tick(6000);
     const runs = f.work.snapshot().runs;
     assert.equal(runs.length,1);
-    assert.match(runs[0]!.result!,/后半句/);
+    assert.match(runs[0]!.result!,/以后这里就热闹一点了吧～/);
   } finally { await f.close(); }
   const old = life();
   try {
@@ -198,7 +198,8 @@ test('own-time is detached, emits real steps, keeps working while chat and worke
   try {
     f.work.reportRoomAction('idle');
     await f.here();
-    assert.match(f.factory.inputs.at(-1)!.text, /我正坐在桌前发呆/);
+    assert.match(f.factory.inputs.at(-1)!.text, /中午.*星期二/);
+    assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /我正坐在桌前发呆/);
     f.work.reportRoomAction('busy');
     await f.advanceIdle(hour);
     const own = await f.own();
@@ -521,7 +522,7 @@ test('two unanswered ordinary messages pause musing, not stories, and a long ret
   try {
     f.work.setOwnTimeLevel('off'); await f.here();
     f.tick(45 * min); await f.finishMain();
-    assert.match(f.factory.inputs.at(-1)!.text, /现在 12 月 9 日 00:44/);
+    assert.match(f.factory.inputs.at(-1)!.text, /现在 凌晨，星期三/);
     assert.doesNotMatch(f.factory.inputs.at(-1)!.text, /还没回/);
     const prompt = f.factory.opened.at(-1)!.rolePrompt ?? '';
     assert.match(prompt, /时间是用户设备的本地时间/);
@@ -732,7 +733,7 @@ test('presence uses the local 05:00 day boundary, greets after three hours and d
     assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'greeting').length, 2);
     f.tick(3 * hour);
     f.work.reportPresence('here'); f.tick(); await f.finishMain();
-    assert.match(f.factory.inputs.at(-1)!.text, /离开了 3 小时/);
+    assert.match(f.factory.inputs.at(-1)!.text, /离开了几个小时/);
     await f.restart();
     f.tick(12 * hour);
     assert.equal(f.work.snapshot().runs.filter(r => r.trigger === 'greeting').length, 3);
@@ -916,18 +917,18 @@ test('focus context follows the current phase and only the closing turn sees the
     f.tick(25 * min); command('tick'); // Previous set before returning to the window.
     await f.here();
     command('start'); f.tick(); await f.finishMain();
-    assert.match(last(), /对方开始专注了/);
+    assert.match(last(), /我们刚刚开始一起专注了/);
     assert.doesNotMatch(last(), /第 1\/4 轮|25 分钟/);
     f.tick(12_000); command('pause');
     await f.say();
     assert.match(f.factory.environments.at(-1)!.text, /专注暂停，第 1\/4 轮，已过 12 秒/);
     command('resume'); command('skip'); f.tick(); await f.finishMain();
-    assert.match(last(), /专注了 12 秒就主动跳过了，开始休息/);
-    assert.equal(last().split('12 秒').length, 2);
+    assert.match(last(), /才刚开始.*跳过了余下的专注，开始休息/);
+    assert.doesNotMatch(last(), /12 秒/);
     f.tick(5_000); command('tick'); await f.say();
     assert.match(f.factory.environments.at(-1)!.text, /第 1 轮专注 12 秒后跳过，休息中/);
     command('skip'); f.tick(6000); command('end'); f.tick(); await f.finishMain();
-    assert.match(last(), /提前结束.*本组实际专注 18 秒/);
+    assert.match(last(), /提前结束.*才刚开始/);
     assert.doesNotMatch(last(), /今天一起|25 分钟/);
     await f.say();
     assert.doesNotMatch(f.factory.environments.at(-1)!.text, /专注|休息|跳过/);
@@ -947,8 +948,8 @@ test('a deadline wins over a simultaneous skip, while a skipped final round is n
       command('attach'); command('start'); f.tick(); await f.finishMain();
       f.tick(elapsed); command('skip'); f.tick(); await f.finishMain();
       const line = f.factory.inputs.at(-1)!.text;
-      assert.match(line, elapsed === 12_000 ? /跳过了最后一轮.*12 秒/ : /完成了全部 1 轮专注/);
-      assert.doesNotMatch(line, /25 分钟/);
+      assert.match(line, elapsed === 12_000 ? /跳过了最后一轮.*才刚开始/ : /这组只有一轮，我们完整做完了/);
+      assert.match(line, /不复述数字/);
     } finally { timer.close(); await f.close(); }
   }
 });
@@ -1007,7 +1008,7 @@ test('focus counts actual work across pauses and skips, five minutes unlocks at 
     assert.equal(f.work.snapshot().runs.at(-1)?.id, msg.runId);
     await f.finishMain(); f.tick(); await f.finishMain();
     assert.deepEqual(f.work.snapshot().runs.flatMap(r => r.trigger?.startsWith('focus-') ? [r.trigger] : []), ['focus-start', 'focus-rest', 'focus-end']);
-    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*本组实际专注 5 分钟。/);
+    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*还没到一半/);
   } finally { timer.close(); await f.close(); }
 });
 
@@ -1574,7 +1575,7 @@ test('a short focus keeps both reactions, repeated clicks do not repeat them or 
   try {
     await f.here(); cmd('attach'); cmd('start'); f.tick(); await f.finishMain();
     f.tick(848); cmd('end'); f.tick(); await f.finishMain('这就结束了');
-    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*不到 1 秒/);
+    assert.match(f.factory.inputs.at(-1)!.text, /提前结束.*才刚开始/);
     for (let i=0; i<3; i++) {
       cmd('start'); f.tick(500); cmd('end'); f.tick(500);
     }
@@ -1690,4 +1691,42 @@ test('a ten-second reply gap never extends the lifetime of an arcade lead', asyn
       assert.doesNotMatch(f.factory.environments.at(-1)!.text, /音浪飞行/);
     } finally { timer.close(); }
   } finally { await f.close(); }
+});
+
+test('proactive focus and greetings use time of day without exposing unrelated facts', () => {
+  const facts = {now:new Date(2026,11,19,1,42),here:true,
+    listening:{title:'幽霊東京',file:'song.wav',playing:true},ownTime:{tool:'write',detail:'private.md'}};
+  for (const occasion of ['focus','greeting'] as const) {
+    const line = environmentLine({...facts,occasion});
+    assert.match(line,/凌晨/);
+    assert.doesNotMatch(line,/01:42|幽霊東京|private.md/);
+  }
+  assert.match(environmentLine(facts),/01:42.*幽霊東京.*private.md/);
+});
+
+test('focus diagnostics report decision and request without recording chat text', async t => {
+  const f = life();
+  const before = process.env.MIKU_DEBUG_FOCUS;
+  const lines:string[] = [];
+  const timer = new Pomodoro(f.dataDir,f.now,Infinity,c=>f.work.focusChanged(c.state,c.node));
+  try {
+    t.mock.method(console,'info',(...args:unknown[])=>lines.push(args.join(' ')));
+    process.env.MIKU_DEBUG_FOCUS='1';
+    f.work.setOwnTimeLevel('off');
+    await f.here();
+    timer.command({action:'attach',owner:'qa'});
+    timer.command({action:'start',owner:'qa',settings:{}});
+    f.work.reportRoomAction('busy');
+    f.tick();
+    await f.finishMain('private-reply');
+    timer.command({action:'end',owner:'qa',phaseId:timer.snapshot().phase!.id});
+    timer.command({action:'start',owner:'qa',settings:{}});
+    const trace=lines.join(' ');
+    assert.match(trace,/start pending.*pose: busy.*request: start.*start dropped: cooldown/);
+    assert.doesNotMatch(trace,/private-reply|专注|apiKey/);
+  } finally {
+    if (before === undefined) delete process.env.MIKU_DEBUG_FOCUS;
+    else process.env.MIKU_DEBUG_FOCUS=before;
+    timer.close(); await f.close();
+  }
 });

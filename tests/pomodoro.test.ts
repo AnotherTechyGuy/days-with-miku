@@ -163,3 +163,16 @@ test('a new desktop discards an interrupted group even after a backend restart',
     } finally { f.close(); }
   }
 });
+
+test('the final transition distinguishes skipped work from a fully completed group',()=>{
+  for (const skip of [true,false]) {
+    const f=fixture();
+    try {
+      f.command('start',{settings:{rounds:2,work:1,rest:1}});
+      if (skip) f.command('skip');
+      else f.tick(60_000);
+      f.tick(60_000);
+      assert.equal(f.tick(60_000).completed,!skip);
+    } finally { f.close(); }
+  }
+});

@@ -141,7 +141,7 @@ export async function checkDesktopWrite(window, profile, capture) {
       for (const action of ['[data-save-only]', '.connection-form [type=submit]']) {
         await click(action);
         assert.ok(await read("document.querySelector('[data-directory-required]')?.checkVisibility()"), '没有选中模型时不能直接保存搜索词');
-        assert.equal(await read("document.querySelectorAll('.model-id').length"), 0);
+        assert.equal(await read("document.querySelectorAll('.model-directory-row[aria-selected=true]').length"), 0);
       }
       await read(`document.querySelector('[data-model]').value=${JSON.stringify(ids)}`);
       await click('[data-add-model]');
@@ -167,7 +167,7 @@ export async function checkDesktopWrite(window, profile, capture) {
     };
     await chooseWorker('spare', 'spare');
     await click('[data-provider-edit]');
-    await click('[aria-label="移除已选模型 spare"]');
+    await read("[...document.querySelectorAll('.model-directory-row')].find(row=>row.textContent==='spare').click()");
     const impact = await read("document.querySelector('[data-model-impact]').textContent");
     assert.match(impact, /工作用的模型需重新选择/);
     assert.doesNotMatch(impact, /Miku 用的模型/);

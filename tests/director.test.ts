@@ -14,12 +14,12 @@ test('daily greeting is local, changes at five and does not repeat across midnig
   assert.equal(openingForDay(start.day, new Date(2027, 0, 1, 5)).action, 'startup-greeting');
 });
 
-test('a long return uses a silent seated greeting once, following legal exits', () => {
+test('a long return uses a seated greeting once, following legal exits', () => {
   const director = new Director();
-  const halfHour = 30 * 60_000;
-  director.returned(halfHour - 1);
+  const threshold = 15 * 60_000;
+  director.returned(threshold - 1);
   assert.equal(director.step({...base,now:1},ready('seated-idle')).greet, undefined);
-  director.returned(halfHour);
+  director.returned(threshold);
   assert.equal(director.step({...base,now:2},ready('handheld-play')).perform, 'handheld-dock/seated-idle');
   const stage = {state:()=>ready('seated-idle'),greet:()=>true,reply:()=>{},followPhone:()=>{}};
   assert.equal(director.direct(stage,{...base,now:3}).greet,true);
@@ -27,7 +27,7 @@ test('a long return uses a silent seated greeting once, following legal exits', 
   assert.equal(director.step({...base,now:5},ready('seated-idle')).greet,undefined);
 });
 
-test('head touch stays local to stable loops and measures cooldown from successful touch', () => {
+test('head touch stays local to stable loops and respects the scene cooldown', () => {
   const d = new Director();
   const typing = { ...ready('typing'), camera: {target:'main', arrived:true} };
   const phone = { ...typing, action:'phone-reading', camera: {target:'phone', arrived:true} };
@@ -43,17 +43,10 @@ test('head touch stays local to stable loops and measures cooldown from successf
   const amounts:number[] = [];
   const stage = { state: () => typing, touch: (value:number) => !!amounts.push(value) };
   assert.ok(d.touch(stage, 0));
-  d.step({...base, now:900}, {...typing, touching:true});
-  assert.equal(d.touch(stage, 1100),false);
-  d.step({...base, now:1200},typing);
-  assert.equal(d.touch(stage, 2499),false);
-  assert.equal(d.canTouch(phone,2499),false);
-  assert.ok(d.touch({...stage, state:()=>phone},2500));
+  assert.equal(d.canTouch({...typing,touching:true},1100),false);
+  assert.equal(d.canTouch({...typing,touchCooling:true},1599),false);
+  assert.ok(d.touch({...stage, state:()=>phone},1600));
   assert.deepEqual(amounts,[.72,1]);
-  assert.ok(d.touch({...stage, state:()=>({...typing,action:'handheld-play'})},5000));
-  assert.equal(d.canTouch(phone,7999),false);
-  assert.equal(d.canTouch(typing,8000),true);
-  assert.equal(d.canTouch({...typing,touching:true},8000),false);
 });
 
 test('visible clips describe what she is doing, not the next camera or animation destination', () => {

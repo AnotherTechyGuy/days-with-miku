@@ -14,6 +14,7 @@ function hint(el) {
         over = !!anchor;
         clearTimeout(timer);
         if (!over) timer = setTimeout(hide, 120);
+        else if (text) el.classList.add('on');
         else if (!el.classList.contains('on')) timer = setTimeout(() => el.classList.add('on'), 300);
       }
       if (!anchor) return;
@@ -122,8 +123,7 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, block
   }
   // Recheck even for a still pointer as she moves, finishes work or comes out of cooldown.
   function update() {
-    if (!point) return;
-    if (stage.state().camera.target === 'crt') return;
+    if (!point || stage.state().camera.target === 'crt') return;
     const kind = pick();
     const box = kind === 'radio' && !down && !focusing() && stage.crtRect();
     radio.update(box && { x:box.left + box.width / 2, y:box.top });
@@ -137,7 +137,8 @@ export function roomPointer({ stage, crt, director, chat, herNow, openCrt, block
   room.addEventListener('pointermove', event => {
     if (!event.isPrimary) return;
     locate(event);
-    pick();
+    if (stage.state().camera.target === 'crt') pick();
+    else update();
   });
   room.addEventListener('pointerdown', event => {
     if (event.defaultPrevented || event.button !== 0) return;

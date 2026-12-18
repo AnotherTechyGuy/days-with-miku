@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { VoiceDirector, chooseTake } from '../web/director/voices.js';
-import { Director, roomDay } from '../web/director/director.js';
+import { roomDay } from '../web/director/director.js';
 import { createVoicePack } from '../web/ui/voice-pack.js';
 
 type Entry = {key:string, id:number, sync:string, baseAction:string, takes:{id:string,referenceStartFrame:number}[]};
@@ -51,14 +51,14 @@ function batch(d:VoiceDirector) {
 
 for (const event of events.values()) for (const [variant,take] of event.takes.entries()) {
   test(take.id+' '+event.key+' starts once from its action or live event',()=>{
-    const draws = event.id===18?[0,0]:event.id===19?[0,.8]:event.id===21?[0]:[];
+    const draws = event.id===18?[0]:event.id===19?[.8]:event.id===8?[variant ? .9 : 0,.6]:[];
     const r=room(()=>draws.shift() ?? (variant ? .9 : 0));
     const {step,d,log} = r, now=90_000;
     const id=event.id;
     const facts={hour:[0,5,11,17,23][id] ?? 12,opening:id!==6,musicPlaying:true};
     const out={naturalWake:id===13, herPlay:id===15};
     if (id===7 || id===8 || id===10) {
-      if (id===8) { d.touch('seated-idle',now-8000); d.touch('seated-idle',now-4000); }
+      if (id===8) { d.touch('seated-idle',now-5200); d.touch('seated-idle',now-2600); }
       d.touch(event.baseAction,now);
     }
     if (id===17) timer(d,'start',work(1),now);
@@ -72,7 +72,7 @@ for (const event of events.values()) for (const [variant,take] of event.takes.en
     }
     if (id===23 || id===24) {
       timer(d,'sync',work(1),0);
-      timer(d,'pause',work(1,true),now-(id===23?2000:30_000));
+      timer(d,'pause',work(1,true),now-(id===23?0:300));
       if (id===24) timer(d,'resume',work(1),now);
     }
     if ([26,27,30].includes(id)) {
@@ -96,63 +96,38 @@ for (const event of events.values()) for (const [variant,take] of event.takes.en
   });
 }
 
-test('exact scenario IDs and non-repeating takes survive reloads',()=>{
+test('takes alternate per situation after a fresh launch draw, even on the same day',()=>{
   assert.deepEqual([...events.values()].map(e=>e.id),[1,2,3,4,5,6,7,8,10,11,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,29,30]);
   const e=events.get('daily-morning');
-  const h={'daily-morning':{id:'01A',streak:1}};
-  assert.equal(chooseTake(e,h,()=>.249).id,'01A');
-  assert.equal(chooseTake(e,h,()=>.25).id,'01B');
-  for (const pick of [0,.1,.3,.9]) {
-    let history:History={};
-    const log:string[]=[];
-    for(let n=0;n<30;n++){
-      const r=room(()=>pick,history);
-      r.step('seated-greeting',35,n*day);
-      assert.equal(r.log.length,1);
-      log.push(r.log[0]!); history=structuredClone(r.history);
-    }
-    for(let i=2;i<log.length;i++) assert.ok(log[i]!==log[i-1] || log[i-1]!==log[i-2]);
+  assert.equal(chooseTake(e,undefined,()=>.499).id,'01A');
+  assert.equal(chooseTake(e,undefined,()=>.5).id,'01B');
+  const t=new Date(2026,11,31,23).getTime();
+  assert.equal(roomDay(t),roomDay(t+day/6));
+  const r=room();
+  for (const i of [0,1,2]) {
+    r.step('seated-idle',1,t+i*5000);
+    r.step('seated-greeting',35,t+i*5000+100,{opening:false});
+  }
+  assert.deepEqual(r.log,['06A','06B','06A']);
+  const again=room(()=>0,r.history);
+  again.step('seated-greeting',35,t+15000,{opening:false});
+  assert.deepEqual(again.log,['06A']);
+});
+
+test('one first and one repeat per cycle, boundary gap is silent',()=>{
+  for(const random of [0,.9]){
+    const r=room(()=>random);
+    for(const t of [0,3000,6000,9000,12500,15000,19000,21500,24000]) r.d.touch('typing',t);
+    assert.deepEqual(r.log,random?['07B','08B','07A','08A']:['07A','08A','07B','08B']);
   }
 });
 
-test('05:00 day, first introduction, independent seated return and relaunch limits',()=>{
-  const t=new Date(2026,11,31,23).getTime();
-  const boundary=new Date(2027,0,1,5).getTime();
-  assert.equal(roomDay(t),roomDay(boundary-1));
-  assert.notEqual(roomDay(t),roomDay(boundary));
-  const r=room();
-  r.step('startup-greeting',230,t,{introduction:true});
-  r.step('seated-greeting',32,t+5000,{hour:14});
-  const again=room(()=>0,structuredClone(r.history));
-  again.step('seated-greeting',32,t+30_000);
-  again.step('seated-idle',1,t+31_000);
-  again.step('seated-greeting',32,t+40_000,{opening:false});
-  again.step('seated-idle',1,boundary-5);
-  again.step('seated-greeting',32,boundary-1);
-  again.step('seated-idle',1,boundary);
-  again.step('seated-greeting',32,boundary+1000);
-  assert.deepEqual(r.log,['05A']); assert.deepEqual(again.log,['06A','05A']);
-});
-
-test('touch timing uses only accepted clicks and never blocks the original motion',()=>{
-  const r=room();
-  const d=new Director({onTouch:(action,now)=>r.d.touch(action,now)});
-  const stage={state:()=>({action:'typing',ready:true,camera:{arrived:true,target:'main'}}),touch:()=>true};
-  for(const t of [0,4500,9000,11500,19499]) assert.ok(d.touch(stage,t));
-  assert.equal(d.touch(stage,20_000),false);
-  assert.deepEqual(r.log,['07A','08A']);
-  for(const t of [27499,32000,34500,37000]) assert.ok(d.touch(stage,t));
-  assert.deepEqual(r.log,['07A','08A','07A','08A']);
-});
-
-test('end-based gap includes lead and duration, 10 is independent, no waiting or preemption',()=>{
+test('end-based one second gap and no queue, including handheld',()=>{
   const r=room();
   r.player.duration=1100;
-  r.d.touch('handheld-play',0);
-  r.d.touch('handheld-play',3099);
-  r.d.touch('handheld-play',3100);
-  assert.deepEqual(r.log,['10A','10A']);
-  assert.equal(r.d.offer('work-accept',7199),false);
+  for(const t of [0,2099,2100]) r.d.touch('handheld-play',t);
+  assert.deepEqual(r.log,['10A','10B']);
+  assert.equal(r.d.offer('work-accept',4199),false);
   r.player.active=true;
   timer(r.d,'start',work(1),7200);
   r.player.active=false;
@@ -164,39 +139,24 @@ test('end-based gap includes lead and duration, 10 is independent, no waiting or
   assert.equal(r.log.at(-1),'26A');
 });
 
-test('each typing gesture has one first, a mandatory miss, then a single 25% draw',()=>{
-  const r=room(()=>.25);
-  let t=0;
-  for(const [name,f] of [['chin-rest',55],['headphone-listen',78],['recline-and-yawn',145]] as const) {
-    for(let i=0;i<3;i++) {
-      r.step('typing',1,t++);
-      r.step(name,f,t++,{musicPlaying:true});
-      r.step(name,f+1,t++,{musicPlaying:true});
-      t+=12_000;
+test('gestures first then half, handheld and natural wake always, interrupted wake only 13B',()=>{
+  const r=room(()=>.5);
+  for(let i=0;i<2;i++){
+    let t=i*60000;
+    for(const [name,f] of [['chin-rest',55],['headphone-listen',80],['recline-and-yawn',145],
+        ['handheld-pickup',244],['handheld-dock',122],['wake-up',217],['sleep-message',98]] as const){
+      r.step(name,f,t+=5000,{musicPlaying:true},{naturalWake:true,herPlay:true});
     }
   }
-  assert.deepEqual(r.log,['29A','16A','11A']);
-  r.step('seated-idle',5,t++);
-  r.step('typing',1,t++);
-  r.step('chin-rest',55,t++);
-  assert.equal(r.log.length,4);
-  const yes=room(()=>.249);
-  for(let i=0;i<5;i++){yes.step('typing',1,t++);yes.step('chin-rest',55,t++);t+=5000;}
-  assert.deepEqual(yes.log,['29A','29A','29B']);
-});
-
-test('independent handheld daily skips persist, natural dock only, next day resets',()=>{
-  const t=new Date(2026,11,18,8).getTime();
-  let r=room(()=>.4);
-  for(const i of [0,1,2,3]){
-    const at=t+(i===3?day:i*60_000);
-    r=room(()=>.4,structuredClone(r.history));
-    // 14B starts one frame later than 14A. Cross both reference frames.
-    r.step('handheld-pickup',243,at);
-    r.step('handheld-pickup',244,at+34);
-    r.step('handheld-dock',122,at+12_000,{}, {herPlay:i>0});
-    assert.deepEqual(r.log.map(x=>x.slice(0,2)),[['14'],['15'],[],['14','15']][i]);
-  }
+  assert.deepEqual(r.log,['29B','16B','11B','14B','15B','13B','14A','15A']);
+  const w=room();
+  const wake=(frame:number,now:number)=>w.d.step({now,visible:true},{action:'wake-to-phone',destination:'phone-reading',frame},{});
+  wake(22,0); assert.equal(w.log.length,0);
+  wake(23,34); w.step('seated-idle',1,2000); wake(24,3000);
+  assert.deepEqual(w.log,['13B','13B']);
+  const yes=room(()=>.499);
+  for(let i=0;i<3;i++){yes.step('typing',1,5000*i);yes.step('chin-rest',55,5000*i+1);}
+  assert.deepEqual(yes.log,['29A','29B','29A']);
 });
 
 test('interruptions, missing media, offscreen or missed action frames never replay',()=>{
@@ -218,7 +178,7 @@ test('interruptions, missing media, offscreen or missed action frames never repl
   assert.deepEqual(r.offsets,[3]);
 });
 
-test('working focus blocks all other families, even an already armed action',()=>{
+test('focus permits gestures, task cues and greetings',()=>{
   const r=room();
   const b=batch(r.d);
   r.step('handheld-pickup',1,0);
@@ -229,29 +189,37 @@ test('working focus blocks all other families, even an already armed action',()=
   b.worker('a','running',30000);
   r.step('typing',100,30000,{focusing:true});
   r.step('typing',110,45000);
-  assert.deepEqual(r.log,[]);
+  assert.deepEqual(r.log,['14A','29A','05A','26A']);
 });
 
-test('short break draws once, 21 never speaks in successive rounds and skips at 30%',()=>{
-  const r=room(()=>0);
-  const {d,step}=r;
-  timer(d,'sync',work(1),0);
-  for(let i=1;i<4;i++){
-    timer(d,'tick',rest(i),i*30000);
-    step('typing-to-idle',1,i*30000);
-    timer(d,'tick',rest(i),i*30000+5000);
-    step('seated-idle',8,i*30000+5000);
-    timer(d,'tick',work(i+1),i*30000+15000);
-    step('idle-to-typing',1,i*30000+15000);
+test('rest and next round: first, alternation, miss protection and no consecutive next',()=>{
+  for (const pick of [0,.8]) {
+    const r=room(()=>pick);
+    timer(r.d,'sync',work(1),0);
+    for(let i=1;i<=4;i++){
+      const t=30000*i;
+      timer(r.d,'tick',rest(i),t,{rounds:5});
+      r.step('typing-to-idle',1,t);
+      timer(r.d,'tick',work(i+1),t+15000,{rounds:5});
+      r.step('idle-to-typing',1,t+15000);
+    }
+    assert.deepEqual(r.log,pick?['19B','21B','18B','22B']:['18A','21A','19A','18B','21B','19B','22A']);
   }
-  assert.deepEqual(r.log,['18A','21A','18A','18B','22A']);
-  const miss=room(()=>.70);
-  timer(miss.d,'sync',work(1),0);
-  timer(miss.d,'tick',rest(1),1000);
-  miss.step('seated-idle',1,1000);
-  timer(miss.d,'tick',work(2),10000);
-  miss.step('typing',1,10000);
-  assert.deepEqual(miss.log,[]);
+});
+
+test('focus events bridge transitions briefly and disappear on timeout or state change',()=>{
+  const r=room();
+  timer(r.d,'start',work(1),0);
+  r.step('phone-putdown',1,0);
+  r.step('phone-reading',1,600);
+  timer(r.d,'pause',work(1,true),3000);
+  r.step('phone-putdown',3,3001);
+  r.step('typing',1,3601);
+  timer(r.d,'resume',work(1),3700);
+  r.step('chin-rest',2,3701);
+  timer(r.d,'pause',work(1,true),5000);
+  r.step('typing',4,5000);
+  assert.deepEqual(r.log,['17A','24A','23A']);
 });
 
 test('manual pause and resume count separately per group, repeated pauses and restarts',()=>{
@@ -259,12 +227,11 @@ test('manual pause and resume count separately per group, repeated pauses and re
   timer(r.d,'sync',work(1),0);
   function pause(round:number,t:number,duration:number,group=1) {
     timer(r.d,'pause',work(round,true),t,{group});
-    r.step('seated-idle',1,t+1999);
-    r.step('seated-idle',1,t+2000);
+    r.step('seated-idle',1,t);
     timer(r.d,'resume',work(round),t+duration,{group});
     r.step('typing',1,t+duration);
   }
-  pause(1,100,29999);
+  pause(1,100,999);
   assert.deepEqual(r.log,['23A']);
   timer(r.d,'sync',work(2),31000);
   pause(2,32000,30000);
@@ -272,10 +239,10 @@ test('manual pause and resume count separately per group, repeated pauses and re
   assert.deepEqual(r.log,['23A','24A']);
   timer(r.d,'sync',work(1),130000,{group:2});
   pause(1,131000,31000,2);
-  assert.deepEqual(r.log,['23A','24A','23A','24A']);
+  assert.deepEqual(r.log,['23A','24A','23B','24B']);
 });
 
-test('suspend, skip, hidden, disconnect and end do not produce stale timer cues',()=>{
+test('suspend, skip, hidden, disconnect stay quiet, manual end uses 18',()=>{
   const r=room();
   timer(r.d,'start',work(1),0,{visible:false});
   timer(r.d,'suspend',work(1,true),500);
@@ -290,7 +257,7 @@ test('suspend, skip, hidden, disconnect and end do not produce stale timer cues'
   timer(r.d,'sync',work(4),65000);
   timer(r.d,'end',undefined,90000);
   r.step('typing-to-idle',1,90000);
-  assert.deepEqual(r.log,[]);
+  assert.deepEqual(r.log,['18A']);
 });
 
 test('parallel and queued tasks speak only once per batch, start and result intervals are independent',()=>{
@@ -365,6 +332,8 @@ test('the audio clock controls lead-in cancellation and actual end even with zer
   assert.equal(d.offer('focus-start',1),false);
   assert.ok(node.at>context.currentTime);
   d.step({now:20,focusing:true,visible:true},{action:'typing',frame:1},{});
+  assert.equal(node.stopped,false);
+  d.step({now:30,visible:false},{action:'typing',frame:1},{});
   assert.equal(node.stopped,true);
   assert.deepEqual(history,{});
   node.stopped=false;
@@ -377,4 +346,18 @@ test('the audio clock controls lead-in cancellation and actual end even with zer
   player.stop();
   assert.equal(layer.active,false);
   assert.ok(history['touch-head']!.end<=Date.now());
+});
+
+test('a silent gesture cannot block pause, partial groups do not celebrate',()=>{
+  const r=room();
+  timer(r.d,'sync',work(4),0);
+  r.step('chin-rest',1,0);
+  timer(r.d,'pause',work(4,true),100);
+  r.step('chin-rest',4,110);
+  timer(r.d,'resume',work(4),200);
+  r.step('typing',1,3000);
+  assert.deepEqual(r.log,['23A']);
+  r.d.timer({state:{settings:{rounds:4,sound:true}},action:'tick',transitioned:true,completed:false},5000,true);
+  r.step('typing',1,5001);
+  assert.deepEqual(r.log,['23A','18A']);
 });

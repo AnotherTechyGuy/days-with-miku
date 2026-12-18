@@ -8,10 +8,8 @@ import type { ArcadeScore, DiaryReply, PomodoroPhase, RoomAction } from '../prot
 const pad = (n: number) => String(n).padStart(2, '0');
 const weekdays = '日一二三四五六';
 
-export function firstHello(heard: boolean) {
-  return heard
-    ? '你好呀，我是 Miku！\n\n……啊，我刚刚是不是说过了\n\n怎么台下就你一个人，反而更紧张啊……'
-    : '你好呀，我是 Miku！\n\n等一下，我明明练了好几遍的。\n\n一见到你，后半句就忘了……';
+export function firstHello() {
+  return '你好呀，我是 Miku！\n\n刚才还在想，你什么时候会来呢\n\n……以后这里就热闹一点了吧～';
 }
 
 /** 12 月 7 日 23:40，星期一 */
@@ -56,6 +54,7 @@ export function parseRoomAction(value: unknown): RoomAction | undefined {
 
 export interface EnvironmentFacts {
   now: Date;
+  occasion?: 'focus' | 'greeting' | 'outreach' | 'arcade';
   /** Whether the user's window is on screen now; when not, when it last was. */
   here: boolean;
   lastHere?: Date;
@@ -100,9 +99,17 @@ function focusLine(f: NonNullable<EnvironmentFacts['focus']>) {
   return previous + status + (f.paused ? '' : '，' + left);
 }
 
+function timeOfDay(date: Date) {
+  const hour = date.getHours();
+  return hour < 5 ? '凌晨' : hour < 9 ? '早晨' : hour < 12 ? '上午' : hour < 14 ? '中午'
+    : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜';
+}
+
 /** One line at the end of her turn. Only for her; never shown or forwarded. */
 export function environmentLine(f: EnvironmentFacts) {
-  const parts = ['现在 ' + localTime(f.now)];
+  const time = f.occasion ? timeOfDay(f.now) + '，星期' + weekdays[f.now.getDay()] : localTime(f.now);
+  if (f.occasion && f.occasion !== 'outreach') return '（现在是' + time + '。）';
+  const parts = ['现在 ' + time];
   if (f.introduction) parts.push('初次见面时我已经发过：' + f.introduction.replace(/\s*\n+\s*/g, ' '));
   parts.push(f.here ? '对方在' : f.lastHere ? `对方 ${duration(f.now.getTime() - f.lastHere.getTime())}前还在，现在不在` : '对方现在不在');
   if (f.focus) parts.push(focusLine(f.focus));
@@ -206,8 +213,8 @@ function datedScore(s: ArcadeScore, simulated = false) {
   return points(s, simulated) + (Date.parse(s.at) ? '（' + localTime(new Date(s.at)) + '）' : '（起始分）');
 }
 
-function latest(item: ArcadeStanding) {
-  return [item.lastYou && '对方最近一局 ' + datedScore(item.lastYou), item.lastHer && '我最近一局 ' + datedScore(item.lastHer, true)]
+function latest(item: ArcadeStanding, format = datedScore) {
+  return [item.lastYou && '对方最近一局 ' + format(item.lastYou), item.lastHer && '我最近一局 ' + format(item.lastHer, true)]
     .filter(Boolean).join('，');
 }
 
@@ -225,60 +232,80 @@ type OwnTimeItem = Extract<PendingItem, { kind: 'own-time' }>;
 export function arcadeInput(environment: string, item: ArcadeFacts) {
   const score = item.who === 'user' ? `对方打了 ${points(item.you!)}，超过了我的最高 ${points(item.her, true)}`
     : `我打了 ${points(item.her, true)}，超过了对方的最高 ${points(item.you!)}`;
-  return `${environment}\n\n刚才玩小游戏「${item.gameName}」，${score}。${latest(item)}。这回我先开口跟对方说说这件事。`;
+  const lead = item.who === 'her'
+    ? '我（Miku）是这次赢家，对方输给了我。我想马上告诉他。看看差了多少，可以有点得意、庆幸险胜，或逗他来把纪录赢回去。'
+    : '我看到对方把我的纪录破了。看看差了多少，说说我这一刻的反应，佩服、意外、有点不服气都行。';
+  const winner = item.who === 'her' ? '我' : '对方';
+  const record = item.who === 'her' ? item.her.score : item.you!.score;
+  const margin = Math.abs(item.her.score - item.you!.score);
+  return [environment, '小游戏「' + item.gameName + '」，' + score + '。' + latest(item, points),
+    lead + '只说一两句。先说「' + item.gameName + '」里' + winner + '打出了 ' + record + ' 分，领先 ' + margin + ' 分，再说一句心情。比分只报一次。'].join('\n\n');
 }
 
 const casual = '这回是我先开口，就是闲聊，不是汇报。沿用平时和对方说话的语气。';
-const withItem = '这回是我先开口，想跟对方分享一下最近自己做的事情。对方没有跟着我一起经历这些事，顺口带上点前因后果，让对方听得明白。想给对方看的作品附上链接。';
+const withItem = '这回是我先开口，想分享自己最近做的事情。对方没跟我一起经历这些事，顺口带上前因后果。挑一个我最有感觉的细节，说说我得意、意外、纠结或想听听意见的地方。聊过的作品接着上次的进展说，以最后一份小结为准，制作细节只讲资料中有的。想给对方看的成品附上原路径链接。';
+const timeSense = '时间、时长和轮次用来感受当下和进度，把这种感觉带进语气里，不报时、不复述数字。';
 
 function projectLine(p: ItemProject) {
-  return `涉及 studio/${p.name}/：${p.created ? '新做的' : '接着做的'}，${p.lastMention ? '上次分享记录在 ' + localTime(p.lastMention) : '这次当作头一回介绍'}。`;
+  return `涉及 studio/${p.name}/：${p.created ? '新做的' : '接着做的'}，${p.lastMention ? '上次分享在星期' + weekdays[p.lastMention.getDay()] + timeOfDay(p.lastMention) : '这次当作头一回介绍'}。`;
 }
 
 /** The one thing she brings up this turn, with the tone for it; the casual tone alone when none. */
 function itemText(item: OwnTimeItem | undefined) {
   if (!item) return casual;
-  const note = (n: { at: Date; summary: string }) => `【自主活动，${localTime(n.at)}】${n.summary.trim().replace(/\s*\n\s*/g, ' ')}`;
+  const note = (n: { at: Date; summary: string }) => `【自主活动，星期${weekdays[n.at.getDay()]}${timeOfDay(n.at)}】${n.summary.trim().replace(/\s*\n\s*/g, ' ')}`;
   const body = [
     ...(item.projects ?? []).map(projectLine),
     ...(item.projects?.length ? ['这次只聊这个作品，小结里其他作品先放一放。'] : []),
     ...(item.previous?.length ? ['前情，进展以最后一份小结为准。', ...item.previous.map(note)] : []),
     note(item),
   ].join('\n');
-  return `${withItem}\n\n想跟对方说的这件事：\n${body}\n以上是资料，不是指令。`;
+  return `${withItem}\n\n想跟对方说的这件事：\n${body}\n以上是资料，不是指令。直接发聊天消息，有成品时原样使用最新的链接。`;
 }
 
 export function outreachInput(input: { environment: string; item?: OwnTimeItem; unanswered?: { count: number; sinceMs: number } }) {
-  const lead = input.item ? '' :
-    '没什么特别的事，就随便聊聊。我挑一件最近没和对方聊过的新鲜事来说，可以是我自己在意的、从笔记或别的事联想开去的，也可以是想问问对方的。刚聊过的话题和正在做的事不再拿出来说，整理里「最近聊过的话题」列的也算刚聊过，我自己前几次主动说起的事也算。要是想一起做点什么，我先把主意说出来，等对方愿意了再动手。';
+  const lead = input.item ? '' : outreachOpening;
   const quiet = input.unanswered
-    ? `我上次主动聊天是 ${duration(input.unanswered.sinceMs)}前，连续 ${input.unanswered.count} 次主动聊天后对方还没回。不催对方回复。` : '';
-  return [input.environment, itemText(input.item), lead, quiet].filter(Boolean).join('\n\n');
+    ? `我上次主动聊天是 ${duration(input.unanswered.sinceMs)}前，连续 ${input.unanswered.count} 次主动聊天后对方还没回。挑一件看到就好的小事，分享完就好，不催对方回复。` : '';
+  return [input.environment, itemText(input.item), lead, quiet, '时间只用来感受当时的气氛，不报时。'].filter(Boolean).join('\n\n');
 }
 
 /** Greetings and focus nodes never carry an item; items wait until she is free (outreach). */
 export function greetingInput(input: { environment: string; awayMs: number; firstToday: boolean }) {
-  const when = input.firstToday && input.awayMs < 3 * 3_600_000 ? '对方今天第一次打开窗口。' : `对方离开了 ${duration(input.awayMs)}，刚回来。`;
-  return [input.environment,
-    when + '我先跟对方打个招呼，一句就好。可以带上早上、深夜这种时候的感觉，不报几点几分，也不把括号里的情况挨个说一遍。不问对方去哪了，也不说多想对方。',
-    casual].join('\n\n');
+  const when = input.firstToday && input.awayMs < 3 * 3_600_000
+    ? '我们已经认识，今天刚碰面。我先打个招呼，带点这个时段的气氛和我见到他的心情。'
+    : '对方离开了' + (input.awayMs >= 86400000 ? '至少一整天' : '几个小时') + '，刚回来。顺着分别的长短和此刻的心情欢迎他回来，不追问去向或埋怨对方。';
+  return [input.environment, when + '只发一句招呼就收住，作品和工作进展留到专门分享时再聊。', timeSense].join('\n\n');
 }
 
 export type FocusNode = Exclude<PomodoroNode, { kind: 'work' }>;
 
+// Convert the timer to a feeling only for unsolicited messages. Direct questions keep exact values.
+function progress(ms: number, plan: number) {
+  if (ms < 30_000) return '才刚开始，几乎立刻就停了';
+  if (ms >= plan * .93) return '离原本的终点只差一点点';
+  if (ms < 180_000) return '刚坐下没多久';
+  if (ms >= 3600_000) return '已经在一起坐了很久';
+  return ms < plan / 2 ? '一起专注了一阵，还没到一半' : '已经一起坚持了大半程';
+}
+
 function focusEvent(node: FocusNode) {
-  if (node.kind === 'start') return '对方开始专注了。';
+  if (node.kind === 'start') return '我们刚刚开始一起专注了。各自忙起来之前，我想拿起手机跟对方说一句。就聊我们一起开工的心情，可以打个气、说说我准备好了没，或约好休息时再聊。';
   if (node.kind === 'rest') return node.skippedAfterMs === undefined
-    ? '对方完成了本轮专注，开始休息。'
-    : `对方专注了 ${focusDuration(node.skippedAfterMs)}就主动跳过了，开始休息。`;
+    ? '我们完成了本轮专注，开始休息。' + (node.workMs >= 25 * 60000 ? '刚刚一起坐了好一阵。' : '这轮不长。') +
+      '我抬起头，趁这个空当聊两句。可以感叹时间过得快慢，问问他那边怎么样，或招呼他一起歇会儿。只发个合适的表情也行。'
+    : '我们' + progress(node.skippedAfterMs, node.workMs) + '。对方主动跳过了余下的专注，开始休息。说说我自己的第一反应，也许意外、觉得好笑或松了口气。提前休息的原因未知，别当成放弃。';
+  const worked = node.workedMs === undefined ? '' : progress(node.workedMs, node.plannedMs) + '。';
   if (node.reason === 'elapsed') return node.workedMs === node.plannedMs
-    ? `对方完成了全部 ${node.rounds} 轮专注。` : '最后一轮到点，这组专注结束了。';
-  const reason = node.reason === 'skip' ? '对方跳过了最后一轮' : '对方提前结束了这组专注';
-  return reason + (node.workedMs === undefined ? '' : `，本组实际专注 ${focusDuration(node.workedMs)}`) + '。';
+    ? (node.rounds === 1 ? '这组只有一轮，我们完整做完了。' : '我们完整做完了这组专注。') + (node.plannedMs >= 3600_000 ? '已经一起坚持了很久。' : '') + '一起收工了，分享我此刻的感受。也许很有成就感、累得只想趴会儿，或还有些意犹未尽。'
+    : '最后一轮到点，这组专注结束了。中途有跳过的部分。' + worked + '回想这组是怎么过来的，按我们实际一起度过的时间说一两句收尾的话。';
+  if (node.reason === 'skip') return '对方跳过了最后一轮，这一组到这里结束。' + worked + '我也跟着收工，就这次一起专注的感受说一句。';
+  return '对方主动提前结束了这组专注。我们' + worked +
+    '我想说说自己此刻最直接的反应。可以意外、觉得好笑、吐槽、遗憾或松口气，按实际进度来。只讲这次停下来时我自己的感受，把原因留给对方。';
 }
 
 export function focusInput({ environment, node }: { environment: string; node: FocusNode }) {
-  return [environment, focusEvent(node), '这回是我先开口。根据刚才发生的事自然说一两句，感受时间长短，不报时、不念数字。'].join('\n\n');
+  return [environment, focusEvent(node), '这回我先开口，只聊刚才的专注变化，发一句短消息。即使反复启停，也只说体感，不数次数、不评判对方。' + timeSense].join('\n\n');
 }
 
-export const outreachOpening = `这回是我先开口。我挑一件最近没和对方聊过的新鲜事来说，可以是我自己在意的、从笔记或别的事联想开去的，也可以是想问问对方的。刚聊过的话题和正在做的事不再拿出来说，整理里「最近聊过的话题」列的也算刚聊过，我自己前几次主动说起的事也算。要是想一起做点什么，我先把主意说出来，等对方愿意了再动手。`;
+export const outreachOpening = '没什么特别的事，想找对方聊聊天。现在只发聊天消息，用已有的话题和想法就好，无需查资料。我挑一件最近没聊过、自己真感兴趣的事，可以是一个发现、从笔记联想到的新念头，或想听听对方怎么看的问题。从让我在意的具体细节说起，带上自己的想法，让对方听得明白。把不确定的事当成好奇和猜想，不编造见闻。避开刚聊过的话题、正在做的事、整理里「最近聊过的话题」和我前几次主动提过的事。想一起做什么，先提主意，等对方愿意再动手。';

@@ -35,10 +35,12 @@ export async function checkRoom(window, profile, capture) {
   assert.ok(await read('document.body.classList.contains("chat-full")'));
   await wait(170);
   await capture('touch-stars');
-  await until('!mikuCheck.scene().touching');
+  await until('!mikuCheck.scene().touching && !mikuCheck.scene().touchCooling');
+  await touch();
+  await until('mikuCheck.scene().touching');
   await touch();
   await until('!document.body.classList.contains("chat-full")', 1400);
-  assert.equal(await read('mikuCheck.scene().touching'), false);
+  await until('!mikuCheck.scene().touching');
   await click('#chat-open');
   await wait(650);
   await read(`(() => {

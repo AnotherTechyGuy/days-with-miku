@@ -30,7 +30,7 @@ for obj in (rig.parent, rig, gaze):
     scene.collection.objects.link(obj)
 rest = {obj: obj.matrix_basis.copy() for obj in (rig, gaze)}
 camera_basis = Quaternion((1, 0, 0), -pi / 2)
-for key in ("typing", "seated-idle", "startup-greeting", "seated-greeting", "headphone-listen", "chin-rest", "recline-and-yawn",
+for key in ("typing", "idle-to-typing", "seated-idle", "startup-greeting", "seated-greeting", "headphone-listen", "chin-rest", "recline-and-yawn",
             "handheld-pickup", "handheld-play", "handheld-dock", "sleep-breathing"):
     if key == "typing":
         action = typing
@@ -51,7 +51,7 @@ for key in ("typing", "seated-idle", "startup-greeting", "seated-greeting", "hea
     end = int(action.frame_range.y)
     frames = range(1, end + 1) if key.startswith("handheld-") else sorted({1, 2, 7, 16, (end + 1) // 2, end - 1, end})
     samples = probes
-    if key in ("startup-greeting", "seated-greeting"):
+    if key in ("startup-greeting", "seated-greeting", "idle-to-typing"):
         frames = range(1, end + 1)
         samples = (*probes, "頭", "左目D", "右目D")
     rows = result["bones"][key] = {}

@@ -69,6 +69,7 @@ export function touchLayer(model, clips) {
   const offset = new T.Vector3(), next = new T.Vector3();
   const wrist = new T.Vector3(), delta = new T.Quaternion(), to = new T.Quaternion(), unit = new T.Quaternion();
   const eyes = ['まばたき','まば左','ウィンク','ウィンク2','じと目','見開き'].map(name => keys?.[name]);
+  let cooling = 0;
   let current, applied, at = 0, fadeStart, fadeFrames, strength;
   function restore() {
     if (!applied) return;
@@ -126,8 +127,9 @@ export function touchLayer(model, clips) {
   return {
     restore, sample,
     get active() { return !!current; },
+    get cooling() { return cooling > 1e-7; },
     play(loop, amount=1) {
-      if (current || !clipsByLoop.has(loop)) return false;
+      if (current || cooling > 1e-7 || !clipsByLoop.has(loop)) return false;
       current = clipsByLoop.get(loop);
       at = 0; fadeStart = Infinity; strength = amount;
       // The waving hand travels roughly 30 cm back to the grip. Give it
@@ -137,9 +139,13 @@ export function touchLayer(model, clips) {
     },
     fade() { if (current && fadeStart===Infinity) fadeStart = at; },
     advance(frames) {
-      if (!current) return;
+      if (!current) { cooling = Math.max(0, cooling - frames); return; }
       at += frames;
-      if (at >= Math.min(current.end, fadeStart+fadeFrames) - 1e-7) current = null;
+      const end = Math.min(current.end, fadeStart + fadeFrames);
+      if (at >= end - 1e-7) {
+        current = null;
+        cooling = Math.max(0, 3 - (at - end)); // 100 ms at 30 fps, including fractional overshoot
+      }
     },
   };
 }

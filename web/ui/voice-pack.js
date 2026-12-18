@@ -1,6 +1,6 @@
 // C85-E1 player. The director owns eligibility, repetition and choice.
 // Preparing a take never schedules audio or changes the performer's action.
-export async function createVoicePack(stage, output) {
+export async function createVoicePack(stage, output, duckVoice) {
   const context = output.context;
   const url = new URL('../../scene/voice/manifest.json', import.meta.url);
   async function resource(path) {
@@ -56,11 +56,12 @@ export async function createVoicePack(stage, output) {
       })) return false;
       node.onended = () => {
         node.disconnect();
-        if (source === node) { heard?.(); finish?.(); source = undefined; }
+        if (source === node) { heard?.(); finish?.(); duckVoice?.(false); source = undefined; }
         // Keep sampling the expression tail until the final neutral frame.
       };
       node.connect(output);
       node.start(audioStart);
+      duckVoice?.(true);
       source = node;
       scheduledAt = audioStart;
       heard = () => {
@@ -86,6 +87,7 @@ export async function createVoicePack(stage, output) {
     heard?.();
     heard = undefined;
     finish?.();
+    if (source) duckVoice?.(false);
     source?.stop();
     source = undefined;
     layer.stop();

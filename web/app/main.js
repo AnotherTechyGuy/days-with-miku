@@ -58,7 +58,7 @@ async function start() {
     const previous = fresh && event.run && store.state.runs.get(event.run.id)?.status;
     const incoming = store.apply(event);
     if (fresh && voices) {
-      voices.work(event, previous, store.state, Date.now(), canSpeak() && !activityFocus.active());
+      voices.work(event, previous, store.state, Date.now(), canSpeak());
     }
     if (incoming?.source === 'review' && stage) direct(incoming);
     if (event.type === 'snapshot') resolve();
@@ -285,7 +285,7 @@ async function start() {
     if (mode !== crtMode) { crtMode = mode; crt.update({ mode }); }
     chat.setHidden(camera.target === 'crt');
     if (camera.target === shot) return;
-    if (camera.target === 'crt' || shot === 'crt') sounds.play(camera.target === 'crt' ? 'open' : 'close');
+    if (camera.target === 'crt' || shot === 'crt') sounds.play(camera.target === 'crt' ? 'crt' : 'close');
     shot = camera.target;
     document.body.dataset.shot = shot;
     pointer?.clear();
@@ -359,13 +359,14 @@ async function start() {
 
   // ---- director: product facts → performer and camera ----
   const director = new Director({ startupVoice, onTouch(action, now) {
-    if (voices && canSpeak() && !activityFocus.active()) voices.touch(action, now);
+    sounds.play('touch');
+    if (voices && canSpeak()) voices.touch(action, now);
   } });
   function canSpeak() {
     return !paused && visibility.mode === 'visible' && sounds.canSpeak();
   }
   async function prepareVoices(room) {
-    const pack = await createVoicePack(room, sounds.voiceOutput);
+    const pack = await createVoicePack(room, sounds.voiceOutput, sounds.duckVoice);
     if (room !== stage) return;
     const key = 'miku-voice-history-v1';
     let history = {};
@@ -413,7 +414,7 @@ async function start() {
     if (!paused && out.herPlay) reportHerPlay();
     if (paused || background) return;
     reportAction(currentAction());
-    if (out.voice && !facts.focusing && sounds.play(out.voice,
+    if (out.voice && (!voices || voices.free(now)) && sounds.play(out.voice,
       end => voices?.remember('daily-intro', out.voice, now, end))) heard = out.voice === 'startup';
     voices?.step({ now, hour:facts.hour, focusing:facts.focusing, introduction:startupVoice === 'startup',
       opening:document.body.classList.contains('opening'), visible:canSpeak(),
@@ -520,6 +521,7 @@ async function start() {
     music: music.state,
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
     audioGain: () => sounds.output.gain.value,
+    musicGain: () => sounds.musicOutput.gain.value,
     frames: () => stage?.renderer.info.render.frame,
     ...(desktop.sceneCheck && {
       stage: () => stage,
