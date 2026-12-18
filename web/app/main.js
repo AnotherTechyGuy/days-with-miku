@@ -461,6 +461,7 @@ async function start() {
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
     audioGain: () => sounds.output.gain.value,
     frames: () => stage?.renderer.info.render.frame,
+    stage: () => stage,
     syncLighting: () => stage.syncLighting(),
     textures: () => stage.renderer.info.memory.textures,
   };

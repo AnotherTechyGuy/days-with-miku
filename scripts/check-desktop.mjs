@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { app, dialog, Tray } from 'electron';
+import { app, dialog, nativeImage, Tray } from 'electron';
 import { request } from '../dist/client.js';
 import { checkDiary } from './check-desktop-diary.mjs';
 import { checkPomodoroFlow } from './check-desktop-pomodoro.mjs';
@@ -28,8 +28,10 @@ if (process.argv.includes('--exit')) {
   };
 }
 const profile = mkdtempSync(join(tmpdir(), 'miku-desktop-check-'));
+const perf = process.argv.includes('--perf');
+const launched = performance.now();
 app.setPath('userData', profile);
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+if (!perf) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 // Other windows on the desktop must not hide the check window from the page's visibility.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 process.env.MIKU_HOME = join(profile, 'state');
@@ -44,7 +46,7 @@ function removeAfterExit(dir) {
 
 const deadline = Date.now() + 90000;
 let stage = 'startup';
-const timeout = setTimeout(() => { console.error('Desktop check timed out during ' + stage); app.exit(1); }, process.argv.includes('--companion') ? 900000 : 300000);
+const timeout = setTimeout(() => { console.error('Desktop check timed out during ' + stage); app.exit(1); }, perf || process.argv.includes('--companion') ? 900000 : 300000);
 const methods = process.argv.includes('--methods') && await import('./check-desktop-methods.mjs');
 if (methods) await methods.prepareMethods(process.env.MIKU_HOME);
 const settings = process.argv.includes('--settings');
@@ -53,12 +55,31 @@ const settingsMusic = settings ? await prepareSettingsMusic(profile) : undefined
 app.once('browser-window-created', async (_event, window) => {
   let code = 1;
   try {
+    const capturePolicy = perf && process.argv.find(arg=>arg.startsWith('--capture='))?.split('=')[1];
+    if (capturePolicy) {
+      const page = window.webContents, capture = page.capturePage.bind(page), send = page.send.bind(page);
+      let mode, last = -Infinity;
+      page.send = (channel,...args) => {
+        if (channel === 'room:visibility') { mode = args[0].mode; last = -Infinity; }
+        return send(channel,...args);
+      };
+      page.capturePage = (rect, options) => {
+        if (mode === 'background' && rect?.width === 1 && rect?.height === 1 && options?.stayHidden) {
+          const now = performance.now();
+          const interval = capturePolicy === '10hz' ? 100 : Infinity;
+          if (capturePolicy === 'none' || now-last < interval) return Promise.resolve(nativeImage.createEmpty());
+          last = now;
+        }
+        return capture(rect,options);
+      };
+    }
     await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
     const page = window.webContents;
     while (!await page.executeJavaScript("document.querySelector('#loading').hidden && !!document.querySelector('[data-open=tasks]')")) {
       if (Date.now() > deadline) throw Error('Room or task controls did not load');
       await wait(200);
     }
+    const roomLoadedMs = performance.now() - launched;
     const shots = process.env.MIKU_CHECK_SHOTS;
     if (shots) mkdirSync(shots,{recursive:true});
     const capture = async name => {
@@ -108,7 +129,11 @@ app.once('browser-window-created', async (_event, window) => {
       await wait(100);
     }
     if (welcome) await page.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
-    if (methods) {
+    if (perf) {
+      stage = '本地场景性能';
+      const { checkScenePerformance } = await import('./check-scene-performance.mjs');
+      await checkScenePerformance(window, {roomLoadedMs, interactiveMs: performance.now()-launched});
+    } else if (methods) {
       stage = '做法去重、正文、配套文件、归档和恢复';
       await methods.checkMethods(window, capture);
     } else if (process.argv.includes('--room')) {
