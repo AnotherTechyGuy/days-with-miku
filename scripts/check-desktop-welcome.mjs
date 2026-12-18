@@ -343,6 +343,40 @@ export async function checkWelcome(window, capture) {
     return {actions,blocked,warning,append:saved?.appendModels,testModel:saved?.testModel};
   })()`);
   assert.deepEqual(lifecycle,{actions:['own-flow'],blocked:false,warning:'',append:true,testModel:'model'});
+  // Switching between account-only and API key credentials must also change what the editor offers.
+  const access = await read(`(async () => {
+    const {connectionForm} = await import('./ui/connections.js');
+    const dialog = document.getElementById('connection'), pg = dialog.querySelector('.pg');
+    const ctrl = new AbortController(), pick = selector => pg.querySelector(selector);
+    const provider = {id:'openrouter',name:'OpenRouter',methods:['api_key','oauth'],canAddModel:true,
+      canDiscover:true,models:[{id:'model'}],overrides:[]};
+    const models = {refresh:async()=>{},get:()=>({companion:{},worker:{},groups:[]})};
+    const api = async path => {
+      if (path === '/desktop-providers') return {supportsModelDirectory:true,native:[{...provider}]};
+      if (path === '/auth/login') return {flowId:'test'};
+      if (path === '/auth') {
+        provider.sharedAuth='oauth';
+        return {flowId:'test',status:'done',messages:[]};
+      }
+      throw Error(path);
+    };
+    dialog.showModal();
+    try {
+      await connectionForm(pg,{dialog,models,api,signal:ctrl.signal});
+      pick('[data-native]').click();
+      const input = pick('[data-model]'), key = pick('[data-secret]');
+      input.value='custom-model'; input.dispatchEvent(new Event('input'));
+      const state = () => [pick('[data-add-model]').hidden,pick('[data-directory-fetch]').hidden];
+      const before=state();
+      await pick('[data-oauth]').onclick();
+      const account=state();
+      key.value='fixture'; key.dispatchEvent(new Event('input',{bubbles:true}));
+      const keyed=state();
+      key.value=''; key.dispatchEvent(new Event('input',{bubbles:true}));
+      return [before,account,keyed,state()];
+    } finally { ctrl.abort(); dialog.close(); pg.replaceChildren(); }
+  })()`);
+  assert.deepEqual(access,[[false,false],[true,true],[false,false],[true,true]]);
   await click('#connect');
   const chooser = 'document.querySelector("#connection[open] .provider-chooser")';
   await until('!!' + chooser);

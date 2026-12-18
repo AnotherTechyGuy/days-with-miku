@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { loadConfig, type AppConfig } from '../src/config.js';
-import { bookPath, connectionKey, discoverDraft, readBook, recordModelTest, saveConnection } from '../src/model-connections.js';
+import { desktopProviders, savePresetKey, bookPath, connectionKey, discoverDraft, readBook, recordModelTest, saveConnection } from '../src/model-connections.js';
 import { ConnectionChecks } from '../src/connection-checks.js';
 import { PiFactory, type ExecutionFactory } from '../src/harness/index.js';
 import { registerConnections } from '../src/harness/models.js';
@@ -37,6 +37,102 @@ test('context and output limits parse one decimal K/M representation', () => {
     assert.equal(modelLimit(input), value);
   }
   for (const input of ['1.2345K', '0', '-1', '1.2', '1Gi', '1e3', '9007199254740992']) assert.throws(() => modelLimit(input));
+});
+
+test('account login passes a persistent installation UUID, hides callback notices and rejects Anthropic OAuth', async t => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state'));
+  const messages: string[] = [], ids: string[] = [];
+  const ui = {signal:new AbortController().signal, ask:async ()=>'browser', notify:(line:string)=>messages.push(line)};
+  t.mock.method(ModelRuntime.prototype, 'login', async (...args:Parameters<ModelRuntime['login']>) => {
+    ids.push(args[3]?.getDeviceId?.() ?? '');
+    args[2].notify({type:'progress',message:'Listening for OAuth callback on http://127.0.0.1:5000'});
+    args[2].notify({type:'auth_url',url:'https://example.com/login'});
+  });
+  try {
+    for (let i=0;i<2;i++) {
+      const factory = new PiFactory(config);
+      try {
+        const methods = (await factory.getLoginProviders()).find(p=>p.id==='anthropic')!.methods;
+        assert.deepEqual(methods,['api_key']);
+        assert.deepEqual((await desktopProviders(config,factory)).native.find(p=>p.id==='anthropic')!.methods,methods);
+        await assert.rejects(factory.login('anthropic','oauth',ui),/API Key/);
+        await factory.login('openai','oauth',ui);
+      } finally { await factory.close(); }
+    }
+    assert.match(ids[0]!,/^[a-f0-9-]{36}$/);
+    assert.deepEqual(ids,[ids[0],ids[0]]);
+    assert.equal(messages.length,2);
+    assert.ok(messages.every(m=>m.includes('https://example.com/login') && !m.includes('127.0.0.1')));
+  } finally { tmp.cleanup(); }
+});
+
+test('cloud routes keep keys and identifiers local to each draft, survive restart and reject unsafe changes', async t => {
+  const tmp = temporary(), config = loadConfig(tmp.dir('state'));
+  let factory = new PiFactory(config);
+  const account = 'a'.repeat(32), second = 'b'.repeat(32);
+  const routes = [
+    {provider:'azure', cloud:{resource:'demo-office'}, host:'demo-office.openai.azure.com', prefix:'/openai/v1/'},
+    {provider:'cloudflare-ai-gateway', cloud:{account,gateway:'my-test'}, host:'gateway.ai.cloudflare.com', prefix:'/v1/'+account+'/my-test/'},
+    {provider:'cloudflare-workers-ai', cloud:{account:second}, host:'api.cloudflare.com', prefix:'/client/v4/accounts/'+second+'/'},
+  ];
+  let last: Request | undefined;
+  t.mock.method(globalThis,'fetch',async (url:Parameters<typeof fetch>[0], init?: RequestInit) => {
+    last=new Request(url,init);
+    return Response.json({error:{message:'invalid_api_key'}},{status:401});
+  });
+  try {
+    const presets = await factory.getModelPresets();
+    for (const {provider,cloud} of routes) {
+      const id = presets.find(p=>p.id===provider)!.models[0]!.id;
+      const data = {provider,models:[id],cloud};
+      await assert.rejects(savePresetKey(config,factory,data),/API Key/);
+      await savePresetKey(config,factory,{...data,apiKey:'fixture-'+provider});
+    }
+    await factory.close();
+    factory=new PiFactory(config);
+    const snapshot=readFileSync(bookPath(config.dataDir),'utf8');
+    assert.doesNotMatch(snapshot,/fixture-/);
+    const providers=await desktopProviders(config,factory);
+    for (const {provider,cloud,host,prefix} of routes) {
+      const p=providers.native.find(p=>p.id===provider)!;
+      assert.deepEqual(p.cloud,cloud);
+      const id=p.models[0]!.id;
+      assert.ok((await factory.getModels()).models.some(m=>m.provider===provider && m.id===id));
+      await assert.rejects(factory.testModel({provider,id}),/401|invalid_api_key/);
+      assert.equal(new URL(last!.url).hostname,host);
+      assert.ok(new URL(last!.url).pathname.startsWith(prefix));
+      assert.ok([...last!.headers.values()].some(v=>v.includes('fixture-'+provider)));
+      const change=provider==='azure'?{resource:'new-site'}:{...cloud,account:'c'.repeat(32)};
+      await assert.rejects(savePresetKey(config,factory,{provider,cloud:change,models:[id]}),/重新填写/);
+      await assert.rejects(savePresetKey(config,factory,{provider,cloud:change,apiKey:'fixture-replace',models:[id],testModel:id}),/401/);
+      assert.ok(last!.url.includes(provider==='azure'?'new-site':'c'.repeat(32)));
+      assert.ok([...last!.headers.values()].some(v=>v.includes('fixture-replace')));
+      assert.equal(readFileSync(bookPath(config.dataDir),'utf8'),snapshot);
+    }
+    await assert.rejects(savePresetKey(config,factory,{provider:'azure',cloud:{resource:'example.com/'},apiKey:'new'}),/资源名称/);
+    await assert.rejects(savePresetKey(config,factory,{provider:'cloudflare-ai-gateway',cloud:{account,gateway:'../x'},apiKey:'new'}),/网关/);
+    await assert.rejects(savePresetKey(config,factory,{provider:'deepseek',apiKey:'',models:['example']}),/API Key/);
+  } finally {await factory.close();tmp.cleanup();}
+});
+
+test('Google native and mixed catalogs reach the Google adapter during checked save', async t => {
+  const tmp=temporary(), config=loadConfig(tmp.dir('state')), factory=new PiFactory(config);
+  const urls: string[]=[];
+  t.mock.method(globalThis,'fetch',async (url:Parameters<typeof fetch>[0], init?:RequestInit)=>{
+    urls.push(new Request(url,init).url);
+    const data={candidates:[{content:{role:'model',parts:[{text:'ok'}]},finishReason:'STOP',index:0}],usageMetadata:{promptTokenCount:1,candidatesTokenCount:1,totalTokenCount:2}};
+    return new Response('data: '+JSON.stringify(data)+'\n\n',{headers:{'content-type':'text/event-stream'}});
+  });
+  try {
+    const presets=await factory.getModelPresets();
+    for (const provider of ['google','google-vertex','opencode','opencode-go']) {
+      const id=presets.find(p=>p.id===provider)!.models.find(m=>m.id.startsWith('gemini-'))!.id;
+      await savePresetKey(config,factory,{provider,apiKey:'google-test-fixture',models:[id],testModel:id});
+      assert.equal(readBook(config).presets?.[provider]?.tested,id);
+    }
+    assert.equal(urls.length,4);
+    assert.ok(urls.every(url=>url.includes(':streamGenerateContent')));
+  } finally {await factory.close();tmp.cleanup();}
 });
 
 test('network errors distinguish DNS, refused sockets, TLS and missing addresses', async t => {

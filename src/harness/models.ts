@@ -1,6 +1,8 @@
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ModelConfig, AppConfig } from '../config.js';
-import { readBook, connectionKey } from '../model-connections.js';
+import type { CredentialStore, ApiKeyCredential } from '@earendil-works/pi-ai';
+import { piCredentials } from './native.js';
+import { readBook, connectionKey, cloudEnvironment } from '../model-connections.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ModelPreset } from './index.js';
 import type { ModelOverride } from '../protocol.js';
@@ -73,12 +75,38 @@ export function configureModel(runtime: ModelRuntime, config: ModelConfig): void
     models: [...runtime.getAllModels(config.provider).filter(m => m.id !== model.id), model] });
 }
 
+// Pi's runtime key shortcut drops credential.env. Keep cloud IDs next to the key
+// for this runtime only, including a draft being tested before it is saved.
+export async function cloudCredentials(path: string, config: AppConfig, book: ReturnType<typeof readBook>,
+  candidate?: { provider: string; key: string }): Promise<CredentialStore | undefined> {
+  const keys = new Map<string, ApiKeyCredential>();
+  for (const [id, preset] of Object.entries(book.presets ?? {})) {
+    const env = cloudEnvironment(id, preset.cloud);
+    if (!env) continue;
+    const key = candidate?.provider === id ? candidate.key : connectionKey(config, book, id);
+    if (key) keys.set(id, { type: 'api_key', key, env });
+  }
+  if (!keys.size) return;
+  const store = await piCredentials(path);
+  return {
+    async read(id, options) {
+      options?.signal?.throwIfAborted();
+      return keys.get(id) ?? store.read(id, options);
+    },
+    async list(options) {
+      const saved = (await store.list(options)).filter(entry => !keys.has(entry.providerId));
+      return [...saved, ...[...keys.keys()].map(providerId => ({ providerId, type: 'api_key' as const }))];
+    },
+    modify: store.modify.bind(store), delete: store.delete.bind(store),
+  };
+}
+
 export async function registerConnections(runtime: ModelRuntime, config: AppConfig, book = readBook(config)) {
   const relays = new Set(book.connections.map(c => c.id));
   const byId = indexModels(runtime, relays);
   const catalogModel = (api: string, id: string) => byId.get(id)?.find(model => model.api === api);
   for (const id of Object.keys(book.credentials)) {
-    if (relays.has(id) || !runtime.getProvider(id)) continue;
+    if (relays.has(id) || book.presets?.[id]?.cloud || !runtime.getProvider(id)) continue;
     const key = connectionKey(config, book, id);
     if (key) await runtime.setRuntimeApiKey(id, key);
   }

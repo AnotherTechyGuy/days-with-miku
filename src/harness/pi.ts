@@ -11,10 +11,10 @@ import { PersonalNotes } from '../companion/index.js';
 import type { AppConfig } from '../config.js';
 import { readApiKey, redactError } from '../config.js';
 import type { ChatEntry, ExecutionFactory, ExecutionSession, InteractionAnswer, ModelCatalog, ModelSelection, SessionDetails, EvidenceRange, ModelPreset, ModelUsage } from './index.js';
-import { listStoredModelCredentials, piNative, webAccessExtension, webAccessId } from './native.js';
+import { piCredentials, piNative, webAccessExtension, webAccessId } from './native.js';
 import { configurePiDirectory } from './resources.js';
-import { configureModel, presetDirectory, registerConnections } from './models.js';
-import { bookPath, connectionKey, modelRemoved, readBook, requireActiveModel, type ConnectionCandidate } from '../model-connections.js';
+import { cloudCredentials, configureModel, presetDirectory, registerConnections } from './models.js';
+import { cloudEnvironment, bookPath, connectionKey, modelRemoved, readBook, requireActiveModel, type ConnectionCandidate } from '../model-connections.js';
 import { getSupportedThinkingLevels, clampThinkingLevel, type AssistantMessage, type ModelThinkingLevel, type Usage } from '@earendil-works/pi-ai';
 import { stepsFromMessages, toolDetail } from './steps.js';
 import { readSession } from './history.js';
@@ -282,7 +282,7 @@ export class PiSessionFactory implements ExecutionFactory {
     return this.runtime;
   }
 
-  private async createRuntime(book = readBook(this.config)): Promise<ModelRuntime> {
+  private async createRuntime(book = readBook(this.config), candidate?: { provider: string; key: string }): Promise<ModelRuntime> {
     const { config, apiKey: key } = this;
     const dir = resolve(config.dataDir, 'pi');
     mkdirSync(dir, { recursive: true });
@@ -290,18 +290,19 @@ export class PiSessionFactory implements ExecutionFactory {
     const native = await piNative();
     native.http.applyHttpProxySettings(settings.getGlobalSettings().httpProxy);
     native.http.configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
+    const authPath = resolve(dir, 'auth.json');
     const runtime = await ModelRuntime.create({
-      authPath: resolve(dir, 'auth.json'), modelsPath: resolve(dir, 'models.json'),
+      authPath, credentials: await cloudCredentials(authPath, config, book, candidate), modelsPath: resolve(dir, 'models.json'),
       modelsStorePath: existsSync(resolve(dir, 'model-catalog.json')) ? resolve(dir, 'model-catalog.json') : undefined,
     });
     configureModel(runtime, config.model);
-    if (key && (!config.model.baseUrl || runtime.getModel(config.model.provider, config.model.model))) {
+    if (key && !book.presets?.[config.model.provider]?.cloud && (!config.model.baseUrl || runtime.getModel(config.model.provider, config.model.model))) {
       await runtime.setRuntimeApiKey(config.model.provider, key);
     }
     const relays = new Set(book.connections.map(c => c.id));
     this.presets.set(runtime, runtime.getProviders().filter(provider => !relays.has(provider.id))
       .map(provider => ({ id: provider.id, name: provider.name,
-        methods: [...(provider.auth.oauth ? ['oauth' as const] : []), ...(provider.auth.apiKey ? ['api_key' as const] : [])],
+        methods: [...(provider.auth.oauth && provider.id !== 'anthropic' ? ['oauth' as const] : []), ...(provider.auth.apiKey ? ['api_key' as const] : [])],
         models: runtime.getModels(provider.id).map(({ id, name, contextWindow, maxTokens }) => ({ id, name, contextWindow, maxTokens })),
         directory: presetDirectory(runtime, provider.id),
         nonChat: runtime.getAllModels(provider.id).filter(model => !('reasoning' in model) && !runtime.getModel(provider.id, model.id)).map(model => model.id),
@@ -333,8 +334,9 @@ export class PiSessionFactory implements ExecutionFactory {
 
   async testModel(selection: ModelSelection, candidate?: ConnectionCandidate) {
     // Candidate credentials live only on this request's private Pi runtime.
-    const runtime = candidate ? await this.createRuntime(candidate.book) : await this.getRuntime();
-    if (candidate?.apiKey) await runtime.setRuntimeApiKey(selection.provider, candidate.apiKey);
+    const draftKey = candidate?.apiKey ? { provider:selection.provider, key:candidate.apiKey } : undefined;
+    const runtime = candidate ? await this.createRuntime(candidate.book, draftKey) : await this.getRuntime();
+    if (draftKey && !candidate?.book.presets?.[selection.provider]?.cloud) await runtime.setRuntimeApiKey(selection.provider, draftKey.key);
     const model = runtime.getModel(selection.provider, selection.id);
     if (!model) throw Error('模型不存在，请检查模型 ID 或重新选择模型');
     const signal = AbortSignal.timeout(30000);
@@ -348,7 +350,9 @@ export class PiSessionFactory implements ExecutionFactory {
       }
       const reply = await runtime.complete(model, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] },
         { maxTokens: Math.min(model.maxTokens, model.api === 'openai-responses' ? 16 : 8), maxRetries: 0, signal, onResponse: response => { httpStatus = response.status; },
-          fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) });
+          // Google's SDK rejects a custom fetch before dispatch. Keep redirect protection for other protocols.
+          fetch: model.api === 'google-generative-ai' || model.api === 'google-vertex' ? undefined
+            : (input, init) => fetch(input, { ...init, redirect: 'error' }) });
       this.recordResponse(reply);
       if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw Error(reply.errorMessage || '模型测试失败');
       if (!reply.content.length && !reply.usage.output) throw Error('服务没有返回模型输出，请检查接口协议和流式响应。');
@@ -364,7 +368,10 @@ export class PiSessionFactory implements ExecutionFactory {
     // Some OAuth providers choose their request address from the issued credential.
     if (runtime.isUsingOAuth(provider)) return;
     const model = runtime.getModel(provider, id);
-    if (model?.baseUrl) return { baseUrl: model.baseUrl, api: model.api };
+    if (!model) return;
+    const env = cloudEnvironment(provider, readBook(this.config).presets?.[provider]?.cloud);
+    if (provider === 'azure' && env) return { baseUrl: env.AZURE_OPENAI_BASE_URL!, api: model.api };
+    if (model.baseUrl) return { baseUrl: model.baseUrl.replace(/\{(CLOUDFLARE_\w+)\}/g, (token, key) => env?.[key] ?? token), api: model.api };
   }
 
   async presetDirectoryKey(provider: string) {
@@ -378,7 +385,7 @@ export class PiSessionFactory implements ExecutionFactory {
   /** Pi's own providers and their known models, for choosing a preset connection. */
   async getModelPresets() {
     const runtime = await this.getRuntime();
-    const stored = await listStoredModelCredentials(resolve(this.config.dataDir, 'pi', 'auth.json'));
+    const stored = await (await piCredentials(resolve(this.config.dataDir, 'pi', 'auth.json'))).list();
     const credentials = new Map(stored.map(({ providerId, type }) => [providerId, type]));
     const available = new Set(runtime.getAvailableSnapshot().map(m => m.provider));
     return (this.presets.get(runtime) ?? []).map((p): ModelPreset => {
@@ -391,23 +398,49 @@ export class PiSessionFactory implements ExecutionFactory {
 
   async getLoginProviders() {
     return (await this.getRuntime()).getProviders().map(provider => ({ id: provider.id, name: provider.name,
-      methods: [...(provider.auth.oauth ? ['oauth' as const] : []), ...(provider.auth.apiKey?.login ? ['api_key' as const] : [])] }));
+      methods: [...(provider.auth.oauth && provider.id !== 'anthropic' ? ['oauth' as const] : []), ...(provider.auth.apiKey?.login ? ['api_key' as const] : [])] }));
   }
 
   async login(provider: string, method: 'api_key' | 'oauth', ui: Parameters<NonNullable<ExecutionFactory['login']>>[2]) {
+    if (provider === 'anthropic' && method === 'oauth') throw Error('Anthropic 请使用 API Key 连接。');
     const runtime = await this.getRuntime();
-    await runtime.login(provider, method, { signal: ui.signal,
-      prompt: async prompt => {
-        const answer = await ui.ask({ kind: prompt.type === 'select' ? 'select' : 'input', title: prompt.message,
-          secret: prompt.type === 'secret', options: prompt.type === 'select' ? prompt.options.map(o => ({ value: o.id, label: o.label })) : undefined }, prompt.signal);
-        if (typeof answer !== 'string') throw new Error('登录已取消');
-        return answer;
-      },
-      notify: event => ui.notify(event.type === 'auth_url' ? `${event.instructions ?? '在浏览器打开链接完成登录'}\n${event.url}`
-        : event.type === 'device_code' ? `${event.verificationUri}\n验证码：${event.userCode}`
-        : event.message + (event.type === 'info' ? (event.links ?? []).map(link => `\n${link.url}`).join('') : '')),
-    });
-    await runtime.settleCredentialWrites();
+    const oauth = method === 'oauth';
+    const dir = this.config.dataDir;
+    const settings = oauth && provider === 'openai'
+      ? SettingsManager.create(resolve(dir, 'companion-workspace'), resolve(dir, 'pi'), { projectTrusted: false }) : undefined;
+    try {
+      await runtime.login(provider, method, { signal: ui.signal,
+        prompt: async prompt => {
+          const title = !oauth ? prompt.message : prompt.type === 'select' ? '选择登录方式'
+            : provider === 'github-copilot' ? '企业域名（个人账号留空，直接确认）'
+            : '浏览器未自动返回时，在此粘贴授权结果';
+          const answer = await ui.ask({ kind: prompt.type === 'select' ? 'select' : 'input', title,
+            secret: prompt.type === 'secret' || prompt.type === 'manual_code',
+            options: prompt.type === 'select' ? prompt.options.map(o => ({ value: o.id,
+              label: !oauth ? o.label : /browser/i.test(o.label) ? '浏览器登录' : /device code/i.test(o.label) ? '设备码登录' : o.label })) : undefined }, prompt.signal);
+          if (typeof answer !== 'string') throw new Error('登录已取消');
+          return answer;
+        },
+        notify: event => {
+          if (event.type === 'auth_url') ui.notify('请在浏览器中完成登录。\n' + event.url);
+          else if (event.type === 'device_code') ui.notify(event.verificationUri + '\n验证码：' + event.userCode);
+          else if (!oauth) ui.notify(event.message + (event.type === 'info' ? (event.links ?? []).map(link => '\n' + link.url).join('') : ''));
+          else if (event.type === 'progress' && !/listening for/i.test(event.message)) ui.notify('正在确认授权，请稍候…');
+        },
+      }, settings ? { getDeviceId: () => settings.getOrCreateDeviceId() } : undefined);
+      await runtime.settleCredentialWrites();
+    } catch (error) {
+      if (!oauth) throw error;
+      const message = String(error);
+      if (ui.signal.aborted || /cancel|取消/i.test(message)) throw Error('登录已取消。');
+      if (/EADDRINUSE|port .*in use/i.test(message)) throw Error('登录端口正被占用，请关闭其他登录窗口后重试。');
+      if (/expired|mismatch|invalid_grant/i.test(message)) throw Error('授权已失效，请重新登录。');
+      if (/denied|forbidden/i.test(message)) throw Error('授权被拒绝，请确认账号权限。');
+      if (/device ID/i.test(message)) throw Error('无法读取本机登录标识，请检查 Pi 设置。');
+      throw Error('登录未完成，请检查网络和账号授权后重试。');
+    } finally {
+      await settings?.flush();
+    }
   }
 
   async logout(provider: string) { const runtime = await this.getRuntime(); await runtime.logout(provider); await runtime.settleCredentialWrites(); }

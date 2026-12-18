@@ -6,7 +6,10 @@ function describeFailure(detail: string, httpStatus?: number, fallback = '请求
   const status = httpStatus && httpStatus >= 400 ? httpStatus
     : Number(text.match(/(?:\bhttp(?:\s+status)?[\s:=]+|\bstatus(?:\s+code)?[\s:=]+|^)\s*([45]\d\d)\b/)?.[1]) || undefined;
   let message: string;
-  if (/model_not_found|model.*(?:does not exist|not found)|模型不存在/.test(text)) message = '请检查模型 ID 或重新选择模型。';
+  if (/provider is not configured: cloudflare/.test(text)) message = '请检查 Cloudflare 的账户 ID、网关 ID 和 API Key。';
+  else if (/azure openai base url is required/.test(text)) message = '请在服务商设置里填写 Azure 资源名称。';
+  else if (/provider is not configured|no api key/.test(text)) message = '请先填写 API Key 或完成可用的账号登录。';
+  else if (/model_not_found|model.*(?:does not exist|not found)|模型不存在/.test(text)) message = '请检查模型 ID 或重新选择模型。';
   else if (status === 402 || /insufficient_quota|insufficient.balance|quota.exceeded|billing.hard.limit|余额不足/.test(text)) message = '请求受到额度限制，请检查账户余额和用量。';
   else if (/invalid_api_key|incorrect api key|expired api key/.test(text)) message = 'API Key 无效或已过期，请检查密钥。';
   else if (/enotfound|eai_again|getaddrinfo|\bdns\b/.test(text)) message = '无法解析服务商地址。';

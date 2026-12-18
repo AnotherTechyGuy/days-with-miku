@@ -5,12 +5,13 @@ import { readApiKey, redactError, rememberModelKeys, type AppConfig, type ModelC
 import { connectionError, connectionFailure } from './connection-errors.js';
 import { modelLimit } from './model-limits.js';
 import type { ExecutionFactory, ModelSelection } from './harness/index.js';
-import type { CatalogModel, DesktopProviders, DiscoverRequest, DiscoverResult, ModelOverride, PresetSaveRequest, RelayApi, RelayDiscoverRequest, RelaySaveRequest } from './protocol.js';
+import type { CloudTarget, CatalogModel, DesktopProviders, DiscoverRequest, DiscoverResult, ModelOverride, PresetSaveRequest, RelayApi, RelayDiscoverRequest, RelaySaveRequest } from './protocol.js';
 
 const relayApis: readonly RelayApi[] = ['openai-completions', 'openai-responses', 'anthropic-messages'];
 type ModelLimits = Omit<ModelOverride, 'id'>;
 interface ModelChoices { overrides: ModelOverride[]; tested?: string }
 interface PresetChoices extends ModelChoices {
+  cloud?: CloudTarget;
   models?: string[]; retired?: string[]; metadata?: Record<string, ModelLimits>;
 }
 interface Connection extends ModelChoices {
@@ -107,6 +108,7 @@ export async function desktopProviders(config: AppConfig, factory: ExecutionFact
     const selected = saved?.models;
     const models = selected?.map(id => ({ id, name: known.find(m => m.id === id)?.name ?? id })) ?? known;
     return { id: p.id, name: p.name, methods: p.methods, models, selected, presets: selected ? known : undefined,
+      cloud: saved?.cloud, cloudDefaults: cloudDefaults(p.id, p.sharedAuth === 'api_key' && !hasKey),
       canDiscover: !!p.directory?.enumerable, canAddModel: !!p.directory,
       configured: !removed && (!!saved || hasKey || authenticated || !!p.sharedAuth), removed, hasKey, authenticated,
       external, sharedAuth: p.sharedAuth, overrides: publicOverrides(saved?.overrides ?? []), tested: saved?.tested };
@@ -332,17 +334,54 @@ export async function saveConnection(config: AppConfig, input: RelaySaveRequest,
   return { id: c.id };
 }
 
+// Only non-secret resource identifiers may cross the desktop bridge. Never accept an arbitrary host or env map.
+function cloudTarget(provider: string, value: CloudTarget | undefined): CloudTarget | undefined {
+  if (value === undefined) return;
+  if (!value || typeof value !== 'object') throw Error('请检查云资源配置。');
+  if (provider === 'azure') {
+    const resource = required(value.resource, 'Azure 资源名称').toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(resource)) throw Error('请填写 Azure 资源名称，例如 my-resource，不要粘贴完整网址。');
+    return { resource };
+  }
+  if (provider !== 'cloudflare-ai-gateway' && provider !== 'cloudflare-workers-ai') throw Error('此服务商无需云资源配置。');
+  const account = required(value.account, 'Cloudflare 账户 ID');
+  if (!/^[\da-f]{32}$/i.test(account)) throw Error('Cloudflare 账户 ID 应为 32 位十六进制字符。');
+  if (provider === 'cloudflare-workers-ai') return { account };
+  const gateway = required(value.gateway, 'Cloudflare 网关 ID');
+  if (!/^[a-z0-9_-]+$/i.test(gateway)) throw Error('网关 ID 只能包含英文字母、数字、短横线和下划线。');
+  return { account, gateway };
+}
+
+export function cloudEnvironment(provider: string, value?: CloudTarget): Record<string,string> | undefined {
+  const target = cloudTarget(provider, value);
+  if (!target) return;
+  if (target.resource) return { AZURE_OPENAI_BASE_URL:'https://' + target.resource + '.openai.azure.com/openai/v1' };
+  return { CLOUDFLARE_ACCOUNT_ID:target.account!, ...(target.gateway && { CLOUDFLARE_GATEWAY_ID:target.gateway }) };
+}
+
+function cloudDefaults(provider: string, shared: boolean) {
+  if (provider === 'azure') return !!(process.env.AZURE_OPENAI_BASE_URL || process.env.AZURE_OPENAI_RESOURCE_NAME);
+  if (provider === 'cloudflare-ai-gateway' || provider === 'cloudflare-workers-ai')
+    return shared || !!(process.env.CLOUDFLARE_ACCOUNT_ID && (provider === 'cloudflare-workers-ai' || process.env.CLOUDFLARE_GATEWAY_ID));
+}
+
 export async function savePresetKey(config: AppConfig, factory: ExecutionFactory, input: PresetSaveRequest) {
   const provider = required(input.provider, '提供商');
   const preset = (await factory.getModelPresets?.())?.find(p => p.id === provider);
   if (!preset) throw Error('未知的 Pi 提供商');
   const book = readBook(config);
   const key = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
-  if (book.removedPresets?.includes(provider)) {
-    if (!key && !preset.authenticated && !input.testModel) throw Error('请填写 API Key 或完成账号登录');
-    book.removedPresets = book.removedPresets.filter(id => id !== provider);
-  }
+  if (key && !preset.methods.includes('api_key')) throw Error('此服务商只支持账号登录。');
   const previous = book.presets?.[provider];
+  const cloud = cloudTarget(provider, input.cloud ?? previous?.cloud);
+  if (!cloud && cloudDefaults(provider, preset.sharedAuth === 'api_key' && !key && !book.credentials[provider]) === false)
+    throw Error(provider === 'azure' ? '请填写 Azure 资源名称。' : '请填写 Cloudflare 账户 ID。');
+  if (!key && cloud && (cloud.resource !== previous?.cloud?.resource || cloud.account !== previous?.cloud?.account || cloud.gateway !== previous?.cloud?.gateway))
+    throw Error('云资源已更改，请重新填写对应的 API Key。');
+  if (!key && !preset.authenticated && !connectionKey(config, book, provider))
+    throw Error(preset.methods.includes('api_key') ? (preset.methods.includes('oauth') ? '请填写 API Key 或完成账号登录。' : '请填写 API Key。') : '请先完成账号登录。');
+  if (book.removedPresets?.includes(provider))
+    book.removedPresets = book.removedPresets.filter(id => id !== provider);
   const known = preset.models.map(m => m.id);
   let selected = input.models === undefined ? previous?.models : ids(input.models);
   if (input.models !== undefined && !selected?.length) throw Error('请至少选择一个模型');
@@ -357,13 +396,13 @@ export async function savePresetKey(config: AppConfig, factory: ExecutionFactory
     if (!key && preset.sharedAuth === 'oauth' && !book.credentials[provider])
       throw Error('此登录方式无法配置新的模型 ID。请选择 Pi 预设，或提供服务商 API Key。');
   }
-  if (input.overrides !== undefined || input.models !== undefined) {
+  if (input.overrides !== undefined || input.models !== undefined || input.cloud !== undefined) {
     const retired = selected && [...new Set([...previous?.retired ?? [], ...previous?.models ?? [],
       ...previous?.overrides.map(model => model.id) ?? []])].filter(id => !selected.includes(id));
     const overrides = input.overrides === undefined ? previous?.overrides ?? [] : [
       ...(previous?.overrides ?? []).filter(model => retired?.includes(model.id)), ...overridesFor(input.overrides, selected ?? known),
     ];
-    book.presets = { ...book.presets, [provider]: { models: selected, retired, overrides,
+    book.presets = { ...book.presets, [provider]: { cloud, models: selected, retired, overrides,
       metadata: catalogFor(input.catalog, selected ?? known, previous?.metadata),
       tested: !key && input.overrides === undefined && previous?.tested && (selected ?? known).includes(previous.tested) ? previous.tested : undefined } };
   } else if (key && Object.hasOwn(book.presets ?? {}, provider)) {

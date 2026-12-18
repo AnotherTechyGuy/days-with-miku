@@ -10,6 +10,25 @@ import { feedback } from './settings-feedback.js';
 const common = ['deepseek', 'moonshotai-cn', 'qwen-token-plan-cn', 'qwen-token-plan-individual-cn',
   'zai-coding-cn', 'minimax-cn', 'xiaomi', 'xiaomi-token-plan-cn'];
 const compatible = { 'openai-completions': 'OpenAI 兼容', 'anthropic-messages': 'Anthropic 兼容' };
+const providerLabels = new Map([
+  ['moonshotai-cn', 'Kimi（国内）'], ['moonshotai','Kimi（国际）'], ['kimi-coding','Kimi 编程套餐'],
+  ['qwen-token-plan-cn','千问 Token Plan（国内）'], ['qwen-token-plan-individual-cn','千问个人版（国内）'],
+  ['qwen-token-plan','千问 Token Plan（国际）'], ['qwen-token-plan-individual','千问个人版（国际）'],
+  ['zai-coding-cn','智谱 Coding（国内）'], ['minimax-cn','MiniMax（国内）'],
+  ['xiaomi','小米 MiMo'], ['xiaomi-token-plan-cn','小米 Token Plan（国内）'],
+  ['openai-codex','OpenAI Codex（账号登录）'], ['google','Google Gemini'],
+]);
+
+function cloudFields(p) {
+  const fields = p.id === 'azure' ? [['resource','Azure 资源名称','例如 my-resource']]
+    : p.id === 'cloudflare-workers-ai' || p.id === 'cloudflare-ai-gateway'
+      ? [['account','Cloudflare 账户 ID','32 位 Account ID']] : [];
+  if (p.id === 'cloudflare-ai-gateway') fields.push(['gateway','网关 ID','Gateway ID']);
+  return fields.map(([id, label, hint]) => `<div class="fld"><label>${label}
+    <input data-cloud="${id}" autocomplete="off" value="${esc(p.cloud?.[id] ?? '')}"
+      placeholder="${p.cloudDefaults && !p.cloud ? '留空沿用已有配置' : hint}"></label></div>`).join('');
+}
+
 const option = (value, label, selected = false) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
 const selectedContent = '<button type="button"><selectedcontent></selectedcontent></button>';
 const optionsFor = (ids, selected) => selectedContent + ids.map(id => option(id, id, id === selected)).join('');
@@ -127,6 +146,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     if (!result) return '尚未检测';
     if (result.state === 'unavailable') return '地址无法确定';
     if (result.state === 'unreachable') return '无法连接';
+    if (result.httpStatus >= 400) return '服务有响应 · HTTP ' + result.httpStatus + ' · 未验证模型';
     return (result.state === 'slow' ? '响应较慢' : '地址可达') + ' · ' + result.ms + ' ms · HTTP ' + result.httpStatus;
   }
 
@@ -167,7 +187,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       const model = modelCheck ? (modelCheck.ok ? '测试通过' : '测试失败') + ' · ' + modelCheck.id
         : tested ? '测试通过 · ' + tested : '';
       const tone = modelCheck ? modelCheck.ok ? 'ready' : 'failed'
-        : tested ? 'ready' : network ? { reachable: 'ready', slow: 'slow', unreachable: 'failed' }[network.state] ?? '' : '';
+        : tested ? 'ready' : network && !(network.httpStatus >= 400) ? { reachable: 'ready', slow: 'slow', unreachable: 'failed' }[network.state] ?? '' : '';
       const text = pending === 'network' || pending === 'model' ? '检测中…'
         : model || (network ? networkLabel(network) : [credentialsLabel(p), '尚未检测'].filter(Boolean).join(' · '));
       status.innerHTML = `<span><i class="provider-dot ${pending === 'network' || pending === 'model' ? 'loading' : tone}"></i>${esc(text)}</span>`;
@@ -181,7 +201,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       const result = p.network;
       if (!result) return '';
       if (result.state === 'unreachable' || result.state === 'unavailable') return failure(result);
-      return `<p>${esc(networkLabel(result))}<br>网络检测仅检查地址可达性</p>`;
+      return `<p>${esc(networkLabel(result))}<br>网络检测不验证密钥和模型权限，请用下方的模型测试确认。</p>`;
     };
     const failure = result => `<p class="bad">${result.httpStatus ? 'HTTP ' + result.httpStatus + ' · ' : ''}${esc(result.message)}</p>${details(result)}`;
     const details = result => result.detail
@@ -431,7 +451,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const known = new Map(providers.native.map(p => [p.id, p]));
     const first = common.map(id => known.get(id)).filter(Boolean);
     const rest = providers.native.filter(p => !common.includes(p.id)).sort((left, right) => left.name.localeCompare(right.name));
-    const card = (p, kind) => `<button type="button" data-${kind}="${esc(p.id)}"><strong>${esc(p.name)}</strong>${p.configured ? '<span>' + credentialsLabel(p) + '</span>' : p.removed && p.external ? '<span>外部凭据仍可用</span>' : ''}</button>`;
+    const card = (p, kind) => `<button type="button" data-${kind}="${esc(p.id)}"><strong title="${esc(p.name)}">${esc(providerLabels.get(p.id) ?? p.name)}</strong>${p.configured ? '<span>' + credentialsLabel(p) + '</span>' : p.removed && p.external ? '<span>外部凭据仍可用</span>' : ''}</button>`;
     const available = dialog ? models.get().groups.flatMap(g => g.models.filter(m => m.available).map(m => ({ provider: g.provider, id: m.id }))) : [];
     replace(`<div class="provider-chooser">
       ${dialog ? '' : backButton}
@@ -524,24 +544,31 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     }
     const keyId = dialog ? 'connect-key' : 'preset-key';
     const placeholder = p.hasKey ? '留空沿用已有密钥' : p.external ? '留空使用外部凭据'
-      : p.sharedAuth === 'api_key' ? '留空使用 Pi 共享密钥' : '从服务商控制台复制 API Key';
-    editor(p.name, `
+      : p.sharedAuth === 'api_key' ? '留空使用 Pi 共享密钥' : p.sharedAuth === 'oauth' ? '留空使用已登录的账号' : '从服务商控制台复制 API Key';
+    editor(providerLabels.get(p.id) ?? p.name, `
       <div class="fld provider-auth">
         ${key ? `<label for="${keyId}">API Key</label>` : ''}
         ${login ? `<button type="button" class="b2" data-oauth>${icon('reply')}${key ? '或用账号登录' : '用账号登录'}</button>` : ''}
         ${key ? `<input id="${keyId}" data-secret type="password" autocomplete="off" placeholder="${placeholder}">` : ''}
         ${login ? '<div data-auth-flow></div>' : ''}
       </div>
+      ${cloudFields(p)}
       ${!key && !login && !p.authenticated ? '<small>此服务商需要外部凭据，请先在 Pi 或环境变量中配置。</small>' : ''}
       ${modelDirectoryFields}
       ${dialog ? '' : advanced(initial, focusModel, '', true)}`);
     const form = $('form'), note = formNote(form);
     const overrides = dialog ? null : overrideEditor(form, p.overrides, focusModel ?? checkModel(p)[1]);
     if (focusModel && !dialog) form.querySelector('.advanced').open = true;
-    const draft = () => ({ provider: p.id, apiKey: form.querySelector('[data-secret]')?.value.trim() ?? '' });
+    const draft = () => {
+      const fields = [...form.querySelectorAll('[data-cloud]')];
+      const cloud = fields.length && (p.cloud || !p.cloudDefaults || fields.some(el => el.value.trim()))
+        ? Object.fromEntries(fields.map(el => [el.dataset.cloud,el.value.trim()])) : undefined;
+      return { provider:p.id, apiKey:form.querySelector('[data-secret]')?.value.trim() ?? '', cloud };
+    };
     const directory = modelDirectory(form, { api, draft, signal, cancelDiscovery: desktop?.cancelDiscovery, initial: dialog ? initial.slice(0, 1) : initial,
       presets: p.presets ?? p.models, single: !!dialog, hasKey: p.hasKey || p.external || p.sharedAuth === 'api_key',
       canDiscover: p.canDiscover, canAddModel: p.canAddModel,
+      accountOnly: () => p.sharedAuth === 'oauth' && !p.hasKey,
       onChange(ids) {
         const warning = !dialog && p.configured && impact(p.id, ids);
         $('[data-model-impact]').textContent = warning ? '保存后，' + warning + pinned : '';
@@ -558,6 +585,11 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
       event.preventDefault();
       const ids = directory.ids();
       if (!ids.length) return directory.requireSelection();
+      if (!draft().apiKey && !p.authenticated && !p.hasKey && !p.sharedAuth && !p.external && !p.configured) {
+        note(!key ? '请先完成账号登录。' : login ? '请填写 API Key 或完成账号登录。' : '请填写 API Key。');
+        form.querySelector('[data-secret], [data-oauth]')?.focus();
+        return;
+      }
       void busy(form, note, async () => {
         const keepInherited = inherited && inherited.size === ids.length && ids.every(id => inherited.has(id));
         const body = { ...draft(), models: keepInherited ? undefined : ids, catalog: directory.catalog(),
@@ -589,8 +621,14 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
           if (state.status !== 'running') {
             flowId = undefined;
             flow.replaceChildren();
-            feedback(flow, state.error || '登录成功', state.error ? 'bad' : 'ok');
+            if (state.error) { feedback(flow, state.error, 'bad'); break; }
             await reload();
+            if (left) return;
+            p = providers.native.find(item => item.id === p.id) ?? p;
+            const secret = form.querySelector('[data-secret]');
+            if (secret && !p.hasKey) secret.placeholder = '留空使用已登录的账号';
+            directory.refreshAccess();
+            feedback(flow, p.hasKey || secret?.value.trim() ? '登录成功，当前仍优先使用 API Key。' : '登录成功，请选择模型。', 'ok');
             break;
           }
           await new Promise(resolve => setTimeout(resolve, 450));
@@ -602,10 +640,19 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
 
   function renderAuth(flow, state, note) {
     flow.replaceChildren();
+    const seen = new Set();
     for (const line of state.messages) {
-      const message = document.createElement('p'); message.textContent = line; flow.append(message);
-      const url = line.match(/https?:\/\/[^\s]+/)?.[0];
-      if (url) { const button = document.createElement('button'); button.type = 'button'; button.className = 'b2'; button.innerHTML = icon('ext') + '打开登录网页'; button.onclick = () => void desktop.shell.open(url).catch(error => note(error.message)); flow.append(button); }
+      const url = line.match(/https:\/\/[^\s]+/)?.[0];
+      if (/listening for .*callback/i.test(line) || seen.has(line)) continue;
+      seen.add(line);
+      const text = line.replace(/https?:\/\/[^\s]+/g, '').trim();
+      if (text) { const message = document.createElement('p'); message.textContent = text; flow.append(message); }
+      if (url) {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'b2'; button.innerHTML = icon('ext') + '打开登录网页';
+        button.onclick = () => void desktop.shell.open(url).catch(() => note('无法打开浏览器，请检查系统默认浏览器设置。'));
+        flow.append(button);
+      }
     }
     if (!state.request) return;
     const prompt = state.request, input = document.createElement(prompt.options ? 'select' : 'input');

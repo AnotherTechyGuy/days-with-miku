@@ -98,10 +98,9 @@ export function capturePiPackageOutput(manager: DefaultPackageManager) {
   };
 }
 
-export async function listStoredModelCredentials(path: string): Promise<readonly { providerId: string; type: 'api_key' | 'oauth' }[]> {
-  // ModelRuntime.listCredentials also includes runtime API-key overrides.
+export async function piCredentials(path: string): Promise<import('@earendil-works/pi-ai').CredentialStore> {
   const { AuthStorage } = await import(new URL('./core/auth-storage.js', piBase()).href);
-  return AuthStorage.create(path).list();
+  return AuthStorage.create(path);
 }
 
 export async function checkPiMcp(directory: string, name: string): Promise<McpCheck> {

@@ -18,7 +18,7 @@ export const modelDirectoryFields = `<div class="fld model-directory">
   <small data-model-impact role="status"></small>
 </div>`;
 
-export function modelDirectory(form, { api, draft, initial = [], presets = [], single, hasKey, cancelDiscovery, onChange, signal, canDiscover = true, canAddModel = true }) {
+export function modelDirectory(form, { api, draft, initial = [], presets = [], single, hasKey, cancelDiscovery, onChange, signal, canDiscover = true, canAddModel = true, accountOnly }) {
   const $ = selector => form.querySelector(selector);
   const directoryId = 'model-directory-' + ++nextDirectoryId;
   const input = $('[data-model]'), selected = new Set(initial);
@@ -32,8 +32,7 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
   $('.model-directory label').htmlFor = input.id;
   input.setAttribute('aria-controls', directoryId);
   const report = (text, tone) => feedback(status, text, tone);
-  fetchButton.hidden = !canDiscover;
-  if (!canAddModel) input.placeholder = '搜索预设模型';
+  const allowManual = canAddModel, allowRefresh = canDiscover, placeholder = input.placeholder;
   const known = new Map(presets.map(m => [m.id, m]));
   const manual = new Set(), baseline = new Set([...known.keys(), ...initial]);
   let sorted = [], timer;
@@ -171,7 +170,16 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
     invalidate();
     remote.clear(); sorted = []; refreshed = false;
     report('');
-    draw(true);
+    const restricted = accountOnly?.() && !secret?.value.trim();
+    canAddModel = allowManual && !restricted;
+    canDiscover = allowRefresh && !restricted;
+    input.placeholder = canAddModel ? placeholder : '搜索预设模型';
+    fetchButton.hidden = !canDiscover;
+    if (restricted) {
+      manual.clear();
+      for (const id of selected) if (!baseline.has(id)) selected.delete(id);
+      change();
+    } else draw(true);
     if (endpoint && keyOrigin && origin() !== keyOrigin) {
       secret.value = '';
       keyOrigin = undefined;
@@ -231,6 +239,7 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
   schedule();
   change();
   return {
+    refreshAccess: () => schedule(),
     ids: () => [...selected],
     // Omission lets the backend discover limits for a manually entered relay ID.
     catalog: () => refreshed ? [...selected].map(id => remote.get(id)).filter(Boolean) : undefined,

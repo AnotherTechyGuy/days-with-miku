@@ -31,10 +31,12 @@ export interface ConnectionRemoval {
   sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
   active: number; history: number;
 }
+export interface CloudTarget { resource?: string; account?: string; gateway?: string }
 export interface DesktopProviders {
   supportsModelDirectory: true;
   native: (ProviderChecks & {
     id: string; name: string; methods: ('oauth' | 'api_key')[];
+    cloud?: CloudTarget; cloudDefaults?: boolean;
     hasKey: boolean; authenticated: boolean; configured: boolean; removed?: boolean;
     sharedAuth?: 'oauth' | 'api_key'; external?: 'environment' | 'file';
     models: { id: string; name: string }[]; overrides: ModelOverride[];
@@ -52,6 +54,7 @@ export interface RelaySaveRequest {
 }
 /** POST /connections/preset, or /connections/test-and-save with testModel. */
 export interface PresetSaveRequest {
+  cloud?: CloudTarget;
   provider: string; apiKey?: string; models?: string[]; overrides?: ModelOverride[]; testModel?: string; catalog?: CatalogModel[];
   /** The chat wizard adds its choice without replacing other clients' selections. */
   appendModels?: boolean;
