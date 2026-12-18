@@ -32,9 +32,11 @@ Miku 作为**主 Agent**，负责规划任务和核对结果。多个**子 Agent
 
 ### Windows 安装版
 
-从 [GitHub Releases](https://github.com/freezinlove/days-with-miku/releases/latest) 下载 Windows x64 安装包 `Days-with-Miku-Setup-版本号-x64.exe`，运行安装程序。安装版自带运行时，首次聊天前请先[配置模型](#配置模型)。
+1. [点击下载 Windows 安装包（64 位）](https://github.com/freezinlove/days-with-miku/releases/download/v0.1.0/Days-with-Miku-Setup-0.1.0-x64.exe)。
+2. 双击下载好的文件，按提示安装。
+3. 打开 Days with Miku，在 **设置 → 模型** 里[添加模型服务](#配置模型)，就可以和 Miku 聊天了。
 
-当前安装包未使用 Windows 代码签名，智能应用控制可能阻止运行。请保留系统保护，遇到拦截时可从源码启动。校验、更新、备份、迁移和卸载见[安装版说明](docs/usage.md#windows-安装版)。
+如果 Windows 阻止安装，请不要关闭安全保护。你也可以[从源码启动](#从源码启动)。
 
 ### 从源码启动
 
