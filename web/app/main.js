@@ -54,22 +54,11 @@ async function start() {
   const firstSnapshot = new Promise(resolve => desktop.onEvent(event => {
     // An entire proactive turn can arrive between director ticks. Arm the
     // normal phone hold before the store's batched chat render, never on history.
-    const fresh = event.seq > store.state.seq &&
-      !(event.type === 'interaction' && store.state.interactions.has(event.interaction.id));
-    const previous = event.run && store.state.runs.get(event.run.id)?.status;
+    const fresh = event.type === 'run' && event.seq > store.state.seq;
+    const previous = fresh && event.run && store.state.runs.get(event.run.id)?.status;
     const incoming = store.apply(event);
-    if (fresh && voices && (event.type === 'run' || event.type === 'interaction') && canSpeak()) {
-      if (event.type === 'interaction') {
-        voices.whenDisplayed(event.interaction, () => {
-          if (canSpeak()) voices.work(event, previous, store.state, Date.now());
-        });
-      } else if (!activityFocus.active()) {
-        if (event.run?.source === 'notification' && event.run.status === 'returned' && previous !== 'returned') {
-          voices.whenDisplayed(event.run, () => {
-            if (canSpeak() && !activityFocus.active()) voices.report(event.run, store.state, Date.now());
-          });
-        } else voices.work(event, previous, store.state, Date.now());
-      }
+    if (fresh && voices) {
+      voices.work(event, previous, store.state, Date.now(), canSpeak() && !activityFocus.active());
     }
     if (incoming?.source === 'review' && stage) direct(incoming);
     if (event.type === 'snapshot') resolve();
@@ -87,10 +76,7 @@ async function start() {
   const { startupVoice, next: nextGreeting } = opening.action === 'startup-greeting'
     ? startupGreeting(localStorage.getItem('miku-introduced')) : { startupVoice: null, next: null };
   const sounds = createSounds({ startupVoice, volume: () => music?.volume() ?? 0 });
-  audioChanged = state => {
-    sounds.audioState(state);
-    if (state.muted || (state.background && music?.muteAway())) voices?.stop();
-  };
+  audioChanged = sounds.audioState;
   audioChanged(audioState);
   const chat = createChat({
     store, api, desktop, currentAction,
@@ -98,7 +84,6 @@ async function start() {
     onOpenTask: params => openTaskResult(nav,params),
     onOpenCard: card => nav.open('card', card, { replace: true }),
     onSent: () => { userSendAt = Date.now(); sounds.play('send'); },
-    takeVoice: record => voices?.takeDisplay(record),
     onHer: firstBubbleOf => {
       sounds.play('receive');
       if (firstBubbleOf?.trigger === 'introduction') tour?.firstVisit(chat.expanded());
@@ -152,12 +137,7 @@ async function start() {
     }
     return true;
   }
-  let voicedTransition = false, voicePhase;
-  desktop.pomodoro.onChime(kind => {
-    if (!voicedTransition && !voices?.blocksChime(Date.now())) music.chime(kind);
-    voicedTransition = false;
-  });
-  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: (state, action, transitioned) => {
+  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: state => {
     const phase = state?.phase;
     focus = phase ? { kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
     idle(activityFocus.active());
@@ -172,27 +152,9 @@ async function start() {
       remind('休息结束啦，我们继续吧。');
     }
     crt?.update({ focus });
-    // The command receipt and the live clock can describe the same phase.
-    // Only a live edge may speak. Keep the old ID for the final tick.
-    const previous = voicePhase;
-    if (action || !voicePhase) voicePhase = phase;
-    const duplicate = transitioned && action === 'tick' && previous?.id === phase?.id;
-    if (transitioned) voicedTransition = duplicate;
-    const clockReset = action === 'tick' && !transitioned &&
-      (previous?.id !== phase?.id || previous?.paused !== phase?.paused);
-    if (voices && action && !duplicate && (transitioned || action !== 'tick' || clockReset)) {
-      const accepted = voices.timer(clockReset ? 'sync' : action, phase,
-        { ...state.settings, sound: state.settings.sound && canSpeak() }, Date.now(), previous);
-      if (transitioned && accepted) {
-        // A natural boundary has exactly one sound. Fall back to the timer
-        // chime if this pose cannot speak now, never deliver both later.
-        direct();
-        voicedTransition = voices.player.active;
-        voices.cancelFocus();
-      }
-    }
     if (paused) direct();
   } });
+  desktop.pomodoro.onState(update => voices?.timer(update, Date.now(), canSpeak()));
   let panelShown = false;
   const nav = createPanel({
     // Sample once. Reclining with the handheld puts her much farther to the right.
@@ -397,9 +359,11 @@ async function start() {
   const herNow = createHerNow(store);
 
   // ---- director: product facts → performer and camera ----
-  const director = new Director({ startupVoice, touchVoiceActive: () => !!voices?.touching });
+  const director = new Director({ startupVoice, onTouch(action, now) {
+    if (voices && canSpeak() && !activityFocus.active()) voices.touch(action, now);
+  } });
   function canSpeak() {
-    return !paused && visibility.mode === 'visible' && !nav.current() && !choosingMusic && sounds.canSpeak();
+    return !paused && visibility.mode === 'visible' && sounds.canSpeak();
   }
   async function prepareVoices(room) {
     const pack = await createVoicePack(room, sounds.voiceOutput);
@@ -448,11 +412,10 @@ async function start() {
     const out = director.direct(stage, facts);
     if (paused) return;
     reportAction(currentAction());
-    if (out.voice && sounds.play(out.voice)) {
-      heard = out.voice === 'startup';
-      voices?.remember('daily-intro', out.voice, now);
-    }
-    voices?.step({ ...facts, introduction: startupVoice === 'startup', opening: document.body.classList.contains('opening'), audible: canSpeak(),
+    if (out.voice && !facts.focusing && sounds.play(out.voice,
+      end => voices?.remember('daily-intro', out.voice, now, end))) heard = out.voice === 'startup';
+    voices?.step({ now, hour:facts.hour, focusing:facts.focusing, introduction:startupVoice === 'startup',
+      opening:document.body.classList.contains('opening'), visible:canSpeak(),
       musicPlaying: music.state().playing }, stage.state(), out);
     chat.holdReply(out.holdReply);
     if (out.herPlay) void submit({ herPlay: true });
@@ -590,9 +553,7 @@ async function start() {
       void refreshBoard();
       direct();
       curtain.opening(stage, finishOpening);
-      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt: tour.blocksCrt, select,
-        focusing: activityFocus.active,
-        onTouch: (action, cheek) => voices && canSpeak() && !activityFocus.active() && voices.touch(action, Date.now(), cheek) });
+      pointer = roomPointer({ stage, crt, director, chat, herNow, openCrt, blocksCrt: tour.blocksCrt, select, focusing: activityFocus.active });
       loading.hidden = true;
       roomChanged(visibility);
       localStorage.setItem('miku-opening-day', opening.day);

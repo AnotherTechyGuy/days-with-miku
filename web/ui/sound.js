@@ -67,13 +67,13 @@ export function createSounds({ volume, startupVoice }) {
   document.addEventListener('visibilitychange', syncVolume);
   return {
     syncVolume, output, chime, voiceOutput,
-    canSpeak: () => !speaking && !hidden() && !manualMute && !(autoMute && background) && volume() > 0,
+    canSpeak: () => !speaking && !hidden(),
     audioState(state) { manualMute = state.muted; background = state.background; fade(); },
     autoMute(value) { autoMute = value; fade(); },
-    play(name) {
+    play(name, onVoiceEnd) {
       const sample = samples.get(name);
-      if (!sample || hidden() || !volume()) return;
       const isVoice = Object.hasOwn(voice, name);
+      if (!sample || hidden() || (!isVoice && !volume())) return;
       if (isVoice) {
         if (speaking) return;
       } else {
@@ -89,7 +89,7 @@ export function createSounds({ volume, startupVoice }) {
       source.connect(sample.level);
       if (isVoice) {
         speaking = source;
-        source.onended = () => { speaking = undefined; };
+        source.onended = () => { speaking = undefined; onVoiceEnd?.(Date.now()); };
       }
       source.start();
       return true;

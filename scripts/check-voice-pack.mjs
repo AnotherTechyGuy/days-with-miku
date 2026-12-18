@@ -21,8 +21,9 @@ assert.equal(hash(bytes), pack.performerSha256);
 assert.equal(supplement.performer, pack.performerSha256);
 assert.equal(pack.fps, 30);
 assert.equal(pack.sampleRate, 48000);
-assert.equal(pack.events.length, 32);
-assert.equal(new Set(pack.events.map(e => e.key)).size, 32);
+const ids = [1,2,3,4,5,6,7,8,10,11,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,29,30];
+assert.deepEqual(pack.events.map(event => event.id), ids);
+assert.equal(new Set(pack.events.map(e => e.key)).size, ids.length);
 const touched = await json(new URL('touches.json', bundle));
 const voice = voiceLayer(model, supplement);
 const mixer = new AnimationMixer(model.scene);
@@ -35,8 +36,7 @@ const pose = () => bones.map(o => [...o.position.toArray(), ...o.quaternion.toAr
 const clips = new Set(), waves = new Set();
 let count = 0, vowel = 0;
 
-for (const [n, event] of pack.events.entries()) {
-  assert.equal(event.id, n+1);
+for (const event of pack.events) {
   assert.deepEqual(event.takes.map(t => t.variant), ['A','B']);
   assert.ok(['action','touch','current'].includes(event.sync));
   const action = model.animations.find(a => a.name === event.baseAction);
@@ -126,5 +126,7 @@ for (const [n, event] of pack.events.entries()) {
 }
 assert.equal(clips.size, count);
 assert.equal(waves.size, count);
-assert.equal((await readdir(new URL('clips/', manifest))).length, count);
+assert.deepEqual((await readdir(new URL('clips/', manifest))).sort(), [...clips].map(c => c.slice(6)).sort());
+const files = await readdir(new URL('audio/', audio), {recursive:true,withFileTypes:true});
+assert.equal(files.filter(f => f.isFile()).length, count);
 console.log('Verified', count, 'C85-E1 animation/WAV pairs, including', vowel, 'takes with え.');

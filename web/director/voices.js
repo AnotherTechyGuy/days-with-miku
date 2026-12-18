@@ -1,97 +1,39 @@
-// A director tick may cross a cue, but never represents another chance to speak.
-const minute = 60_000;
-export const voiceRules = {
-  gap: 6_000,
-  daily: { quiet: 30 * minute, recovery: 0, chance: 1, shared: true },
-  life:  { quiet: 15 * minute, recovery: 5 * minute, chance: .2, shared: true },
-  touch: { quiet: 30_000, recovery: minute, chance: 1 },
-  focus: { quiet: minute, recovery: minute, chance: 1 },
-  work:  { quiet: minute, recovery: 2 * minute, chance: 1 },
-};
+import { roomDay } from './director.js';
 
-// Only successful audio starts enter this bounded, per-situation history.
-export function chooseTake(event, history, now, random = Math.random) {
-  const group = event.key.split('-')[0], rule = voiceRules[group];
-  let elapsed = Infinity;
-  for (const [key, entry] of Object.entries(history)) {
-    if (!Number.isFinite(entry?.at) || entry.at > now) continue;
-    const age = now - entry.at;
-    if (age < voiceRules.gap) return;
-    if (key === event.key || (rule.shared && key.startsWith(group + '-'))) elapsed = Math.min(elapsed, age);
-  }
-  if (elapsed < rule.quiet) return;
-  const chance = rule.chance * (rule.recovery ? Math.min(1, (elapsed - rule.quiet) / rule.recovery) : 1);
-  if (chance < 1 && random() >= chance) return;
-  const last = history[event.key];
+const workGap = 5 * 60_000;
+const gestures = {
+  'recline-and-yawn': 'life-yawn', 'headphone-listen': 'life-music', 'chin-rest': 'life-chin',
+};
+const handheld = new Set(['life-play', 'life-dock']);
+
+// Pick the recording separately from deciding whether this opportunity speaks.
+export function chooseTake(event, history, random = Math.random) {
   const [a,b] = event.takes;
+  const last = history[event.key];
   if (!last) return random() < .5 ? a : b;
   const repeat = last.streak < 2 && random() < .25;
   return (last.id === a.id) === repeat ? a : b;
 }
 
-const everyday = {
-  'recline-and-yawn': 'life-yawn', 'fall-asleep': 'life-sleep', 'wake-up': 'life-wake',
-  'handheld-pickup': 'life-play', 'handheld-dock': 'life-dock', 'headphone-listen': 'life-music',
-};
-
-// Only eligible events compete. Keep a single cue, with the first event
-// winning ties. Direct touch takes precedence over routine task updates.
-const urgent = new Set(['work-check', 'work-stuck', 'work-failed']);
-const timerPriority = 4;
-function priority(key) {
-  if (urgent.has(key)) return 8;
-  if (key === 'focus-complete') return 7;
-  if (key === 'focus-long') return 6;
-  if (key === 'focus-rest' || key === 'focus-done') return 5;
-  if (key.startsWith('focus-')) return timerPriority;
-  if (key.startsWith('touch-')) return 3;
-  if (key.startsWith('work-')) return 2;
-  if (key.startsWith('daily-')) return 1;
-  return 0;
-}
-
-// Check again at the authored frame. The room can change substantially
-// between picking up the handheld and the line eight seconds later.
-function quietRoom(key, facts) {
-  if (facts.workers || facts.pomodoro || facts.focusing || facts.inputBusy ||
-      facts.companionRunning || facts.revealing || facts.returnToRoom) return false;
-  if (key === 'life-yawn' || key === 'life-music') {
-    return facts.ownTime && (key !== 'life-music' || facts.musicPlaying);
-  }
-  if (facts.ownTime) return false;
-  return key !== 'life-sleep' || facts.hour < 6 || facts.hour >= 19;
-}
-
-function allowed(event, facts, scene) {
-  const key = event.key;
-  if (key.startsWith('life-')) return scene.action === event.baseAction && !scene.pending && quietRoom(key, facts);
-  if (key.startsWith('work-') && facts.focusing) return key === 'work-check' || key === 'work-stuck';
-  return true;
-}
-
-function onEntry(scene, facts, out) {
-  if (scene.action === 'startup-greeting') {
+function onEntry(action, facts, out) {
+  if (action === 'startup-greeting') {
     if (facts.introduction) return;
     const h = facts.hour;
     return h < 5 || h >= 23 ? 'daily-night' : h < 11 ? 'daily-morning' : h < 17 ? 'daily-noon' : 'daily-evening';
   }
-  // The return command can run behind the curtain, before the first visible tick.
-  if (scene.action === 'seated-greeting') return out.greet || facts.opening === false ? 'daily-return' : 'daily-again';
-  const key = everyday[scene.action];
-  if (!key || scene.pending || !quietRoom(key, facts)) return;
-  if (key === 'life-dock' && !out.herPlay) return;
-  if (key === 'life-wake' && !out.naturalWake) return;
-  return key;
+  if (action === 'seated-greeting') return out.greet || !facts.opening ? 'daily-return' : 'daily-again';
+  if (action === 'handheld-pickup') return 'life-play';
+  if (action === 'handheld-dock' && out.herPlay) return 'life-dock';
+  if (action === 'wake-up' && out.naturalWake) return 'life-wake';
+  return gestures[action];
 }
 
-// Accept the current pose if the event has no dedicated transition (e.g. a
-// worker asks for approval while she is still typing). Never force a camera or pose.
+// A live event can coincide with either side of its normal transition.
+// These are compatible poses only. Never command a different action.
 const alternatives = {
-  'work-check': ['typing','phone-reading','seated-idle'],
-  'work-stuck': ['typing','phone-reading','seated-idle'],
-  'work-accept': ['phone-putdown'], 'work-continue': ['phone-putdown'],
-  'work-cancel': ['seated-idle'], 'work-failed': ['typing','seated-idle'],
-  'work-success': ['typing','seated-idle'],
+  'work-accept': ['phone-reading','phone-putdown','idle-to-typing','phone-to-typing'],
+  'work-continue': ['phone-reading','phone-putdown','idle-to-typing','phone-to-typing'],
+  'work-success': ['typing','seated-idle','typing-to-idle'],
   'focus-start': ['typing'], 'focus-next': ['typing'], 'focus-last': ['idle-to-typing'],
   'focus-done': ['seated-idle'], 'focus-rest': ['typing-to-idle'],
   'focus-long': ['typing-to-idle'], 'focus-complete': ['seated-idle'],
@@ -100,37 +42,17 @@ const alternatives = {
 
 function userTask(task, state) {
   if (!task || task.scheduleId || (task.parentSessionId && task.parentSessionId !== state.companionId)) return false;
-  const session = state.sessions?.get(task.sessionId);
+  const session = state.sessions.get(task.sessionId);
   return !session?.scheduledWorker && !session?.skillReview && !session?.ownTime;
 }
 
-function currentWorker(task, id, state) {
-  const current = task?.id ? state.tasks.get(task.id) : task;
-  if (!userTask(current, state) || current.runId !== id) return;
-  const worker = state.runs.get(id);
-  if (!worker || worker.source === 'review' || worker.source === 'notification' ||
-      (worker.sessionId && worker.sessionId !== current.sessionId)) return;
-  return worker;
-}
-
-function outcome(taskId, runId, state) {
-  const worker = currentWorker(state.tasks.get(taskId), runId, state);
-  if (!worker || worker.stopRequested) return;
-  if (worker.status === 'failed') return 'work-failed';
-  if (worker.status === 'returned' && (worker.changedFiles || worker.files?.length || worker.writtenFiles?.length))
-    return 'work-success';
-}
-
-export function reportVoice(run, state, reports = Object.entries(run?.reportedRuns ?? {})) {
-  if (run?.source !== 'notification' || (run.status && run.status !== 'returned')) return;
-  const results = reports.map(([taskId, runId]) => outcome(taskId, runId, state));
-  if (results.includes('work-failed')) return 'work-failed';
-  if (!results.includes('work-success') || state.interactions.size) return;
+function liveTasks(state) {
+  const live = [];
   for (const task of state.tasks.values()) {
-    const status = state.runs.get(task.runId)?.status;
-    if (userTask(task, state) && (status === 'running' || status === 'queued')) return;
+    const run = state.runs.get(task.runId);
+    if (userTask(task, state) && (run?.status === 'running' || run?.status === 'queued')) live.push(run);
   }
-  return 'work-success';
+  return live;
 }
 
 export class VoiceDirector {
@@ -140,241 +62,248 @@ export class VoiceDirector {
     this.save = save;
     this.random = random;
     this.lastHead = -Infinity;
-    this.headCount = 0;
-    this.lastPause = null;
-    this.handled = new Set();
+    this.typing = {};
+    this.lastEnd = -Infinity;
+    const now = Date.now();
+    // Keep the small per-line history, never a log of event or task IDs.
+    for (const [key, item] of Object.entries(history)) {
+      const takes = player.events.get(key)?.takes;
+      if (!Number.isFinite(item?.at) || !(takes?.some(t => t.id === item.id) || key === 'daily-intro')) {
+        delete history[key];
+      } else {
+        // Migrate the previous per-situation record without its old shared cooldown.
+        if (!item.day && (key.startsWith('daily-') || handheld.has(key))) {
+          item.day = roomDay(item.at);
+          if (handheld.has(key)) item.skip = true;
+        }
+        if (Number.isFinite(item.end) && item.at <= now && item.end - item.at <= 5000)
+          this.lastEnd = Math.max(this.lastEnd, item.end);
+      }
+    }
   }
 
   stop(hiddenAction) {
-    // A nap or handheld animation may already be underway when the renderer
-    // catches up. Preserve the separate welcome-on-return entry.
-    if (everyday[hiddenAction]) this.action = hiddenAction;
-    this.cue = null;
-    this.starting = null;
+    if (hiddenAction && hiddenAction !== 'seated-greeting') this.action = hiddenAction;
+    this.cue = this.starting = this.pause = null;
     this.player.stop();
-    this.lastPause = null;
-    this.displays = null;
   }
 
-  // Consume an event before the probability draw, even if it stays silent.
-  // This is independent of the A/B history, which tracks audible lines only.
-  claim(kind, id) {
-    const token = kind + ':' + id;
-    if (this.handled.has(token)) return false;
-    this.handled.add(token);
-    return true;
-  }
-
-  // Only a fresh live record can authorize its first presentation. History,
-  // snapshots and a later repaint of the same bubble have no callback.
-  whenDisplayed(record, show) {
-    this.displays ??= new WeakMap();
-    this.displays.set(record, show);
-  }
-
-  takeDisplay(record) {
-    const show = this.displays?.get(record);
-    if (show) this.displays.delete(record);
-    return show;
-  }
-
-  remember(key, id, now) {
-    const old = this.history[key];
-    this.history[key] = {at:now, id, streak:old?.id === id ? 2 : 1};
-    this.save(this.history);
-  }
-
-  cancelFocus() {
-    if (this.cue?.event.key.startsWith('focus-')) this.cue = null;
-  }
-
-  leavePhase() {
-    this.lastPause = null;
-    this.cancelFocus();
-    if (this.starting?.event.key.startsWith('focus-')) this.cancelLead();
-  }
-
-  cancelLead() {
-    this.player.cancelBeforeStart?.();
-    this.starting = null;
+  cancel(kind) {
+    if (this.cue?.event.key.startsWith(kind)) this.cue = null;
+    if (this.starting?.event.key.startsWith(kind)) {
+      this.player.cancelBeforeStart();
+      this.starting = null;
+    }
   }
 
   disconnected() {
-    this.leavePhase();
-    this.displays = null;
-    if (this.cue?.event.key.startsWith('work-')) this.cue = null;
-    if (this.starting?.event.key.startsWith('work-')) this.cancelLead();
+    this.cancel('focus-');
+    this.cancel('work-');
+    this.pause = this.phase = this.batch = null;
   }
 
-  get touching() {
-    return this.player.active && this.playingKey?.startsWith('touch-');
-  }
-
-  currentCue(now) {
-    if (this.cue && (now > this.cue.expires || !this.cue.valid())) this.cue = null;
-    return this.cue;
-  }
-
-  blocksChime(now) {
-    return this.player.active || this.currentCue(now)?.priority >= timerPriority;
-  }
-
-  work(event, previous, state, now) {
-    if (event.type === 'interaction') {
-      const {id, kind} = event.interaction;
-      const task = [...state.tasks.values()].find(t => t.sessionId === event.sessionId);
-      if (!userTask(task, state)) return;
-      const runId = event.runId ?? task.runId;
-      const valid = () => {
-        const worker = currentWorker(task, runId, state);
-        return state.interactions.has(id) && worker?.status === 'running' && !worker.stopRequested;
-      };
-      if (!valid() || !this.claim('ask', id)) return;
-      const key = kind === 'input' || kind === 'editor' ? 'work-stuck' : 'work-check';
-      this.offer(key, now, valid);
-      return;
+  remember(key, id, now, end) {
+    const last = this.history[key];
+    const item = {at:now, end, id, streak:last?.id === id ? 2 : 1};
+    if (key.startsWith('daily-') || handheld.has(key)) item.day = roomDay(now);
+    if (handheld.has(key)) item.skip = true;
+    if (key.startsWith('focus-')) {
+      item.group = this.group;
+      item.round = this.phase?.round;
     }
-    const {task, run} = event;
-    if (event.type !== 'run' || !userTask(task, state) || run?.id !== task.runId || previous === run.status ||
-        !['delegation','user','resume'].includes(run.source)) return;
-    const current = () => currentWorker(task, run.id, state);
-    if (run.status === 'running' && !run.stopRequested && (previous == null || previous === 'queued')) {
-      if (!this.claim('start', run.id)) return;
-      const key = run.source === 'delegation' ? 'work-accept' : 'work-continue';
-      this.offer(key, now, () => {
-        const worker = current();
-        return worker?.status === 'running' && !worker.stopRequested;
-      });
-    } else if (run.status === 'stopped' && previous === 'running' && run.stopRequested) {
-      if (this.claim('end', run.id)) this.offer('work-cancel', now, () => current()?.status === 'stopped');
-    }
+    this.history[key] = item;
+    this.lastEnd = end;
+    this.save(this.history);
   }
 
-  report(run, state, now) {
-    // One visible report may cover several workers. A later summary that
-    // repeats one of them must not turn it into another announcement.
-    const fresh = Object.entries(run.reportedRuns ?? {}).filter(([taskId, id]) =>
-      outcome(taskId, id, state) && this.claim('end', id));
-    const key = reportVoice(run, state, fresh);
-    if (key) this.offer(key, now, () => state.runs.get(run.id) === run && reportVoice(run, state, fresh) === key);
+  free(key, now) {
+    const gap = key === 'touch-gaming' ? 2000 : 3000;
+    return !this.player.active && now - this.lastEnd >= gap;
   }
 
-  // At most one short-lived cue for the current event. Missing a cue never
-  // results in an audio callback from a late download or a later loop.
+  // Only a cue tied to the current action can span ticks. Busy arrivals
+  // are discarded at the source, including during the silent lead-in.
   offer(key, now, valid = () => true) {
     const event = this.player.events.get(key);
-    if (!event || !valid()) return false;
-    const rank = priority(key);
-    if (this.currentCue(now)?.priority >= rank) return false;
-    if (this.player.active && (!this.playingKey || priority(this.playingKey) >= rank)) return false;
-    const take = chooseTake(event, this.history, now, this.random);
-    if (!take) return false;
-    // A touch starts its expression immediately. A higher cue can still win
-    // during the silent lead-in, but never cut a word or replay the loser.
-    if (this.player.active) {
-      if (!this.player.cancelBeforeStart?.(take.id)) return false;
-      this.starting = null;
+    if (!event || this.cue || !this.free(key, now) || !valid()) return false;
+    const last = this.history[key];
+    if (key.startsWith('daily-') && last?.day === roomDay(now)) return false;
+    if (key.startsWith('work-')) {
+      const keys = key === 'work-success' ? [key] : ['work-accept','work-continue'];
+      if (keys.some(k => this.history[k]?.at <= now && now - this.history[k].at < workGap)) return false;
     }
-    const wait = event.sync === 'action' ? take.referenceStartFrame * 1000 / 30 : 0;
-    this.cue = {event, take, valid, priority:rank, expires: now + wait + (key.startsWith('work-') ? 8000 : 4500)};
+    this.cue = {event, take:chooseTake(event, this.history, this.random), valid};
     return true;
   }
 
+  // First in each typing stretch / handheld day, then miss once and draw
+  // 1 in 4 until the next hit. Mean repeat distance = 1 + 4 opportunities.
+  occasional(key, now) {
+    const daily = handheld.has(key);
+    const last = daily ? this.history[key] : this.typing[key];
+    if (!last || (daily && last.day !== roomDay(now))) return true;
+    if (!last.skip) return this.random() < .25;
+    last.skip = false;
+    if (daily) this.save(this.history);
+    return false;
+  }
+
   play(now, late = 0) {
-    const {event, take} = this.cue;
-    this.starting = this.cue;
+    const cue = this.cue;
     this.cue = null;
-    const started = this.player.play(take.id, late, () => {
+    const {event, take} = cue;
+    const key = event.key;
+    const gesture = gestures[event.baseAction] === key;
+    if (!this.free(key, now) || ((gesture || handheld.has(key)) && !this.occasional(key, now))) return false;
+    this.starting = cue;
+    const started = this.player.play(take.id, late, duration => {
       this.starting = null;
-      this.remember(event.key, take.id, now);
+      if (gesture) this.typing[key] = {skip:true};
+      this.remember(key, take.id, now, now + duration);
+    }, end => {
+      this.lastEnd = this.history[key].end = end;
+      this.save(this.history);
     });
-    if (started) this.playingKey = event.key;
-    else this.starting = null;
+    if (!started) this.starting = null;
     return started;
   }
 
-  touch(action, now, cheek = false) {
-    let key;
-    if (cheek) key = 'touch-cheek';
-    else if (action === 'handheld-play') {
-      if (this.gamingTouch) return false;
-      this.gamingTouch = true;
-      key = 'touch-gaming';
-    } else {
-      if (now - this.lastHead > 20_000) this.headCount = 0;
+  touch(action, now) {
+    let key = 'touch-gaming';
+    if (action !== 'handheld-play') {
+      const gap = now - this.lastHead;
       this.lastHead = now;
-      this.headCount++;
-      if (this.headCount > 2) return false;
-      key = this.headCount === 1 ? 'touch-head' : 'touch-again';
+      if (gap >= 8000) {
+        this.headCount = 1;
+        key = 'touch-head';
+      } else {
+        if (this.headCount >= 3) return false;
+        this.headCount = gap > 4500 ? 1 : this.headCount + 1;
+        if (this.headCount !== 3) return false;
+        key = 'touch-again';
+      }
     }
     return this.offer(key, now) && this.play(now);
   }
 
-  timer(action, phase, settings, now, previous) {
-    // Pause/resume share the work phase ID. They are separate from its
-    // entry and from the final boundary, where there is no next phase.
-    const paused = this.lastPause;
-    if (action === 'settings' && settings.sound) return false;
-    if (action === 'pause' && settings.sound && phase?.kind === 'work' && phase.paused) {
-      if (paused?.id === phase.id || previous?.paused || (previous && previous.id !== phase.id)) return false;
-      this.leavePhase();
-      this.lastPause = {id:phase.id, at:now, notified:false};
-      return false;
+  // Only the first running worker and final delivery of the current batch
+  // can speak. A command receipt or a repeated summary is not a new batch.
+  work(event, previous, state, now, eligible) {
+    const {task, run} = event;
+    if (!run || previous === run.status) return;
+    if (run.source === 'notification') {
+      if (run.status !== 'returned' || !this.batch?.closed || !this.batch.lastId) return;
+      const reports = Object.entries(run.reportedRuns ?? {});
+      // An earlier worker's delayed report can arrive after the last worker finishes.
+      if (!reports.some(([,id]) => id === this.batch.lastId)) return;
+      const batch = this.batch;
+      this.batch = null;
+      if (!eligible || batch.failed || !batch.delivered) return;
+      const valid = () => !state.interactions.size && !liveTasks(state).length &&
+        reports.every(([taskId,id]) => state.tasks.get(taskId)?.runId === id &&
+          state.runs.get(id)?.status === 'returned' && !state.runs.get(id).stopRequested);
+      this.offer('work-success', now, valid);
+      return;
     }
+    if (!userTask(task, state) || task.runId !== run.id || run.sessionId !== task.sessionId ||
+        !['delegation','user','resume'].includes(run.source)) return;
+    if (run.status === 'running' && !run.stopRequested && (previous == null || previous === 'queued')) {
+      const first = !this.batch || this.batch.closed;
+      if (first) this.batch = {delivered:false, failed:false, closed:false};
+      if (!first || !eligible || liveTasks(state).some(r => r.id !== run.id && r.status === 'running')) return;
+      this.offer(run.source === 'delegation' ? 'work-accept' : 'work-continue', now, () => {
+        const current = state.runs.get(run.id);
+        return state.tasks.get(task.id)?.runId === run.id && current?.status === 'running' && !current.stopRequested;
+      });
+    } else if (this.batch && !this.batch.closed && run.status !== 'queued' && run.status !== 'running') {
+      if (previous === 'running') {
+        this.batch.lastId = run.id;
+        if (run.status !== 'returned' || run.stopRequested) this.batch.failed = true;
+        else if (run.changedFiles || run.files?.length || run.writtenFiles?.length) this.batch.delivered = true;
+      }
+      this.batch.closed = !liveTasks(state).length;
+    }
+  }
+
+  // Consume only actual transitions. The original chime has its own listener.
+  timer({state, action, transitioned}, now, visible) {
+    if (!state) return;
+    const {phase, group, settings} = state;
+    const previous = this.phase;
+    this.phase = phase;
+    this.group = group?.startedAt;
+    if (phase?.kind === 'work' && !phase.paused && (!previous || previous.paused || previous.id !== phase.id)) {
+      if (this.cue && !this.cue.event.key.startsWith('focus-')) this.cue = null;
+      if (this.starting && !this.starting.event.key.startsWith('focus-')) this.cancel(this.starting.event.key);
+    }
+    if (action === 'settings' && !settings.sound) {
+      this.pause = null;
+      this.cancel('focus-');
+    }
+    if (phase?.id === previous?.id && phase?.paused === previous?.paused) return;
+    const paused = this.pause;
+    this.pause = null;
+    this.cancel('focus-');
+    if (!settings.sound || !visible) return;
+    const sameGroup = key => this.group != null && this.history[key]?.group === this.group;
+    if (action === 'pause' && phase?.kind === 'work' && phase.paused && previous?.id === phase.id) {
+      this.pause = {at:now, id:phase.id, checked:sameGroup('focus-pause')};
+      return;
+    }
+    if (phase?.paused) return;
     if (action === 'resume') {
-      if (!paused || paused.id !== phase?.id || phase.paused || phase.kind !== 'work') return false;
-      this.leavePhase();
-      return settings.sound && now - paused.at >= 30_000 && this.claim('resume', phase.id) &&
+      if (paused && phase?.id === paused.id && now - paused.at >= 30_000 && !sameGroup('focus-resume'))
         this.offer('focus-resume', now);
+      return;
     }
-    if ((action === 'start' || action === 'tick') && phase && !this.claim('phase', phase.id)) return false;
-    this.leavePhase();
-    if (!settings.sound || phase?.paused) return false;
-    if (action === 'start') return phase?.kind === 'work' && phase.round === 1 && this.offer('focus-start', now);
-    if (action !== 'tick') return false;
+    if (action === 'start' && phase?.round === 1 && phase.kind === 'work') {
+      this.offer('focus-start', now);
+      return;
+    }
+    if (action !== 'tick' || !transitioned || !previous || previous.paused) return;
     if (!phase) {
-      if (!previous || previous.kind !== 'work' || previous.round !== settings.rounds || previous.paused ||
-          !this.claim('complete', previous.id)) return false;
-      return this.offer('focus-complete', now);
+      if (previous.kind === 'work' && previous.round === settings.rounds) this.offer('focus-complete', now);
+    } else if (phase.kind === 'longRest') this.offer('focus-long', now);
+    else if (phase.kind === 'rest') {
+      if (this.random() < .70) this.offer(this.random() < .5 ? 'focus-done' : 'focus-rest', now);
+    } else if (phase.kind === 'work' && phase.round > 1) {
+      if (phase.round === settings.rounds) this.offer('focus-last', now);
+      else if (!(sameGroup('focus-next') && this.history['focus-next'].round === phase.round - 1) &&
+               this.random() < .30) this.offer('focus-next', now);
     }
-    if (phase.kind === 'longRest') return this.offer('focus-long', now);
-    if (phase.kind === 'rest') return this.offer(this.random() < .5 ? 'focus-done' : 'focus-rest', now);
-    if (phase.kind !== 'work' || phase.round <= 1) return false;
-    return this.offer(phase.round === settings.rounds ? 'focus-last' : 'focus-next', now);
   }
 
   step(facts, scene, out) {
     const {now} = facts;
-    const entered = scene.action !== this.action;
+    const entered = this.action !== scene.action;
     this.action = scene.action;
-    if (entered && scene.action === 'handheld-play') this.gamingTouch = false;
-    if (!facts.audible) { this.stop(); return; }
-    // The user can answer a card or interrupt an action in the few frames
-    // between the first expression and the first audio sample.
-    const lead = this.starting;
-    if (lead && (!lead.valid() || !allowed(lead.event, facts, scene))) this.cancelLead();
-    if (this.lastPause && !this.lastPause.notified && now - this.lastPause.at >= 2000) {
-      const paused = this.lastPause;
-      paused.notified = true;
-      if (this.claim('pause', paused.id)) this.offer('focus-pause', now, () => this.lastPause === paused);
+    if (entered && scene.action !== 'typing' && !gestures[scene.action]) this.typing = {};
+    if (!facts.visible) { this.stop(); return; }
+
+    const allowed = ({event, valid}) => {
+      if (facts.focusing && !event.key.startsWith('focus-')) return false;
+      if (event.key === 'life-music' && !facts.musicPlaying) return false;
+      if (event.key.startsWith('life-') && (scene.pending || scene.action !== event.baseAction)) return false;
+      return valid();
+    };
+    if (this.starting && !allowed(this.starting)) this.cancel(this.starting.event.key);
+    if (this.cue && !allowed(this.cue)) this.cue = null;
+    if (this.pause && !this.pause.checked && now - this.pause.at >= 2000) {
+      this.pause.checked = true;
+      this.offer('focus-pause', now);
     }
-    if (entered) {
-      const key = onEntry(scene, facts, out);
-      if (key) this.offer(key, now);
+    if (entered && !scene.pending && !facts.focusing) {
+      const key = onEntry(scene.action, facts, out);
+      if (key && (key !== 'life-music' || facts.musicPlaying)) this.offer(key, now);
     }
-    const cue = this.currentCue(now);
-    if (!cue) return;
-    const {event, take} = cue, key = event.key;
-    if (scene.pending || (scene.touching && cue.priority < timerPriority) || !allowed(event, facts, scene)) {
-      this.cue = null;
-      return;
-    }
+    if (!this.cue) return;
+    const {event, take} = this.cue;
+    if (scene.pending || scene.touching) { this.cue = null; return; }
     if (scene.action !== event.baseAction) {
-      if (cue.entered) this.cue = null;
-      else if (alternatives[key]?.includes(scene.action)) this.play(now);
+      if (alternatives[event.key]?.includes(scene.action)) this.play(now);
+      else this.cue = null;
       return;
     }
-    cue.entered = true;
     const late = event.sync === 'action' ? scene.frame - take.referenceStartFrame : 0;
     if (late < 0) return;
     if (late > 5) this.cue = null;

@@ -15,7 +15,7 @@
       "scene": "早安",
       "baseAction": "startup-greeting",
       "sync": "action",
-      "triggerHint": "05:00–10:59 当天首次启动，在原问候发声点播放。",
+      "triggerHint": "非首次见面，当天首次起身问候，05:00～10:59。",
       "takes": [
         {
           "id": "01A",
@@ -48,7 +48,7 @@
       "scene": "午后见面",
       "baseAction": "startup-greeting",
       "sync": "action",
-      "triggerHint": "11:00–16:59 当天首次启动，在原问候发声点播放。",
+      "triggerHint": "当天首次起身问候，11:00～16:59。",
       "takes": [
         {
           "id": "02A",
@@ -81,7 +81,7 @@
       "scene": "傍晚归来",
       "baseAction": "startup-greeting",
       "sync": "action",
-      "triggerHint": "17:00–22:59 当天首次启动，抬头面向用户时播放。",
+      "triggerHint": "当天首次起身问候，17:00～22:59。",
       "takes": [
         {
           "id": "03A",
@@ -114,7 +114,7 @@
       "scene": "深夜见面",
       "baseAction": "startup-greeting",
       "sync": "action",
-      "triggerHint": "23:00–04:59 触发起身问候时，轻声播一次。",
+      "triggerHint": "当天首次起身问候，23:00～次日 04:59。",
       "takes": [
         {
           "id": "04A",
@@ -147,7 +147,7 @@
       "scene": "再次打开",
       "baseAction": "seated-greeting",
       "sync": "action",
-      "triggerHint": "同一应用日再次启动，坐姿问候看向用户时。距上次问候至少 30 分钟。",
+      "triggerHint": "同一应用日重开，实际播放坐姿问候。",
       "takes": [
         {
           "id": "05A",
@@ -180,7 +180,7 @@
       "scene": "离开后回来",
       "baseAction": "seated-greeting",
       "sync": "action",
-      "triggerHint": "离开窗口至少 30 分钟，回到房间且坐姿招呼实际开始时。",
+      "triggerHint": "隐藏满 30 分钟返回，原程序自然执行坐姿挥手。",
       "takes": [
         {
           "id": "06A",
@@ -214,7 +214,7 @@
       "baseAction": "seated-idle",
       "sync": "touch",
       "overlay": "touch-idle",
-      "triggerHint": "空闲时首次有效点击头部，反馈开始时。冷却内无效点击不计数。",
+      "triggerHint": "新一轮普通轻触的第一次，停止满 8 秒重置。",
       "takes": [
         {
           "id": "07A",
@@ -248,7 +248,7 @@
       "baseAction": "seated-idle",
       "sync": "touch",
       "overlay": "touch-idle",
-      "triggerHint": "20 秒内第二次有效摸头时，替代首次回应。第三次起静音至本轮结束。",
+      "triggerHint": "相邻有效轻触间隔不超过 4.5 秒，第三次回应，本轮不再重复。",
       "takes": [
         {
           "id": "08A",
@@ -275,39 +275,6 @@
       ]
     },
     {
-      "id": 9,
-      "key": "touch-cheek",
-      "group": "触碰互动",
-      "scene": "轻点脸颊",
-      "baseAction": "seated-idle",
-      "sync": "current",
-      "triggerHint": "闲坐时点中脸颊可触发独立回应，同一次点击不会再触发摸头。",
-      "takes": [
-        {
-          "id": "09A",
-          "variant": "A",
-          "line": "えへへ～",
-          "clip": "clips/09a.json",
-          "audio": "audio/touch/touch-cheek-a.wav",
-          "referenceStartFrame": 490,
-          "startFrame": 3,
-          "frames": 38,
-          "samples": 40320
-        },
-        {
-          "id": "09B",
-          "variant": "B",
-          "line": "ちょっと、照れちゃうよ。",
-          "clip": "clips/09b.json",
-          "audio": "audio/touch/touch-cheek-b.wav",
-          "referenceStartFrame": 490,
-          "startFrame": 4,
-          "frames": 58,
-          "samples": 66240
-        }
-      ]
-    },
-    {
       "id": 10,
       "key": "touch-gaming",
       "group": "触碰互动",
@@ -315,7 +282,7 @@
       "baseAction": "handheld-play",
       "sync": "touch",
       "overlay": "touch-handheld",
-      "triggerHint": "掌机游玩时有效触碰头部，替代普通摸头语音。每局最多一次。",
+      "triggerHint": "掌机轻触成功，上一句结束至少 2 秒，不限每局次数。",
       "takes": [
         {
           "id": "10A",
@@ -348,7 +315,7 @@
       "scene": "久坐打哈欠",
       "baseAction": "recline-and-yawn",
       "sync": "action",
-      "triggerHint": "用户久未操作，Miku 自己打字时恰好后仰打哈欠，张嘴时偶尔播。专注和委托中静音。",
+      "triggerHint": "持续打字中后仰打哈欠，按每段打字的独立记录抽取。",
       "takes": [
         {
           "id": "11A",
@@ -375,46 +342,13 @@
       ]
     },
     {
-      "id": 12,
-      "key": "life-sleep",
-      "group": "房间日常",
-      "scene": "准备小睡",
-      "baseAction": "fall-asleep",
-      "sync": "action",
-      "triggerHint": "进入小睡动作，头还没趴下时。仅夜间偶尔播放，不播给已睡着的循环。",
-      "takes": [
-        {
-          "id": "12A",
-          "variant": "A",
-          "line": "おやすみなさい。",
-          "clip": "clips/12a.json",
-          "audio": "audio/life/life-sleep-a.wav",
-          "referenceStartFrame": 25,
-          "startFrame": 9,
-          "frames": 47,
-          "samples": 43200
-        },
-        {
-          "id": "12B",
-          "variant": "B",
-          "line": "ちょっとだけ、寝るね。",
-          "clip": "clips/12b.json",
-          "audio": "audio/life/life-sleep-b.wav",
-          "referenceStartFrame": 19,
-          "startFrame": 7,
-          "frames": 65,
-          "samples": 77760
-        }
-      ]
-    },
-    {
       "id": 13,
       "key": "life-wake",
       "group": "房间日常",
       "scene": "睡醒",
       "baseAction": "wake-up",
       "sync": "action",
-      "triggerHint": "自然醒来时，抬起头播放。被消息或任务叫醒时跳过。",
+      "triggerHint": "自然睡醒时抬头。任务、消息或回来问候唤醒时跳过。",
       "takes": [
         {
           "id": "13A",
@@ -447,7 +381,7 @@
       "scene": "拿起掌机",
       "baseAction": "handheld-pickup",
       "sync": "action",
-      "triggerHint": "闲置转入掌机活动，掌机拿稳时小概率播放。",
+      "triggerHint": "主动拿起掌机，拿稳时。每日首次必选，之后低概率。",
       "takes": [
         {
           "id": "14A",
@@ -480,7 +414,7 @@
       "scene": "放回掌机",
       "baseAction": "handheld-dock",
       "sync": "action",
-      "triggerHint": "完整玩完一局并放回掌机时。被用户或任务打断则跳过。",
+      "triggerHint": "完整玩完自然放回掌机。每日首次必选，之后低概率。",
       "takes": [
         {
           "id": "15A",
@@ -513,7 +447,7 @@
       "scene": "听到喜欢的歌",
       "baseAction": "headphone-listen",
       "sync": "action",
-      "triggerHint": "她自己打字时扶耳机，且正在播放音乐，偶尔轻声回应。只切歌不播。",
+      "triggerHint": "持续打字时实际扶耳机且正在播放音乐。只切歌不触发。",
       "takes": [
         {
           "id": "16A",
@@ -546,7 +480,7 @@
       "scene": "首次专注",
       "baseAction": "idle-to-typing",
       "sync": "action",
-      "triggerHint": "第一轮计时已开始，倒计时出现时。设置预览、重开面板不播。",
+      "triggerHint": "一组首轮实际开始。单轮计划只选 17 作为开始语。",
       "takes": [
         {
           "id": "17A",
@@ -579,7 +513,7 @@
       "scene": "一轮结束",
       "baseAction": "typing-to-idle",
       "sync": "action",
-      "triggerHint": "非最后一轮自然到时，短休息开始。与「开始短休」二选一。",
+      "triggerHint": "非末轮自然结束转短休，与 19 合计 70% 概率，二选一。",
       "takes": [
         {
           "id": "18A",
@@ -612,7 +546,7 @@
       "scene": "开始短休",
       "baseAction": "seated-idle",
       "sync": "current",
-      "triggerHint": "进入短休且本轮没播「一轮结束」时。倒计时切换后播一次。",
+      "triggerHint": "进入短休，与 18 共用一次机会，等概率选择其中一条。",
       "takes": [
         {
           "id": "19A",
@@ -645,7 +579,7 @@
       "scene": "开始长休",
       "baseAction": "seated-idle",
       "sync": "current",
-      "triggerHint": "长休倒计时首次出现。替代普通结束和短休提示。",
+      "triggerHint": "自然进入长休时触发，不叠加短休语音。",
       "takes": [
         {
           "id": "20A",
@@ -678,7 +612,7 @@
       "scene": "下一轮",
       "baseAction": "idle-to-typing",
       "sync": "action",
-      "triggerHint": "休息自然结束，新一轮计时开始。最后一轮使用「最后冲刺」。",
+      "triggerHint": "自然进入非首非末轮，30% 概率，不能连续两轮触发。",
       "takes": [
         {
           "id": "21A",
@@ -711,7 +645,7 @@
       "scene": "最后冲刺",
       "baseAction": "typing",
       "sync": "current",
-      "triggerHint": "多轮计划的最后一轮开始时。单轮计划只播「首次专注」。",
+      "triggerHint": "多轮计划进入最后一轮，替代 21。",
       "takes": [
         {
           "id": "22A",
@@ -744,7 +678,7 @@
       "scene": "手动暂停",
       "baseAction": "seated-idle",
       "sync": "current",
-      "triggerHint": "用户手动暂停专注满 2 秒仍未恢复时。系统休眠、断开和休息暂停不播。",
+      "triggerHint": "工作阶段手动暂停满 2 秒仍未恢复，每组最多一次。",
       "takes": [
         {
           "id": "23A",
@@ -777,7 +711,7 @@
       "scene": "继续专注",
       "baseAction": "typing",
       "sync": "current",
-      "triggerHint": "手动暂停至少 30 秒后主动恢复原轮次。不与下一轮提示叠播。",
+      "triggerHint": "手动暂停至少 30 秒后主动恢复同一轮，每组最多一次。",
       "takes": [
         {
           "id": "24A",
@@ -810,7 +744,7 @@
       "scene": "全部完成",
       "baseAction": "typing-to-idle",
       "sync": "action",
-      "triggerHint": "末轮自然计时结束且整组完成。跳过、提前结束或关窗不庆祝。",
+      "triggerHint": "末轮自然结束且整组完成。手动跳过和提前结束不触发。",
       "takes": [
         {
           "id": "25A",
@@ -843,7 +777,7 @@
       "scene": "接受委托",
       "baseAction": "typing",
       "sync": "current",
-      "triggerHint": "用户委托首次从等待进入执行，确认任务确实已开工时。排队时不播。",
+      "triggerHint": "一批用户委托首次真正开始，和 27 共享 5 分钟间隔。",
       "takes": [
         {
           "id": "26A",
@@ -876,7 +810,7 @@
       "scene": "继续旧任务",
       "baseAction": "typing",
       "sync": "current",
-      "triggerHint": "用户提出追加要求，原委托的新一轮执行真正开始时，替代「接受委托」。",
+      "triggerHint": "追加要求或续做开始新一批工作，和 26 共享 5 分钟间隔。",
       "takes": [
         {
           "id": "27A",
@@ -903,53 +837,20 @@
       ]
     },
     {
-      "id": 28,
-      "key": "work-check",
-      "group": "智能体委托",
-      "scene": "需要确认",
-      "baseAction": "phone-pickup",
-      "sync": "action",
-      "triggerHint": "首次出现需要用户操作的确认卡片，卡片可见时播放。相同事项只播一次。",
-      "takes": [
-        {
-          "id": "28A",
-          "variant": "A",
-          "line": "ねえ、ちょっといい？",
-          "clip": "clips/28a.json",
-          "audio": "audio/work/work-check-a.wav",
-          "referenceStartFrame": 57,
-          "startFrame": 6,
-          "frames": 72,
-          "samples": 87720
-        },
-        {
-          "id": "28B",
-          "variant": "B",
-          "line": "これ、確認してくれる？",
-          "clip": "clips/28b.json",
-          "audio": "audio/work/work-check-b.wav",
-          "referenceStartFrame": 57,
-          "startFrame": 7,
-          "frames": 70,
-          "samples": 82440
-        }
-      ]
-    },
-    {
       "id": 29,
-      "key": "work-stuck",
-      "group": "智能体委托",
-      "scene": "工作受阻",
+      "key": "life-chin",
+      "group": "房间日常",
+      "scene": "托腮思考",
       "baseAction": "chin-rest",
       "sync": "action",
-      "triggerHint": "需要用户补充信息才能继续，问题气泡出现时。与确认卡和终止失败互斥。",
+      "triggerHint": "持续打字时托腮思考。只跟随托腮动作，不依赖工作状态提示。",
       "takes": [
         {
           "id": "29A",
           "variant": "A",
           "line": "うーん……",
           "clip": "clips/29a.json",
-          "audio": "audio/work/work-stuck-a.wav",
+          "audio": "audio/life/life-chin-a.wav",
           "referenceStartFrame": 55,
           "startFrame": 8,
           "frames": 66,
@@ -960,7 +861,7 @@
           "variant": "B",
           "line": "うーん、どうしよう。",
           "clip": "clips/29b.json",
-          "audio": "audio/work/work-stuck-b.wav",
+          "audio": "audio/life/life-chin-b.wav",
           "referenceStartFrame": 55,
           "startFrame": 9,
           "frames": 97,
@@ -975,7 +876,7 @@
       "scene": "工作完成",
       "baseAction": "phone-reading",
       "sync": "current",
-      "triggerHint": "任务成功且交付结果已显示时。仅返回解释、仍有待办或未写入文件时不播。",
+      "triggerHint": "一批用户委托结束且实际交付文件，最终汇报确认后最多一次，独立间隔 5 分钟。",
       "takes": [
         {
           "id": "30A",
@@ -998,72 +899,6 @@
           "startFrame": 9,
           "frames": 62,
           "samples": 66120
-        }
-      ]
-    },
-    {
-      "id": 31,
-      "key": "work-failed",
-      "group": "智能体委托",
-      "scene": "执行失败",
-      "baseAction": "phone-reading",
-      "sync": "current",
-      "triggerHint": "任务最终失败且错误提示已显示。自动重试、临时断线和用户取消不播。",
-      "takes": [
-        {
-          "id": "31A",
-          "variant": "A",
-          "line": "ごめん、うまくいかなかった。",
-          "clip": "clips/31a.json",
-          "audio": "audio/work/work-failed-a.wav",
-          "referenceStartFrame": 66,
-          "startFrame": 9,
-          "frames": 93,
-          "samples": 112200
-        },
-        {
-          "id": "31B",
-          "variant": "B",
-          "line": "もう一度、試してみる？",
-          "clip": "clips/31b.json",
-          "audio": "audio/work/work-failed-b.wav",
-          "referenceStartFrame": 66,
-          "startFrame": 8,
-          "frames": 78,
-          "samples": 93960
-        }
-      ]
-    },
-    {
-      "id": 32,
-      "key": "work-cancel",
-      "group": "智能体委托",
-      "scene": "停止委托",
-      "baseAction": "typing-to-idle",
-      "sync": "action",
-      "triggerHint": "用户主动停止执行中的委托，收到停止确认后。取消排队或程序退出不播。",
-      "takes": [
-        {
-          "id": "32A",
-          "variant": "A",
-          "line": "うん、やめたよ。",
-          "clip": "clips/32a.json",
-          "audio": "audio/work/work-cancel-a.wav",
-          "referenceStartFrame": 1,
-          "startFrame": 7,
-          "frames": 50,
-          "samples": 55200
-        },
-        {
-          "id": "32B",
-          "variant": "B",
-          "line": "ここまでにしよう。",
-          "clip": "clips/32b.json",
-          "audio": "audio/work/work-cancel-b.wav",
-          "referenceStartFrame": 1,
-          "startFrame": 7,
-          "frames": 51,
-          "samples": 55200
         }
       ]
     }

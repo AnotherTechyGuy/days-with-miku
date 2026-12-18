@@ -119,7 +119,7 @@ export async function checkVoicePlayback(window) {
   const shots = process.env.MIKU_CHECK_SHOTS;
   const results = [];
   try {
-    assert.equal(new Set(ids).size,64);
+    assert.equal(new Set(ids).size,54);
     for (const [i,id] of ids.entries()) {
       const {image,...result} = await read('window.playbackCheck(' + i + ',' + !!shots + ')');
       assert.equal(result.id,id);

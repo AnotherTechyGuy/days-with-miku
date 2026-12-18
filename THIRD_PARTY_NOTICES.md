@@ -29,7 +29,7 @@ Days with Miku 是非官方同人项目。项目的 [MIT 许可证](LICENSE) 适
 | [Part 3](https://karent.jp/album/3852) | 11 フォニイ |
 
 - 欢迎语 `welcome.wav` 取自 [rinrin 的《ミクVoice vol.1》](https://piapro.jp/t/8w6J) 第 21 条，调低音高并柔化高频。
-- [C85-E1 日语配音](web/media/voice/ja/audio/) 收录本项目 [Miku 日语语音包 B Turbo 修订版](https://github.com/freezinlove/days-with-miku/commit/34239aac576557cc293674d0f9ad5c90b9bb6b63) 的 64 条原始录音，保留原素材的权利归属。
+- [C85-E1 日语配音](web/media/voice/ja/audio/) 收录本项目 [Miku 日语语音包 B Turbo 修订版](https://github.com/freezinlove/days-with-miku/commit/34239aac576557cc293674d0f9ad5c90b9bb6b63) 的 54 条原始录音，保留原素材的权利归属。
 - 九个界面音效归 Nintendo 所有，来自 [TOM-BadEN 整理的 Nintendo Switch Sounds Effect](https://github.com/TOM-BadEN/Nintendo-Switch-Sounds-Effect)。对应的原始音效名称见 [声音素材表](web/media/audio.md)。
 
 ## 随源码提供的第三方内容

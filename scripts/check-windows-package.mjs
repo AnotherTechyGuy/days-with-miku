@@ -27,6 +27,10 @@ const mediaFiles = execFileSync('git', ['ls-files', '-z', '--', 'music', 'web/me
 for (const name of mediaFiles) {
   assert.ok(readFileSync(join(app, name)).equals(readFileSync(name)), '音乐或语音文件缺失或内容不一致：' + name);
 }
+for (const dir of ['scene/voice/clips', 'web/media/voice/ja/audio']) {
+  const files = readdirSync(join(app, dir), {recursive:true, withFileTypes:true});
+  assert.equal(files.filter(file => file.isFile()).length, 54, dir);
+}
 assert.deepEqual(readdirSync(join(app, 'scene-assets')), [lock.bundle]);
 for (const name of Object.keys(lock.files)) assert.ok(existsSync(join(app, 'scene-assets', lock.bundle, name)), name);
 for (const module of ['three/examples/jsm/loaders/GLTFLoader.js', 'three/examples/jsm/utils/BufferGeometryUtils.js',

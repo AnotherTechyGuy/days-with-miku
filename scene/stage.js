@@ -218,7 +218,6 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   const player = performancePlayer(model, room.meta, preset, room.props, onCameraCue ?? cam.set,
     room.messages, room.popBubble, room.tickBubble, {start,touches});
   const headBone = model.scene.getObjectByName('頭'), headTip = model.scene.getObjectByName('頭先');
-  const eyes = ['左目','右目'].map(name => model.scene.getObjectByName(name));
   const actor = model.scene.getObjectByName('Miku_V4_arm');
   if (!actor) throw Error('缺少人物骨架');
   model.scene.updateMatrixWorld(true);
@@ -443,20 +442,6 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     /** Advance deterministically, for checks. */
     advance(ms) { for (let left=ms/1000; left>1e-7; left-=1/30) { const dt=Math.min(1/30,left); tick(dt); monitor(dt*1000); } draw(); },
     redraw() { dirty = true; },
-    // Use the projected eye line so the cheek targets follow turns and zoom.
-    cheekAt(x, y) {
-      const rect = canvas.getBoundingClientRect();
-      const [left, right] = eyes.map(eye => {
-        const p = eye.getWorldPosition(new T.Vector3()).project(camera);
-        return new T.Vector2(rect.left + (p.x + 1)*rect.width/2, rect.top + (1-p.y)*rect.height/2);
-      });
-      const across = left.clone().sub(right);
-      const down = new T.Vector2(-across.y, across.x);
-      if (down.y < 0) down.negate();
-      const center = left.lerp(right,.5).addScaledVector(down,.46);
-      const point = new T.Vector2(x,y);
-      return [-.57,.57].some(side => center.clone().addScaledVector(across,side).distanceTo(point) < across.length()*.24);
-    },
     /** Her head on the page: centre and radius in client pixels, or null when off screen. */
     head() {
       if (!headBone || !headTip) return null;

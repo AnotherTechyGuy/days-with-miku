@@ -27,4 +27,4 @@
 
 ## C85-E1 日语配音
 
-[voice/ja/audio/](voice/ja/audio/) 收录本仓库 B Turbo 日语修订包中的 64 条原声。对应的 [情景索引](../../scene/voice/README.md) 和 [接入指南](../../scene/voice/integration-guide.md) 说明了每条录音的面部动画、基底动作和播放时机。首次介绍使用 startup，后续按时段和离开时长选择 C85-E1 台词。
+[voice/ja/audio/](voice/ja/audio/) 收录本仓库 B Turbo 日语修订包中的 54 条原声。对应的 [情景索引](../../scene/voice/README.md) 和 [接入指南](../../scene/voice/integration-guide.md) 说明了每条录音的面部动画、基底动作和播放时机。首次介绍使用 startup，后续按时段和离开时长选择 C85-E1 台词。

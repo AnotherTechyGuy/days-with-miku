@@ -1,6 +1,6 @@
 {
  "clip": "voice-29-a-c85-e1",
- "action": "语音 · C85-E1 · 29A · 工作受阻",
+ "action": "语音 · C85-E1 · 29A · 托腮思考",
  "fps": 30,
  "frames": 66,
  "bodyFrames": 66,
@@ -1717,7 +1717,7 @@
  "voice": {
   "event": 29,
   "variant": "A",
-  "file": "audio/work/work-stuck-a.wav",
+  "file": "audio/life/life-chin-a.wav",
   "line": "うーん……",
   "startFrame": 8,
   "samples": 74280,

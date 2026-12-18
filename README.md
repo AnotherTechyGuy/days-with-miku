@@ -45,7 +45,7 @@ npm run desktop
 
 房间资源随仓库提供，无需安装 Blender。使用 Skill 扫描与补丁功能需要 Python 3.11 或更高版本。
 
-房间里的日语短句和面部动画也随仓库提供。查看 [32 个语音情景](scene/voice/README.md) 或 [桌面触发与 Three.js 接入指南](scene/voice/integration-guide.md)。
+房间里的日语短句和面部动画也随仓库提供。查看 [27 个语音情景](scene/voice/README.md) 或 [桌面触发与 Three.js 接入指南](scene/voice/integration-guide.md)。
 
 ### 配置模型
 

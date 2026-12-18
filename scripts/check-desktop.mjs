@@ -112,7 +112,7 @@ app.once('browser-window-created', async (_event, window) => {
       stage = '做法去重、正文、配套文件、归档和恢复';
       await methods.checkMethods(window, capture);
     } else if (process.argv.includes('--voice-playback')) {
-      stage = '64 条语音与 Three.js 面部叠加';
+      stage = '54 条语音与 Three.js 面部叠加';
       const { checkVoicePlayback } = await import('./check-desktop-voice-playback.mjs');
       await checkVoicePlayback(window);
     } else if (process.argv.includes('--voices')) {

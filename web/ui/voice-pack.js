@@ -16,7 +16,7 @@ export async function createVoicePack(stage, output) {
   const layer = stage.prepareVoiceLayer(supplement);
   const events = new Map(manifest.events.map(event => [event.key, event]));
   const loading = new Map(), ready = new Map();
-  let source, heard, scheduledAt;
+  let source, heard, finish, scheduledAt;
 
   async function load(take) {
     const [clip, buffer] = await Promise.all([
@@ -38,26 +38,27 @@ export async function createVoicePack(stage, output) {
     }
     return loading.get(key);
   }
-  function play(id, lateFrames = 0, onAudible = undefined) {
+  function play(id, lateFrames = 0, onStart = undefined, onEnd = undefined) {
     const take = ready.get(id);
-    if (!take || layer.active || context.state !== 'running') return false;
+    if (!take || source || layer.active || context.state !== 'running') return false;
     const {clip, buffer} = take;
     const node = context.createBufferSource();
     node.buffer = buffer;
     // The director samples every 100 ms. Crossed cues keep their authored audio
     // start; use the pre-roll to catch up, never trim the beginning of a word.
-    const start = context.currentTime - Math.min(lateFrames, clip.voice.startFrame - 1) / clip.fps;
+    const requested = context.currentTime;
+    const start = requested - Math.min(lateFrames, clip.voice.startFrame - 1) / clip.fps;
     const audioStart = start + (clip.voice.startFrame - 1) / clip.fps;
-    if (!layer.play(clip, () => {
-      heard?.();
-      return context.currentTime - start;
-    })) return false;
-    node.onended = () => {
-      node.disconnect();
-      if (source === node) { heard?.(); source = undefined; }
-      // Keep sampling the expression tail until the final neutral frame.
-    };
     try {
+      if (!layer.play(clip, () => {
+        heard?.();
+        return context.currentTime - start;
+      })) return false;
+      node.onended = () => {
+        node.disconnect();
+        if (source === node) { heard?.(); finish?.(); source = undefined; }
+        // Keep sampling the expression tail until the final neutral frame.
+      };
       node.connect(output);
       node.start(audioStart);
       source = node;
@@ -65,29 +66,37 @@ export async function createVoicePack(stage, output) {
       heard = () => {
         if (context.currentTime < audioStart) return;
         heard = undefined;
-        onAudible?.();
+        // Count playback on the audio clock even when the output gain is zero.
+        const end = audioStart + buffer.duration;
+        onStart?.((end - requested) * 1000);
+        finish = () => {
+          finish = undefined;
+          onEnd?.(Date.now() - Math.max(0, context.currentTime - end) * 1000);
+        };
       };
       return true;
     } catch (error) {
       node.disconnect();
       layer.stop();
-      throw error;
+      console.warn('语音动画未能开始', id, error);
+      return false;
     }
   }
   function stop() {
     heard?.();
     heard = undefined;
+    finish?.();
     source?.stop();
     source = undefined;
     layer.stop();
   }
-  function cancelBeforeStart(replacementId) {
+  function cancelBeforeStart() {
     // A draw may not have observed the first audio sample yet. Check the
     // audio clock before cancelling both the source and its expression.
-    if ((replacementId != null && !ready.has(replacementId)) || !heard || context.currentTime >= scheduledAt) return false;
+    if (!heard || context.currentTime >= scheduledAt) return false;
     heard = undefined;
     stop();
     return true;
   }
-  return {events, preload, play, stop, cancelBeforeStart, get active() { return layer.active; }};
+  return {events, preload, play, stop, cancelBeforeStart, get active() { return !!source || layer.active; }};
 }

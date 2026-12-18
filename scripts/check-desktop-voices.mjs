@@ -35,25 +35,67 @@ export async function checkVoices(window, capture) {
   assert.ok((await read('window.samples')).some(t => Math.abs(t-(welcome.id==='05A'?1.1675:.99))<.001));
   await capture('voice-welcome');
   await until(idle, '问候未回到闲坐');
+  const finished = (await history())['daily-again'];
+  assert.ok(finished.end > finished.at);
   await reopen();
   await until(idle, '重复问候未回到闲坐');
-  assert.deepEqual((await history())['daily-again'],welcome);
+  assert.deepEqual((await history())['daily-again'],finished);
   assert.ok(!(await read('window.samples')).some(t => Math.abs(t-1.1675)<.001 || Math.abs(t-.99)<.001));
-  const {x,y} = await read('mikuCheck.head()');
-  for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({
-    type, x:Math.round(x), y:Math.round(y), button:'left', clickCount:1,
-  });
-  await until(async () => (await history())['touch-head'], '摸头没有触发对应反馈');
+  async function touch() {
+    const {x,y} = await read("mikuCheck.head()");
+    for (const type of ['mouseMove','mouseDown','mouseUp']) page.sendInputEvent({
+      type, x:Math.round(x), y:Math.round(y), button:'left', clickCount:1,
+    });
+    await until(() => read('mikuCheck.scene().touching'), '轻触没有进入原动作');
+  }
+  // Exercise the production audio-state listener independently of room visibility.
+  page.send('app:audio',{muted:true,background:false});
+  await until(() => read('mikuCheck.audioGain() === 0'), '应用没有静音');
+  await touch();
+  await until(async () => (await history())['touch-head'], '静音时没有推进轻触语音');
+  const head = (await history())['touch-head'];
+  assert.ok((await read('window.samples')).some(t => Math.abs(t-(head.id === '07A' ? .3575 : .7475))<.001));
   await capture('voice-head');
-  await wait(6500);
+  await wait(2600);
+  await touch();
+  await wait(2700);
+  assert.ok(!(await history())['touch-again']);
+  await touch();
+  await until(async () => (await history())['touch-again'], '连续第三次没有触发 08');
+  page.send('app:audio',{muted:false,background:false});
+  await until(() => read('mikuCheck.audioGain() > .99'), '应用没有解除静音');
+  await wait(3900);
   const phase = await read(`(async()=>{
     const {state}=await miku.pomodoro.command('status');
     return (await miku.pomodoro.command('start',{settings:{...state.settings, sound:true}})).state.phase;
   })()`);
   await until(async () => (await history())['focus-start'], '首次专注没有触发语音');
   await capture('voice-focus');
+  // Natural chime delivery is independent of an active focus line.
+  const before = await read('window.samples.length');
+  page.send('pomodoro:chime','rest');
+  await until(() => read('window.samples.length > ' + before), '专注语音期间原提示音被拦截');
+  await until(() => read("mikuCheck.scene().action === 'typing' && mikuCheck.scene().ready"), '未进入打字');
+  await wait(4800);
+  await touch();
+  await wait(500);
+  assert.equal((await history())['touch-head'].at,head.at,'工作倒计时内只允许原轻触动作');
   await read("miku.pomodoro.command('end',{phaseId:"+JSON.stringify(phase.id)+"})");
   await wait(600);
   assert.ok(!(await history())['focus-complete']);
+  await until(idle, '计时结束后未回到闲坐');
+  const visibility = (mode, awayMs) => page.send('room:visibility', {mode, long:true, awayMs});
+  async function returnToRoom() {
+    visibility('paused',60_000);
+    await until(() => read("document.getElementById('curtain').open"), '未隐藏房间');
+    visibility('visible',30*60_000);
+    await until(() => read("mikuCheck.scene().action === 'seated-greeting'"), '未执行坐姿归来问候');
+    await until(idle, '归来问候未回到闲坐');
+  }
+  await returnToRoom();
+  const returned = (await history())['daily-return'];
+  assert.ok(['06A','06B'].includes(returned?.id), '同日重开不能消耗归来问候次数');
+  await returnToRoom();
+  assert.deepEqual((await history())['daily-return'],returned, '同日再次离开归来只挥手');
   console.log('Voice cues verified', await history());
 }
