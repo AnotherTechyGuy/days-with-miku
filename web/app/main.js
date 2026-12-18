@@ -147,7 +147,7 @@ async function start() {
   }
   let voicedTransition = false;
   desktop.pomodoro.onChime(kind => {
-    if (!voicedTransition) music.chime(kind);
+    if (!voicedTransition && !voices?.blocksChime(Date.now())) music.chime(kind);
     voicedTransition = false;
   });
   const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: (state, action, transitioned) => {
@@ -382,7 +382,7 @@ async function start() {
   const herNow = createHerNow(store);
 
   // ---- director: product facts → performer and camera ----
-  const director = new Director({ startupVoice });
+  const director = new Director({ startupVoice, touchVoiceActive: () => !!voices?.touching });
   function canSpeak() {
     return !paused && visibility.mode === 'visible' && !nav.current() && !choosingMusic && sounds.canSpeak();
   }

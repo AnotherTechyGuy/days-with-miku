@@ -161,6 +161,40 @@ test('every shipped situation has a reachable event, including live work, timer 
   assert.equal(triggered.size,32);
 });
 
+test('only the highest eligible cue survives, regardless of arrival order', () => {
+  const keys = ['life-yawn','work-accept','touch-head','focus-rest','focus-long','focus-complete','work-check'];
+  for (const order of [keys, [...keys].reverse()]) {
+    const r = room();
+    for (const key of order) r.d.offer(key,0);
+    assert.equal(r.d.blocksChime(0),true);
+    assert.equal(r.d.touch('seated-idle',0),false);
+    r.d.step({now:100,audible:true},{action:'typing',frame:10,touching:true},{});
+    r.step('seated-idle',1,9000);
+    assert.deepEqual(r.log,['28A']);
+  }
+  const r = room();
+  r.d.offer('focus-rest',0);
+  r.d.offer('focus-long',0);
+  r.d.offer('focus-done',0);
+  r.d.offer('work-stuck',0,()=>false);
+  r.step('seated-idle',1,0);
+  assert.deepEqual(r.log,['20A']);
+});
+
+test('a higher priority cue may replace silent pre-roll only, without recording the discarded take', () => {
+  for (const pending of [true,false]) {
+    const {d, player, history} = room();
+    Object.assign(player, {
+      play() { player.active = true; return true; },
+      cancelBeforeStart() { if (pending) player.stop(); return pending; },
+    });
+    assert.ok(d.touch('seated-idle',0));
+    assert.equal(d.offer('work-failed',10),pending);
+    assert.equal(player.active,!pending);
+    assert.deepEqual(history,{});
+  }
+});
+
 test('timer edges select one cue, skip and sleep do not celebrate, pause waits and resume requires 30 seconds', () => {
   const settings={sound:true,rounds:3};
   const r=room(), work={id:'x',kind:'work',round:1};

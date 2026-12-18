@@ -34,6 +34,22 @@ const everyday = {
   'handheld-pickup': 'life-play', 'handheld-dock': 'life-dock', 'headphone-listen': 'life-music',
 };
 
+// Only eligible events compete. Keep a single cue, with the first event
+// winning ties. Direct touch takes precedence over routine task updates.
+const urgent = new Set(['work-check', 'work-stuck', 'work-failed']);
+const timerPriority = 4;
+function priority(key) {
+  if (urgent.has(key)) return 8;
+  if (key === 'focus-complete') return 7;
+  if (key === 'focus-long') return 6;
+  if (key === 'focus-rest' || key === 'focus-done') return 5;
+  if (key.startsWith('focus-')) return timerPriority;
+  if (key.startsWith('touch-')) return 3;
+  if (key.startsWith('work-')) return 2;
+  if (key.startsWith('daily-')) return 1;
+  return 0;
+}
+
 function onEntry(scene, facts, out) {
   if (scene.action === 'startup-greeting') {
     if (facts.introduction) return;
@@ -104,13 +120,25 @@ export class VoiceDirector {
     if (this.cue?.event.key.startsWith('focus-')) this.cue = null;
   }
 
+  get touching() {
+    return this.player.active && this.playingKey?.startsWith('touch-');
+  }
+
+  currentCue(now) {
+    if (this.cue && (now > this.cue.expires || !this.cue.valid())) this.cue = null;
+    return this.cue;
+  }
+
+  blocksChime(now) {
+    return this.player.active || this.currentCue(now)?.priority >= timerPriority;
+  }
+
   work(event, previous, state, now) {
     if (event.type === 'interaction') {
       const {id, kind} = event.interaction;
       const task = [...state.tasks.values()].find(t => t.sessionId === event.sessionId);
       if (!task || task.scheduleId) return;
       const key = kind === 'input' || kind === 'editor' ? 'work-stuck' : 'work-check';
-      if (this.cue?.event.key.startsWith('work-')) this.cue = null;
       this.offer(key, now, () => state.interactions.has(id));
       return;
     }
@@ -120,7 +148,6 @@ export class VoiceDirector {
       const key = run.source === 'delegation' ? 'work-accept' : 'work-continue';
       this.offer(key, now, () => state.runs.get(run.id)?.status === 'running');
     } else if (run.status === 'stopped' && previous === 'running' && run.stopRequested) {
-      this.cue = null;
       this.offer('work-cancel', now);
     }
   }
@@ -129,18 +156,26 @@ export class VoiceDirector {
   // results in an audio callback from a late download or a later loop.
   offer(key, now, valid = () => true) {
     const event = this.player.events.get(key);
-    if (!event || this.cue || this.player.active) return false;
+    if (!event || !valid()) return false;
+    const rank = priority(key);
+    if (this.currentCue(now)?.priority >= rank) return false;
+    if (this.player.active && (!this.playingKey || priority(this.playingKey) >= rank)) return false;
     const take = chooseTake(event, this.history, now, this.random);
     if (!take) return false;
+    // A touch starts its expression immediately. A higher cue can still win
+    // during the silent lead-in, but never cut a word or replay the loser.
+    if (this.player.active && !this.player.cancelBeforeStart?.(take.id)) return false;
     const wait = event.sync === 'action' ? take.referenceStartFrame * 1000 / 30 : 0;
-    this.cue = {event, take, valid, expires: now + wait + (key.startsWith('work-') ? 8000 : 4500)};
+    this.cue = {event, take, valid, priority:rank, expires: now + wait + (key.startsWith('work-') ? 8000 : 4500)};
     return true;
   }
 
   play(now, late = 0) {
     const {event, take} = this.cue;
     this.cue = null;
-    return this.player.play(take.id, late, () => this.remember(event.key, take.id, now));
+    const started = this.player.play(take.id, late, () => this.remember(event.key, take.id, now));
+    if (started) this.playingKey = event.key;
+    return started;
   }
 
   touch(action, now, cheek = false) {
@@ -161,7 +196,7 @@ export class VoiceDirector {
   }
 
   timer(action, phase, settings, now) {
-    this.cancelFocus();
+    if (action !== 'tick' || !settings.sound) this.cancelFocus();
     const paused = this.lastPause;
     this.lastPause = null;
     if (!settings.sound) return false;
@@ -195,10 +230,10 @@ export class VoiceDirector {
       const key = onEntry(scene, facts, out);
       if (key) this.offer(key, now);
     }
-    const cue = this.cue;
+    const cue = this.currentCue(now);
     if (!cue) return;
     const {event, take} = cue, key = event.key;
-    if (now > cue.expires || !cue.valid() || scene.pending || scene.touching ||
+    if (scene.pending || (scene.touching && cue.priority < timerPriority) ||
         (key.startsWith('life-') && (facts.workers || facts.pomodoro || (key === 'life-music' && !facts.musicPlaying)))) {
       this.cue = null;
       return;

@@ -16,7 +16,7 @@ export async function createVoicePack(stage, output) {
   const layer = stage.prepareVoiceLayer(supplement);
   const events = new Map(manifest.events.map(event => [event.key, event]));
   const loading = new Map(), ready = new Map();
-  let source, heard;
+  let source, heard, scheduledAt;
 
   async function load(take) {
     const [clip, buffer] = await Promise.all([
@@ -61,6 +61,7 @@ export async function createVoicePack(stage, output) {
       node.connect(output);
       node.start(audioStart);
       source = node;
+      scheduledAt = audioStart;
       heard = () => {
         if (context.currentTime < audioStart) return;
         heard = undefined;
@@ -80,5 +81,13 @@ export async function createVoicePack(stage, output) {
     source = undefined;
     layer.stop();
   }
-  return {events, preload, play, stop, get active() { return layer.active; }};
+  function cancelBeforeStart(replacementId) {
+    // A draw may not have observed the first audio sample yet. Check the
+    // audio clock before cancelling both the source and its expression.
+    if (!ready.has(replacementId) || !heard || context.currentTime >= scheduledAt) return false;
+    heard = undefined;
+    stop();
+    return true;
+  }
+  return {events, preload, play, stop, cancelBeforeStart, get active() { return layer.active; }};
 }

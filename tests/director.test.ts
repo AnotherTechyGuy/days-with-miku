@@ -27,7 +27,7 @@ test('a long return uses a silent seated greeting once, following legal exits', 
   assert.equal(director.step({...base,now:5},ready('seated-idle')).greet,undefined);
 });
 
-test('head touch stays local to stable loops and measures cooldown from successful touch', () => {
+test('all stable loops share five seconds of cooldown after the touch ends', () => {
   const d = new Director();
   const typing = { ...ready('typing'), camera: {target:'main', arrived:true} };
   const phone = { ...typing, action:'phone-reading', camera: {target:'phone', arrived:true} };
@@ -43,17 +43,37 @@ test('head touch stays local to stable loops and measures cooldown from successf
   const amounts:number[] = [];
   const stage = { state: () => typing, touch: (value:number) => !!amounts.push(value) };
   assert.ok(d.touch(stage, 0));
-  d.step({...base, now:900}, {...typing, touching:true});
-  assert.equal(d.touch(stage, 1100),false);
+  const reacting = {...typing, touching:true};
+  d.step({...base, now:900}, reacting);
+  assert.equal(d.touch({...stage, state:()=>reacting}, 1100),false);
   d.step({...base, now:1200},typing);
-  assert.equal(d.touch(stage, 2499),false);
-  assert.equal(d.canTouch(phone,2499),false);
-  assert.ok(d.touch({...stage, state:()=>phone},2500));
+  assert.equal(d.touch(stage, 6199),false);
+  assert.equal(d.canTouch(phone,6199),false);
+  assert.ok(d.touch({...stage, state:()=>phone},6200));
   assert.deepEqual(amounts,[.72,1]);
-  assert.ok(d.touch({...stage, state:()=>({...typing,action:'handheld-play'})},5000));
-  assert.equal(d.canTouch(phone,7999),false);
-  assert.equal(d.canTouch(typing,8000),true);
-  assert.equal(d.canTouch({...typing,touching:true},8000),false);
+  d.step({...base, now:7500},phone);
+  const handheld = {...typing,action:'handheld-play'};
+  assert.ok(d.touch({...stage, state:()=>handheld},12500));
+  d.step({...base, now:14100},handheld);
+  assert.equal(d.canTouch(phone,19099),false);
+  assert.equal(d.canTouch(typing,19100),true);
+  assert.equal(d.canTouch(reacting,19100),false);
+});
+
+test('a cheek reaction ends with its expression, or immediately on a silent tap', () => {
+  let active = false;
+  const d = new Director({touchVoiceActive:()=>active});
+  const idle = {...ready('seated-idle'), camera:{target:'main',arrived:true}};
+  const stage = {state:()=>idle};
+  assert.ok(d.touch(stage,0,true));
+  active = true;
+  d.step({...base,now:100},idle);
+  active = false;
+  d.step({...base,now:1600},idle);
+  assert.equal(d.canTouch(idle,6599),false);
+  assert.ok(d.touch(stage,6600,true));
+  assert.equal(d.canTouch(idle,11599),false);
+  assert.equal(d.canTouch(idle,11600),true);
 });
 
 test('visible clips describe what she is doing, not the next camera or animation destination', () => {

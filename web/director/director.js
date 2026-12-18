@@ -3,9 +3,9 @@
 // legal exit when the performer is ready. Single commands are never queued.
 
 const MIN = 60_000;
-/** @type {{touchCooldown:number, handheldCooldown:number, quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
+/** @type {{touchCooldown:number, quietChat:number, afterOwn:number, afterFocusStart:number, afterDelegation:number, idleBeforeActivity:[number, number], handheld:[number, number], sleep:[number, number], gesture:[number, number]}} */
 export const timing = {
-  touchCooldown: 2_500, handheldCooldown: 3_000,
+  touchCooldown: 5_000,
   // Phone: how long she holds it after her last bubble shows (a chat with the user, a turn she started, the focus start)
   quietChat: 18_000, afterOwn: 5_000, afterFocusStart: 2_000, afterDelegation: 2_000,
   // Idle life
@@ -50,10 +50,12 @@ export function startupGreeting(stage) {
 }
 
 export class Director {
-  constructor({ random = Math.random, startupVoice = 'startup' } = {}) {
+  constructor({ random = Math.random, startupVoice = 'startup', touchVoiceActive = () => false } = {}) {
     this.random = random;
     this.startupVoice = startupVoice;
     this.phone = null;            // {user, since, last, delegated, trigger?}
+    this.touchVoiceActive = touchVoiceActive;
+    this.touchPending = false;
     this.nextTouch = 0;
     this.returnGreeting = false;
     this.prev = {};               // previous facts, for edge detection
@@ -62,8 +64,19 @@ export class Director {
   }
   between([a, b]) { return a + (b - a) * this.random(); }
 
+  // A touch can fade early, or its facial reaction can outlast the body clip.
+  // Observe the end even when the pointer stays still or the room changes loops.
+  updateTouch(scene, now) {
+    if (this.touchVoiceActive()) this.touchPending = true;
+    else if (this.touchPending && !scene.touching) {
+      this.touchPending = false;
+      this.nextTouch = now + timing.touchCooldown;
+    }
+  }
+
   canTouch(scene, now) {
-    return now >= this.nextTouch && scene.ready && !scene.pending && !scene.scheduled && !scene.touching &&
+    this.updateTouch(scene, now);
+    return !this.touchPending && now >= this.nextTouch && scene.ready && !scene.pending && !scene.scheduled && !scene.touching &&
       touchLoops.has(scene.action) && scene.camera.arrived && ['main', 'phone'].includes(scene.camera.target) &&
       !this.prev.panelOpen && !this.prev.choosingMusic && !this.prev.returnToRoom;
   }
@@ -72,7 +85,9 @@ export class Director {
     const scene = stage.state();
     if (!this.canTouch(scene, now)) return false;
     if (!cheek && !stage.touch(this.prev.focusing && scene.action === 'typing' ? .72 : 1)) return false;
-    this.nextTouch = now + (scene.action === 'handheld-play' ? timing.handheldCooldown : timing.touchCooldown);
+    // A silent cheek tap has no body clip. Its only feedback is immediate.
+    if (cheek) this.nextTouch = now + timing.touchCooldown;
+    else this.touchPending = true;
     return true;
   }
 
@@ -122,6 +137,7 @@ export class Director {
    */
   step(f, scene) {
     const p = this.prev, now = f.now;
+    this.updateTouch(scene, now);
     const target = scene.camera.target;
     // She types while a worker or her own time runs, and through a focus phase.
     const working = f.workers > 0 || !!f.ownTime || !!f.focusing;
