@@ -79,9 +79,10 @@ export class Director {
   }
 
   // Use the same decisions offscreen, advancing by deadlines in steady loops.
-  // Re-evaluate brief transitions at the normal director cadence. No old
-  // sounds, score submissions or UI events are delivered while catching up.
-  elapse(stage, until) {
+  // Re-evaluate brief transitions at the normal director cadence. A live
+  // background window can report finished play sessions; a long catch-up
+  // omits them along with sounds and UI events.
+  elapse(stage, until, onPlay = () => {}) {
     const facts = this.prev;
     if (facts.now == null || until <= facts.now) return;
     let now = facts.now;
@@ -92,7 +93,8 @@ export class Director {
       const next = Math.min(until, deadline > now ? deadline : now + 100);
       stage.elapse(next - now);
       now = next;
-      this.direct(stage, { ...facts, now, hour: new Date(now).getHours() });
+      const out = this.direct(stage, { ...facts, now, hour: new Date(now).getHours() });
+      if (out.herPlay) onPlay();
     }
   }
 

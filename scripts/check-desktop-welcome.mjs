@@ -17,19 +17,32 @@ export async function checkResume(window, capture) {
       window.frameProbe = requestAnimationFrame(count);
     })`);
   const before = await frames();
+  const poseBefore = await read('mikuCheck.scene()');
   window.minimize();
   await wait(3000);
   const short = await frames();
+  const poseAfter = await read('mikuCheck.scene()');
   const callbacks = await read('cancelAnimationFrame(window.frameProbe); window.hiddenFrames');
-  assert.ok(short > before + 60 && callbacks > 30, '短时最小化应连续绘制且浏览器继续请求帧');
+  assert.ok(short <= before + 3, '短时最小化应停止不可见的 3D 绘制');
+  assert.ok(poseBefore.action !== poseAfter.action || Math.abs(poseAfter.frame-poseBefore.frame)>25, '短时隐藏仍应推进动作时间');
   assert.equal(await covered(), false);
   window.restore();
   await wait(450);
   assert.equal(await covered(),false);
+  assert.ok(await frames() > short, '短时恢复应提交新场景');
+  for (let i=0;i<10;i++) {
+    window.minimize(); await wait(200);
+    const hidden = await frames();
+    window.restore(); await wait(250);
+    assert.ok(await frames() > hidden,'快速恢复应提交新场景');
+    assert.equal(await covered(),false,'快速恢复不应播放长时彩带');
+  }
+  const beforeLong = await frames();
+  await read("performance.clearMeasures('resume-room')");
   window.minimize();
   await wait(59000);
   const last = await frames();
-  assert.ok(last > short + 100);
+  assert.ok(last <= beforeLong + 3, '宽限期内仅推进动作，3D 绘制应停止');
   assert.equal(await covered(),false);
   await wait(2200);
   assert.ok(await covered(), '长时间隐藏时应停绘并覆盖房间：'+ JSON.stringify({

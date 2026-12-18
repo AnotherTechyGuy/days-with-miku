@@ -9,9 +9,9 @@ export function desktopPresence(report, delay = 5000) {
   // A tray close shortens this absence's deadline, including when already minimized.
   let grace = 60_000;
   let hiddenAt, sleepTimer, lastMode;
-  // A hidden Chromium window can stop compositing even though WebGL still
-  // draws. Request a swap without reading back the whole room or changing
-  // page visibility. Never queue requests behind a slow frame.
+  // Keep the hidden Chromium compositor responsive during the grace period
+  // without drawing the room or changing page visibility. Never queue requests
+  // behind a slow frame.
   let frames, pending;
   function present() {
     // A reload hides the old document before the new page has a surface.
@@ -31,7 +31,7 @@ export function desktopPresence(report, delay = 5000) {
     if (mode !== lastMode) {
       lastMode = mode;
       clearInterval(frames);
-      if (mode === 'background') frames = setInterval(present, 1000 / 60);
+      if (mode === 'background') frames = setInterval(present, 100);
       page.send('room:visibility', { mode, long: elapsed >= grace, awayMs: elapsed });
     }
     if (!hidden) { hiddenAt = undefined; grace = 60_000; }

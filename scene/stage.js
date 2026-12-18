@@ -247,7 +247,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     terminal.advance(ms);
   }
 
-  // The desktop can keep a hidden stage playing until it explicitly parks it.
+  // The director advances hidden time explicitly through elapse().
   let active = true, playing = true, last = 0, dirty = true, runHidden = false;
   const area = canvas.parentElement;
   let resolution = 'auto';
@@ -274,11 +274,9 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     renderer.render(scene, camera);
   };
   let frameBudget = 1000 / maxFps;
-  // A minimized native compositor can stop requesting frames even with
-  // timer throttling off. Both sources share one clock and one frame budget.
-  let backgroundTimer, nextFrame = 0;
+  let nextFrame = 0;
   function renderFrame() {
-    if (!active || (document.hidden && !runHidden)) return;
+    if (!active || runHidden || document.hidden) return;
     const now=performance.now();
     const moving = !playing && cam.moving();
     if (!playing && !dirty && !moving) {last=0; return;}
@@ -307,10 +305,11 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     try {
       if (disposed || pending?.period!==period) return layer;
       layer.lights=prepareLights(layer.info);
-      await renderer.compileAsync(warmup,camera,scene);
+      if (!document.hidden) await renderer.compileAsync(warmup,camera,scene);
       for (const texture of layer.textures) {
+        if (document.hidden) break;
         if (active && !document.hidden) await new Promise(resolve=>requestAnimationFrame(resolve));
-        if (disposed || pending?.period!==period) break;
+        if (disposed || pending?.period!==period || document.hidden) break;
         renderer.initTexture(texture);
       }
       return layer;
@@ -338,7 +337,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     if (pending!==request || lightingAt(new Date().getHours())!==next) return;
     pending=null;
     let previous;
-    if (active && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (active && !runHidden && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       draw();
       previous=document.createElement('canvas');
       previous.width=canvas.width;
@@ -352,7 +351,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     room.applyLayer(prepared);
     applyLighting(prepared.lights);
     period=next;
-    if (active) draw();
+    if (active && !runHidden && !document.hidden) draw();
     if (previous) {
       canvas.after(previous);
       try {
@@ -365,6 +364,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
 
   function sampleElapsed(){
     player.sample(); mountActor(); room.tickClouds(skipped/1000);
+    if (skipped) { room.speaker.tick(skipped/1000); room.crtBody.tick(skipped/1000); }
     fufuMixer.update(skipped/1000); monitor(skipped);
     skipped=0;
   }
@@ -374,7 +374,6 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     dispose() {
       disposed=true;
       discardPending();
-      clearInterval(backgroundTimer);
       observer.disconnect();
       window.removeEventListener('resize', resized);
       document.removeEventListener('visibilitychange', visibility);
@@ -402,11 +401,9 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     setActive(value) { active = value; last = 0; dirty = true; },
     setRunHidden(value) {
       if (runHidden===value) return;
+      if (value && active && playing && last) elapse(Math.max(0,performance.now()-last));
       runHidden=value;
-      clearInterval(backgroundTimer);
-      // A fallback check twice per frame avoids missing the budget by
-      // fractions of a millisecond when browser timers are rounded.
-      if (value) backgroundTimer=setInterval(renderFrame,1000/120);
+      last=0; dirty=true;
     },
     skipGreeting() { player.skipGreeting(); dirty=true; },
     elapse,

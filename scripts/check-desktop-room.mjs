@@ -118,7 +118,7 @@ export async function checkRoom(window, profile, capture) {
   assert.ok(await read('alertSounds.length===2 && alertSounds[1].rate===1 && Math.abs(alertSounds[1].duration-.8)<.01'));
   const beforeGrace = await read('mikuCheck.frames()');
   await wait(500);
-  assert.ok(await read('mikuCheck.frames()') > beforeGrace, '托盘前十秒仍在渲染');
+  assert.equal(await read('mikuCheck.frames()'), beforeGrace, '托盘宽限期内不应绘制不可见场景');
   await until('roomModes.at(-1)?.mode==="paused"',6500);
   const elapsed = await read('roomModes.at(-1).awayMs');
   assert.ok(elapsed>=10000 && elapsed<12500, '托盘继承最小化时长 '+elapsed);

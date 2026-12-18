@@ -132,6 +132,7 @@ export async function checkScenePerformance(window, startup) {
   mkdirSync(output, {recursive: true});
   const quick = process.argv.includes('--quick'), visual = process.argv.includes('--visual');
   const backgroundOnly = process.argv.includes('--background-only'), ribbonOnly = process.argv.includes('--ribbon-only');
+  const longOnly = process.argv.includes('--long-only');
   const actionsOnly = visual && process.argv.includes('--actions-only');
   const small = process.argv.includes('--small'), fixed2k = process.argv.includes('--2k');
   window.show(); window.focus();
@@ -222,7 +223,7 @@ export async function checkScenePerformance(window, startup) {
       await sample('room', null, 3500);
       report.opaqueOrder = await read('scenePerf.orderInfo()'); save();
     }
-    if (!backgroundOnly && !ribbonOnly && !actionsOnly) {
+    if (!backgroundOnly && !ribbonOnly && !actionsOnly && !longOnly) {
       await sample('chat-in', async () => { await click('#chat-open'); await read('scenePerf.camera("phone")'); }, 2800);
       await sample('chat', null, 3500);
       await sample('chat-out', async () => { await click('#chat-open'); await read('scenePerf.camera("main")'); }, 2800);
@@ -248,7 +249,13 @@ export async function checkScenePerformance(window, startup) {
       if (!visual) await start();
       if (tray) window.close(); else window.minimize();
       await wait(ms);
-      if (!visual) await stop(name+'-hidden');
+      if (!visual) {
+        await stop(name+'-hidden');
+        const hidden = report.results[name+'-hidden'];
+        if (hidden.visibility.some(signal=>signal.mode==='visible')) {
+          hidden.interrupted=true; save(); console.warn(name+': visibility changed during hidden sampling');
+        }
+      }
       if (!visual) await start();
       if (tray) window.show(); else window.restore();
       window.focus();
@@ -259,6 +266,7 @@ export async function checkScenePerformance(window, startup) {
       await capture(name+'-end');
       if (await read('document.querySelector("#curtain").open')) throw Error(name+': curtain did not close');
     }
+    if (longOnly) { await background('minimize-65s',65000); return; }
     if (!ribbonOnly && !actionsOnly) {
       await background('minimize-3s',3000);
       if (!quick) { await background('minimize-30s',30000); await background('minimize-65s',65000); }

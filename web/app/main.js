@@ -48,7 +48,7 @@ desktop.onRoomVisibility(next => {
 });
 
 async function start() {
-  let stage, crt, music, tour, pointer, paused = false, heard = false;
+  let stage, crt, music, tour, pointer, paused = false, background = false, heard = false;
   const firstSnapshot = new Promise(resolve => desktop.onEvent(event => {
     // An entire proactive turn can arrive between director ticks. Arm the
     // normal phone hold before the store's batched chat render, never on history.
@@ -97,7 +97,7 @@ async function start() {
   music = createMusic({ desktop, api, sounds, onVolume: sounds.syncVolume, onChange: state => crt?.update(state) });
   // The desk speaker in the room follows the music.
   setInterval(() => {
-    if (!stage || paused) return;
+    if (!stage || paused || background) return;
     const { loud, beat, bins, elapsed } = music.level();
     stage.speaker(loud, beat);
     if (bins && visibility.mode === 'visible') crt?.sample(bins, elapsed);
@@ -362,10 +362,11 @@ async function start() {
       if (!result && store.state.connected && reportedAction === action && currentAction() === action) return send();
     }).finally(() => { reportingAction = false; });
   }
-  function direct(incoming) {
+  const reportHerPlay = () => void submit({ herPlay: true });
+  function direct(incoming, catchUp = true) {
     if (!stage) return;
     const now = Date.now();
-    if (paused) director.elapse(stage, now);
+    if (catchUp && (paused || background)) director.elapse(stage, now, background && !paused ? reportHerPlay : undefined);
     const run = incoming ?? store.companionRun();
     const out = director.direct(stage, {
       now, workers: store.activeWorkers(),
@@ -375,11 +376,11 @@ async function start() {
       panelOpen: !!nav.current(), returnToRoom: document.body.dataset.intro === 'returning', hour: new Date().getHours(),
       ownTime: !!store.state.activity?.running, focusing: focus?.kind === 'work' && !focus.paused, pomodoro: !!focus,
     });
-    if (paused) return;
+    if (!paused && out.herPlay) reportHerPlay();
+    if (paused || background) return;
     reportAction(currentAction());
     if (out.voice && sounds.play(out.voice)) heard = out.voice === 'startup';
     chat.holdReply(out.holdReply);
-    if (out.herPlay) void submit({ herPlay: true });
     syncShot();
     pointer?.update();
   }
@@ -414,8 +415,16 @@ async function start() {
       pointer?.clear();
       director.returned(0);
     }
-    stage.setRunHidden(mode === 'background');
-    if (mode === 'background' && !paused && !document.body.classList.contains('opening')) curtain.dismiss();
+    if (mode === 'background' && !paused) {
+      if (!background) {
+        background = true;
+        stage.setRunHidden(true);
+        // The visible stage has already advanced to this handoff; establish
+        // the director's hidden-time origin without replaying the last tick.
+        direct(undefined, false);
+      }
+      if (!document.body.classList.contains('opening')) curtain.dismiss();
+    }
     if (long && mode === 'visible' && !paused) {
       // The OS may have suspended the process before the minute timer fired.
       paused = true;
@@ -425,26 +434,33 @@ async function start() {
       direct();
       curtain.park();
       paused = true;
+      background = false;
       crt.pause(true);
       stage.setActive(false);
+      stage.setRunHidden(false);
       void desktop.roomParked();
-    } else if (mode === 'visible' && paused) {
+    } else if (mode === 'visible' && (paused || background)) {
       await stage.syncLighting().catch(console.error);
       if (signal !== visibility) return;
+      const wasPaused = paused;
       const restored = curtain.resume(() => {
-        director.elapse(stage, Date.now());
+        director.elapse(stage, Date.now(), background && !wasPaused ? reportHerPlay : undefined);
         director.returned(awayMs);
         direct();
         syncShot();
-        crt.pause(false);
+        if (wasPaused) crt.pause(false);
+        stage.setRunHidden(false);
         stage.resume();
       }, long, () => roomChanged(visibility));
       if (!restored) {
+        background = false;
+        paused = true;
         crt.pause(true);
         stage.setActive(false);
         return;
       }
       paused = false;
+      background = false;
       if (document.body.classList.contains('opening')) {
         if (stage.state().action === opening.action) curtain.opening(stage, finishOpening);
         else finishOpening(true);
@@ -468,7 +484,7 @@ async function start() {
 
   // ---- connection and first use ----
   store.subscribe((state, events = []) => {
-    if (paused && events.some(e => ['snapshot','run','task','activity'].includes(e.type) ||
+    if ((paused || background) && events.some(e => ['snapshot','run','task','activity'].includes(e.type) ||
       (e.type === 'text' && e.sessionId === state.companionId))) direct();
     document.body.classList.toggle('offline', !state.connected);
     if (events.some(event => event.type === 'snapshot')) {
@@ -501,7 +517,7 @@ async function start() {
         assets: '/assets/', fit: 'cover', start: opening.action,
         // During catch-up the director is already stepping through the past.
         // Apply its enabled cue at that instant without re-entering it at now.
-        onCameraCue: shot => paused ? stage.shot(shot) : direct(),
+        onCameraCue: shot => paused || background ? stage.shot(shot) : direct(),
       });
       stage.setResolution((await desktop.prefs.get()).resolution ?? 'auto');
       crt = createCrtScreen(stage, { output: sounds.output, onScore: submitScore, volume: () => music.volume() });

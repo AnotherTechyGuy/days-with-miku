@@ -290,6 +290,21 @@ test('a handheld session played through is reported once; one cut short by a mes
   assert.deepEqual([out.perform, out.herPlay], ['handheld-message/phone-reading', undefined]);
 });
 
+test('live background advancement reports a finished play once', () => {
+  const d = new Director({ random: () => .9 });
+  let now = new Date(2026, 11, 18, 14).getTime();
+  d.step({...base,now},ready('seated-idle'));
+  now += timing.idleBeforeActivity[1] + 1;
+  d.step({...base,now},ready('seated-idle'));
+  let action = 'handheld-play', plays = 0;
+  const stage = {state:()=>({...ready(action),camera:{target:'main',arrived:true}}),
+    elapse:()=>{}, followPhone:()=>{}, reply:()=>{}, perform:()=>{action='seated-idle';return true;}};
+  now += timing.handheld[1] + 1;
+  d.elapse(stage, now, () => { plays++; });
+  d.elapse(stage, now+1000, () => { plays++; });
+  assert.equal(plays,1);
+});
+
 test('her reply is held until she is reading the phone; no hold while workers keep her typing', () => {
   const d = new Director({ random: () => .5 });
   let out = d.step({ ...base, now: 1, userSendAt: 1 }, ready('seated-idle'));
