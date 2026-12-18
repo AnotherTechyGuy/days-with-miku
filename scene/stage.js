@@ -9,6 +9,7 @@ import {powershellRecording} from './powershell-recording.js';
 import {actionRoutes, performancePlayer} from './performance.js';
 import {cameraPlayer} from './camera.js';
 import {bindGreetingCloth, group, loadRoom} from './room.js';
+import {messageBubble} from './message-bubble.js';
 import {nextFrameAt} from './frame-pacing.js';
 
 function displayGeometry(surface) {
@@ -215,8 +216,28 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
 
   // Performer and camera. The shared skeleton travels with the swivel seat.
   const cam = cameraPlayer(camera, room.meta.cameras, room.light);
+  /** Her head on the page: centre and radius in client pixels, or null when off screen. */
+  function head() {
+    if (!headBone || !headTip) return null;
+    const rect = canvas.getBoundingClientRect();
+    const toPage = v => ({x:rect.left + (v.x + 1) / 2 * rect.width, y:rect.top + (1 - v.y) / 2 * rect.height, z:v.z});
+    const base = toPage(headBone.getWorldPosition(new T.Vector3()).project(camera));
+    const tip = toPage(headTip.getWorldPosition(new T.Vector3()).project(camera));
+    if (base.z > 1 || tip.z > 1) return null;
+    // 頭先 extends past the crown. Keep the hit circle on the face and headphones.
+    return {x:base.x + (tip.x-base.x)*.34, y:base.y + (tip.y-base.y)*.34,
+      r:Math.hypot(tip.x - base.x, tip.y - base.y) * .445};
+  }
+  const bubble = messageBubble(canvas, terminal?.mesh, camera, head, room.messages.bubbleExpandedFrame);
+  function canShowBubble() {
+    const {target,arrived} = cam.state();
+    return target !== 'crt' && !(target === 'phone' && arrived);
+  }
+  function popBubble() {
+    if (active && !runHidden && !covered && canShowBubble()) bubble.pop();
+  }
   const player = performancePlayer(model, room.meta, preset, room.props, onCameraCue ?? cam.set,
-    room.messages, room.popBubble, room.tickBubble, {start,touches});
+    room.messages, popBubble, bubble.tick, {start,touches});
   const headBone = model.scene.getObjectByName('頭'), headTip = model.scene.getObjectByName('頭先');
   const actor = model.scene.getObjectByName('Miku_V4_arm');
   if (!actor) throw Error('缺少人物骨架');
@@ -273,6 +294,10 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     if (resizePending) { resize(); resizePending = false; }
     room.corner.cull(camera);
     renderer.render(scene, camera);
+    if (bubble.visible) {
+      if (canShowBubble()) bubble.place();
+      else bubble.clear();
+    }
   };
   let frameBudget = 1000 / maxFps;
   let nextFrame = 0;
@@ -379,6 +404,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     dispose() {
       disposed=true;
       discardPending();
+      bubble.clear();
       room.corner.cancelWarmup();
       observer.disconnect();
       window.removeEventListener('resize', resized);
@@ -399,13 +425,13 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     followPhone: on => player.setFollow(on),
     shot(id) { player.fadeTouch(); cam.set(id); },
     replayCamera: key => cam.replay(key),
-    popBubble: () => room.popBubble(),
+    popBubble,
     /** Music at the desk speaker: loudness and beat, 0..1 each; 0, 0 when nothing plays. */
     speaker: (loud, beat) => room.speaker.level(loud, beat),
     restartFufu: () => fufuMixer.setTime(0),
-    state: () => ({...player.state(), lighting:period, camera:cam.state(), bubble:room.bubble.visible, monitor:terminal?.mode()}),
+    state: () => ({...player.state(), lighting:period, camera:cam.state(), bubble:bubble.visible, monitor:terminal?.mode()}),
     setResolution(value) { resolution = value; resized(); },
-    setActive(value) { active = value; last = 0; dirty = true; },
+    setActive(value) { if (!value) bubble.clear(); active = value; last = 0; dirty = true; },
     // Keep the animation clock live behind a fully opaque transition. Reveal
     // the current pose synchronously, including when the user skips the sweep.
     setCovered(value) {
@@ -416,6 +442,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     setRunHidden(value) {
       if (runHidden===value) return;
       if (value && active && playing && last) elapse(Math.max(0,performance.now()-last));
+      if (value) bubble.clear();
       runHidden=value;
       last=0; dirty=true;
     },
@@ -445,17 +472,6 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     /** Advance deterministically, for checks. */
     advance(ms) { for (let left=ms/1000; left>1e-7; left-=1/30) { const dt=Math.min(1/30,left); tick(dt); monitor(dt*1000); } draw(); },
     redraw() { dirty = true; },
-    /** Her head on the page: centre and radius in client pixels, or null when off screen. */
-    head() {
-      if (!headBone || !headTip) return null;
-      const rect = canvas.getBoundingClientRect();
-      const toPage = v => ({x:rect.left + (v.x + 1) / 2 * rect.width, y:rect.top + (1 - v.y) / 2 * rect.height, z:v.z});
-      const base = toPage(headBone.getWorldPosition(new T.Vector3()).project(camera));
-      const tip = toPage(headTip.getWorldPosition(new T.Vector3()).project(camera));
-      if (base.z > 1 || tip.z > 1) return null;
-      // 頭先 extends past the crown. Keep the hit circle on the face and headphones.
-      return {x:base.x + (tip.x-base.x)*.34, y:base.y + (tip.y-base.y)*.34,
-        r:Math.hypot(tip.x - base.x, tip.y - base.y) * .445};
-    },
+    head,
   };
 }

@@ -38,7 +38,7 @@ desktop.app.onMaintenance(active => {
 applyAvatar();
 installTooltips();
 let userSendAt = 0, pendingSkills = false;
-let audioState = { muted: false, background: !document.hasFocus() }, audioChanged;
+let audioState = { muteAway: false, background: !document.hasFocus() }, audioChanged;
 desktop.app.onAudio(state => { audioState = state; audioChanged?.(state); });
 let visibility = { mode: 'visible', long: false }, roomChanged;
 desktop.onRoomVisibility(next => {

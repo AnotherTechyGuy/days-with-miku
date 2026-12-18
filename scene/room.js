@@ -272,11 +272,11 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
   const layers=directory+'lighting/';
   const bitmaps=new T.ImageBitmapLoader();
   const cloudBitmaps=new T.ImageBitmapLoader().setOptions({premultiplyAlpha:'none',imageOrientation:'flipY'});
-  const [first,model,phone,meta,radio,radioMap,keyMap,glassMap,notification,messages,clothMap,listening]=await Promise.all([
+  const [first,model,phone,meta,radio,radioMap,keyMap,glassMap,messages,clothMap,listening]=await Promise.all([
     prepare(period),gltf.loadAsync(directory+'performer.glb'),
     gltf.loadAsync(directory+'phone.glb'),json(directory+'performance.json'),json(directory+'radio.json'),
     textures.loadAsync(directory+'radio.png'),textures.loadAsync(directory+'key-print.png'),
-    textures.loadAsync(directory+'crt-glass.png'),gltf.loadAsync(directory+'message-bubble.glb'),json(new URL('./message-response.json',import.meta.url)),
+    textures.loadAsync(directory+'crt-glass.png'),json(new URL('./message-response.json',import.meta.url)),
     textures.loadAsync(directory+'greeting-cloth.png'),
     gltf.loadAsync(directory+'listening-corner.glb'),
   ]);
@@ -341,26 +341,6 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
   const keyboard=new T.Vector4(center[0],-center[1],...size);
   const caps=surfaceMaterial({base:first.keys,keyboard,shadowDepthRange});
   const ink=surfaceMaterial({printMask:keyMap,inkColor:new T.Color().fromArray(meta.keyboard.ink),shadowDepthRange});
-  const bubble=notification.scene;
-  scene.add(bubble);bubble.visible=false;
-  const bubbleMixer=new T.AnimationMixer(bubble);
-  const bubbleActions=notification.animations.map(clip=>{
-    for(const track of clip.tracks)track.times=track.times.map(t=>t-1/30);
-    const action=bubbleMixer.clipAction(clip);
-    action.setLoop(T.LoopOnce,1);action.clampWhenFinished=true;
-    return action;
-  });
-  let bubbleTime=Infinity;
-  function popBubble(){
-    bubble.visible=true;bubbleTime=0;
-    for(const action of bubbleActions)action.reset().play();
-    bubbleMixer.update(0);
-  }
-  function tickBubble(dt){
-    if(!bubble.visible)return;
-    bubbleTime+=dt;bubbleMixer.update(dt);
-    if(bubbleTime>=81/30)bubble.visible=false;
-  }
   clothMap.flipY=false;clothMap.generateMipmaps=false;
   clothMap.minFilter=clothMap.magFilter=T.NearestFilter;
   const cloth={clothMap:{value:clothMap},clothScale:{value:new T.Vector3(...meta.cloth.scale)},
@@ -393,7 +373,7 @@ export async function loadRoom(scene,gltf,textures,geometry,maxAnisotropy,shadow
     layer.dispose();
     layer=next;
   }
-  return {model,meta,caps,ink,cloth,light,prepare,applyLayer,info:first.info,tickClouds:dt=>layer.clouds(dt),messages,popBubble,tickBubble,bubble,faceShadowFade,speaker,crt:tube,crtBody,deskOccluders,corner,
+  return {model,meta,caps,ink,cloth,light,prepare,applyLayer,info:first.info,tickClouds:dt=>layer.clouds(dt),messages,faceShadowFade,speaker,crt:tube,crtBody,deskOccluders,corner,
     props:{phone:phone.scene,base,seat,hinge,phoneHinge,yawn:back,handheld,phonePivot,gamePivot,greeting}};
 }
 

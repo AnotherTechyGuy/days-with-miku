@@ -10,10 +10,9 @@ export function createSounds({ volume, startupVoice }) {
   const output = ctx.createGain();
   output.connect(ctx.destination);
   master.connect(output);
-  let manualMute = false, autoMute = false, background = false, timer;
-  let fadingTo;
-  function fade() {
-    const silent = manualMute || autoMute && background;
+  let timer, fadingTo;
+  function audioState({ muteAway, background }) {
+    const silent = muteAway && background;
     if (fadingTo === silent) return;
     fadingTo = silent;
     clearTimeout(timer);
@@ -24,12 +23,12 @@ export function createSounds({ volume, startupVoice }) {
       output.gain.setValueAtTime(output.gain.value, now);
       output.gain.linearRampToValueAtTime(silent ? 0 : 1, now + (silent ? .45 : .65));
     };
-    if (silent && !manualMute) timer = setTimeout(apply, 150);
+    if (silent) timer = setTimeout(apply, 150);
     else apply();
   }
   function chime(kind) {
     const sample = samples.get(kind === 'work' ? 'SeDialogOpen_Accent' : 'SeDeviceFound_Dtt');
-    if (manualMute || !sample) return false;
+    if (!sample) return false;
     void ctx.resume();
     const source = ctx.createBufferSource();
     source.buffer = sample.buffer;
@@ -64,8 +63,7 @@ export function createSounds({ volume, startupVoice }) {
   document.addEventListener('visibilitychange', syncVolume);
   return {
     syncVolume, output, chime,
-    audioState(state) { manualMute = state.muted; background = state.background; fade(); },
-    autoMute(value) { autoMute = value; fade(); },
+    audioState,
     play(name) {
       const sample = samples.get(name);
       if (!sample || hidden() || !volume()) return;

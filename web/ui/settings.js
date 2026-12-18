@@ -119,8 +119,15 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
           activityCalendar(pg.querySelector('.activity-calendar'), { api, focus, signal });
         },
         async general(signal) {
+          let muteAway;
+          signal.addEventListener('abort', desktop.app.onAudio(state => {
+            muteAway = state.muteAway;
+            const control = pg.querySelector('[data-mute-away]');
+            if (control) control.checked = muteAway;
+          }), { once: true });
           const [info, prefs] = await Promise.all([desktop.app.info(), desktop.prefs.get()]);
           if (signal.aborted) return;
+          muteAway ??= !!prefs.muteAway;
           const volume = Math.round(music.volume() * 100);
           pg.innerHTML = `<section class="general-section"><b>显示</b><div class="settings-actions display-mode"><span>显示模式</span>
               <div class="seg" role="group" aria-label="显示模式"><button data-screen="window">窗口</button><button data-screen="full">全屏</button></div>
@@ -131,7 +138,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
             <section class="general-section"><b>声音</b>
             <label class="rng"><span>音量</span><input type="range" min="0" max="100" value="${volume}" style="--progress:${volume}%" data-volume><span>${volume}</span></label>
             <label class="sw"><div><b>失去焦点时静音</b><span>最小化或隐藏到托盘时也静音，保留番茄钟提醒</span></div>
-              <input type="checkbox" role="switch" class="toggle" data-mute-away ${music.muteAway() ? 'checked' : ''}></label></section>
+              <input type="checkbox" role="switch" class="toggle" data-mute-away ${muteAway ? 'checked' : ''}></label></section>
             <section class="general-section"><div class="general-line"><b>歌单</b>${helpIcon('音乐文件夹说明')}
               <button class="text-action" data-folder>${icon('plus')} 添加歌单</button></div>
               <div data-playlists></div>
@@ -152,6 +159,14 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
               <button class="general-link" data-url="https://github.com/freezinlove/days-with-miku">源代码${icon('ext')}</button></section>`;
           for (const b of pg.querySelectorAll('[data-resolution]'))
             b.setAttribute('aria-pressed', String(b.dataset.resolution === (prefs.resolution ?? 'auto')));
+          const mute = pg.querySelector('[data-mute-away]');
+          mute.onchange = () => {
+            void desktop.prefs.set({ muteAway: mute.checked }).catch(() => {
+              if (signal.aborted) return;
+              mute.checked = muteAway;
+              feedback(pg.querySelector('[data-note]'), '无法保存静音设置，请检查配置目录权限。', 'bad');
+            });
+          };
           pg.dataset.dir = info.dataDir;
           const modes = pg.querySelectorAll('[data-screen]');
           const displayMode = active => modes.forEach(button =>
@@ -361,7 +376,6 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
         }
       };
       el.onchange = event => {
-        if (event.target.matches('[data-mute-away]')) music.setMuteAway(event.target.checked);
         if (event.target.matches('[data-avatar-file]')) {
           const file = event.target.files?.[0];
           const { signal } = view;

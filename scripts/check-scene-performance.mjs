@@ -240,6 +240,21 @@ export async function checkScenePerformance(window, startup) {
     }
     check();
   })`);
+  async function captureMessage(name) {
+    await read('mikuCheck.stage().setPlaying(false); mikuCheck.stage().advance(400)');
+    // Capture the composited frame, not the one before advance().
+    await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    const visible = await read(`(() => {
+      const nodes = document.querySelectorAll('#stage .message-bubble');
+      if (nodes.length !== 1) return false;
+      const box = nodes[0].getBoundingClientRect(), head = mikuCheck.head();
+      return box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+        box.top >= 0 && box.bottom <= innerHeight && (!head || box.right < head.x);
+    })()`);
+    if (!visible) throw Error(name+' 来信气泡未正常显示或遮住了脸');
+    await capture(name);
+    await read('mikuCheck.stage().setPlaying(true)');
+  }
   const sample = async (name, action, ms = 2200) => {
     if (!visual) await start();
     if (action) await action();
@@ -302,7 +317,12 @@ export async function checkScenePerformance(window, startup) {
     }
     if (!backgroundOnly && !ribbonOnly && !actionsOnly && !longOnly) {
       if (!panelOnly) {
-        await sample('chat-in', async () => { await read('mikuCheck.chatTurn(true)'); await arrive('phone','phone-reading'); }, 0);
+        await sample('chat-in', async () => {
+          await read('mikuCheck.chatTurn(true)');
+          if (visual) await captureMessage('message');
+          await arrive('phone','phone-reading');
+          if (visual && await read("!!document.querySelector('.message-bubble')")) throw Error('近景残留消息气泡');
+        }, 0);
         await sample('chat', null, 3500);
         await sample('chat-out', async () => { await read('mikuCheck.chatTurn(false)'); await arrive('main','seated-idle'); }, 0);
       }
@@ -311,6 +331,10 @@ export async function checkScenePerformance(window, startup) {
       await read(`mikuCheck.stage().setMaxFps(${panelFps})`);
       if(panelLong)app.getAppMetrics();
       await sample('panel', null, panelLong?20000:3500);
+      if (visual) {
+        await read('mikuCheck.stage().popBubble()');
+        await captureMessage('message-panel');
+      }
       if(panelLong) {
         report.panelProcesses=app.getAppMetrics().map(({type,cpu,memory})=>({type,cpuPercent:cpu.percentCPUUsage,workingSetKB:memory?.workingSetSize}));
         await click('[data-page=general]');
@@ -328,6 +352,8 @@ export async function checkScenePerformance(window, startup) {
       await sample('panel-out-second', () => click('[data-open=settings]'), 1300);
       if (panelOnly) return;
       await sample('crt-in', async () => { await read('mikuCheck.openCrt()'); await arrive('crt'); }, 0);
+      if (visual && await read("mikuCheck.stage().popBubble(); !!document.querySelector('.message-bubble')"))
+        throw Error('终端不应显示消息气泡');
       await sample('crt', null, 2200);
       await sample('crt-out', async () => { await read('mikuCheck.leaveCrt()'); await arrive('main'); }, 0);
       if (visual && !lighting) {

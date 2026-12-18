@@ -23,7 +23,7 @@ app.setName('Days with Miku');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on('second-instance', showWindow);
-let tray, trayMuted = false;
+let tray, trayMenu, muteAway = false;
 function showWindow() {
   const win = mainWindow;
   if (!win || win.isDestroyed() || exiting) return;
@@ -36,7 +36,7 @@ function showWindow() {
 function reportAudio() {
   const win = mainWindow;
   if (!win || win.isDestroyed() || win.webContents.isCrashed()) return;
-  win.webContents.send('app:audio', { muted: trayMuted,
+  win.webContents.send('app:audio', { muteAway,
     background: !win.isFocused() || win.isMinimized() || !win.isVisible() });
 }
 
@@ -46,13 +46,21 @@ function setupTray(icon) {
     tray = new Tray(icon);
     tray.setToolTip(app.getName());
     tray.on('click', showWindow);
-    tray.setContextMenu(Menu.buildFromTemplate([
+    trayMenu = Menu.buildFromTemplate([
       { label: '打开 Days with Miku', click: showWindow },
-      { label: '静音', type: 'checkbox', click: item => { trayMuted = item.checked; reportAudio(); } },
+      { id: 'mute-away', label: '失去焦点时静音', type: 'checkbox', checked: muteAway, click: item => {
+        try { savePrefs({ muteAway: item.checked }); }
+        catch {
+          item.checked = muteAway;
+          dialog.showErrorBox('无法保存静音设置', '请检查桌面配置目录是否可写。');
+        }
+      } },
       { type: 'separator' },
       { label: '退出', click: requestExit },
-    ]));
+    ]);
+    tray.setContextMenu(trayMenu);
   } catch (error) {
+    trayMenu = undefined;
     tray?.destroy();
     tray = undefined;
     console.warn('系统托盘不可用，关窗将安全退出', error.message);
@@ -82,6 +90,11 @@ function prefs() {
 function savePrefs(value) {
   const next = { ...prefs(), ...value };
   writeFileSync(prefsPath(), JSON.stringify(next, null, 2));
+  if (Object.hasOwn(value, 'muteAway')) {
+    muteAway = !!next.muteAway;
+    if (trayMenu) trayMenu.getMenuItemById('mute-away').checked = muteAway;
+    reportAudio();
+  }
   return next;
 }
 const bundledMusic = join(root, 'music');
@@ -399,6 +412,7 @@ async function open() {
       relaunchCommand: '"' + process.execPath + '" "' + fileURLToPath(import.meta.url) + '"',
     });
   }
+  muteAway = !!prefs().muteAway;
   setupTray(icon);
   window.once('ready-to-show', () => window.show());
   for (const event of ['focus', 'blur', 'hide', 'show', 'minimize', 'restore']) window.on(event, reportAudio);

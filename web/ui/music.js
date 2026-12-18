@@ -18,7 +18,7 @@ export function trackFrom(file, tags) {
 export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
   const row = document.getElementById('music');
   const audio = new Audio();
-  let volume = .5, playlists = [], muteAway = false;
+  let volume = .5, playlists = [];
   const output = sounds.output, context = output.context;
   const ducking = context.createGain();
   ducking.connect(output);
@@ -113,8 +113,6 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
     const ticket = ++request;
     initialized ??= desktop.prefs.get().then(prefs => {
       volume = prefs.volume ?? .5;
-      muteAway = !!prefs.muteAway;
-      sounds.autoMute(muteAway);
       onVolume();
       applyVolume();
       return prefs.track;
@@ -219,8 +217,6 @@ export function createMusic({ desktop, api, onChange, onVolume, sounds }) {
   });
   return {
     reload, play, toggle, state, level, chime,
-    muteAway: () => muteAway,
-    setMuteAway(value) { muteAway = value; sounds.autoMute(value); void desktop.prefs.set({ muteAway: value }); },
     switchPlaylist(step) {
       const i = playlists.findIndex(p => p.folder === folder);
       const next = playlists[(i + step + playlists.length) % playlists.length];

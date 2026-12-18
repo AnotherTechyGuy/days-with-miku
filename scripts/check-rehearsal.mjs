@@ -304,11 +304,6 @@ const player=performancePlayer(model,meta,preset,props,key=>cameras.push(key),
   messages,()=>bubbles++,()=>{},{touches});
 const reactionDelay=messages.bubbleExpandedFrame-1+messages.reactionDelaySeconds*30;
 assert.equal(reactionDelay,23.5);
-const bubble=await glb(messages.bubbleAction);
-const width=bubble.animations.flatMap(clip=>clip.tracks)
-  .find(track=>track.name==='消息提示_·_弹出控制.scale').createInterpolant();
-const fullWidth=messages.bubbleExpandedFrame;
-assert(width.evaluate((fullWidth-1)/30)[0]<1 && width.evaluate(fullWidth/30)[0]>=1);
 const head=model.scene.getObjectByName('頭');
 const wrists=['左手首','右手首'].map(name=>model.scene.getObjectByName(name));
 const wristPositions=()=>wrists.map(wrist=>wrist.getWorldPosition(new Vector3()));
