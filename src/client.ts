@@ -17,7 +17,7 @@ export function installSource(source: string): string {
   return /^\.{1,2}([\\/]|$)/.test(path) || existsSync(resolve(path)) ? resolve(path) : source;
 }
 
-export async function request<T = unknown>(dataDir: string, path: string, body?: unknown, timeoutMs = 15000): Promise<T> {
+export async function request<T = unknown>(dataDir: string, path: string, body?: unknown, timeoutMs = 15000, signal?: AbortSignal): Promise<T> {
   const info = connection(dataDir);
   const payload = body === undefined ? undefined : JSON.stringify(body);
   let response: Response, result: T & { error?: string };
@@ -26,7 +26,7 @@ export async function request<T = unknown>(dataDir: string, path: string, body?:
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${info.token}`, 'Content-Type': 'application/json' },
       body: payload,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     result = await response.json() as T & { error?: string };
   } catch (error) {

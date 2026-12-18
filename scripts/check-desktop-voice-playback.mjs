@@ -111,6 +111,52 @@ async function prepare(captureMotion) {
       if (stage.state().action !== 'wake-to-phone' || stage.state().frame>98) throw Error('Wake layer failed to settle');
     }
     if (starts!==1 || !window.wakeReview) throw Error('No wake review frame');
+    const {VoiceDirector} = await load('/web/director/voices.js');
+    await player.preload('focus-start');
+    const {Director} = await load('/web/director/director.js');
+    for (const phone of [false,true]) {
+      const history = {};
+      const voices = new VoiceDirector(player, {history});
+      const director = new Director();
+      loop('sleep-breathing');
+      const began = Date.now();
+      voices.timer({action:'start',state:{settings:{sound:true},group:{startedAt:began},
+        phase:{id:'wake',kind:'work',round:1,paused:false}}},began,true);
+      const step = ms => {
+        const facts = {now:began+ms,visible:true,focusing:true,pomodoro:true,workers:0,
+          focusOpening:phone?'confirmed':undefined,openingPending:phone,hour:14};
+        const out = director.direct(stage,facts);
+        voices.step(facts,stage.state(),out);
+      };
+      step(0);
+      const target = phone ? 'phone-reading' : 'typing';
+      if (stage.state().action!=='sleep-message' || stage.state().destination!==target)
+        throw Error('Wrong wake route: '+target);
+      if (phone) {
+        stage.elapse(144*1000/30);
+        step(144*1000/30);
+      }
+      stage.elapse((phone?26:271)*1000/30);
+      stage.resume();
+      stage.setActive(false);
+      step((phone?170:271)*1000/30);
+      if (!player.active) throw Error('Missing focus wake voice: '+target);
+      last=ctx.currentTime;
+      const deadline=last+4, shot=phone?'phoneWakeReview':'focusWakeReview';
+      let peak=0;
+      while (player.active && ctx.currentTime<deadline) {
+        await new Promise(resolve=>setTimeout(resolve,16));
+        const now=ctx.currentTime;
+        stage.advance((now-last)*1000);
+        last=now;
+        meter.getFloatTimeDomainData(samples);
+        for (const value of samples) peak=Math.max(peak,Math.abs(value));
+        if (history['focus-start'] && !window[shot] && stage.state().frame>=(phone?38:282))
+          window[shot]=canvas.toDataURL('image/png').split(',')[1];
+      }
+      if (player.active || !window[shot] || peak<.0001 || settle()!==target || history['life-wake'])
+        throw Error('Focus wake did not finish correctly: '+target);
+    }
     await start();
   }
   const takes = [...player.events.values()].flatMap(event => event.takes.map(take => ({event,take})));
@@ -154,9 +200,11 @@ export async function checkVoicePlayback(window) {
   const ids = await read('(' + prepare.toString() + ')(' + !!shots + ')');
   if (shots) writeFileSync(join(shots,'typing-frames.png'), Buffer.from(await read('window.motionReview'),'base64'));
   if (shots) writeFileSync(join(shots,'wake-message.png'), Buffer.from(await read('window.wakeReview'),'base64'));
+  if (shots) writeFileSync(join(shots,'wake-focus.png'), Buffer.from(await read('window.focusWakeReview'),'base64'));
+  if (shots) writeFileSync(join(shots,'wake-focus-phone.png'), Buffer.from(await read('window.phoneWakeReview'),'base64'));
   if (process.argv.includes('--motion-only') && shots) {
     await read('window.playbackCheck(null)');
-    console.log('Checked 42 typing frames and the 13B wake handoff');
+    console.log('Checked 42 typing frames, message and focus wake handoffs');
     return;
   }
   const results = [];

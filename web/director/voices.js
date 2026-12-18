@@ -2,8 +2,23 @@ const workGap = 5 * 60_000;
 const gestures = {
   'recline-and-yawn': 'life-yawn', 'headphone-listen': 'life-music', 'chin-rest': 'life-chin',
 };
-const focusPoses = new Set(['typing','seated-idle','phone-reading','chin-rest','headphone-listen',
-  'typing-to-idle','idle-to-typing','phone-to-typing']);
+// A focus line is a face overlay. Ordinary body motion, including a touch,
+// is compatible. Only authored mouth / sleep intervals need a frame cue.
+function focusPose(scene, take) {
+  const lead = take.startFrame - 1;
+  switch (scene.action) {
+    case 'fall-asleep':
+    case 'sleep-breathing': return 'sleep';
+    case 'sleep-message': return scene.destination === 'phone-reading' ? 'sleep' : 276 - lead;
+    case 'wake-to-phone': return 31 - lead;
+    case 'wake-up': return 252 - lead;
+    case 'recline-and-yawn':
+      return scene.frame + take.frames >= 131 && scene.frame < 202 ? 202 : 0;
+    case 'startup-greeting': return 271;
+    case 'seated-greeting': return 90;
+    default: return 0;
+  }
+}
 
 // Only an audible start advances the per-launch choice. Persistent records track task/group limits.
 export function chooseTake(event, lastId, random = Math.random) {
@@ -48,8 +63,9 @@ function liveTasks(state) {
 }
 
 export class VoiceDirector {
-  constructor(player, { history = {}, save = () => {}, random = Math.random } = {}) {
+  constructor(player, { history = {}, save = () => {}, random = Math.random, trace = undefined } = {}) {
     this.player = player;
+    this.trace = trace;
     this.history = history;
     this.save = save;
     this.random = random;
@@ -70,14 +86,23 @@ export class VoiceDirector {
     }
   }
 
+  skip(key, reason) {
+    this.trace?.('voice', key, reason);
+    return false;
+  }
+
   stop(hiddenAction) {
+    if (this.cue) this.skip(this.cue.event.key, 'hidden');
     if (hiddenAction && hiddenAction !== 'seated-greeting') this.action = hiddenAction;
-    this.cue = this.starting = this.pause = null;
+    this.cue = this.starting = null;
     this.player.stop();
   }
 
   cancel(kind) {
-    if (this.cue?.event.key.startsWith(kind)) this.cue = null;
+    if (this.cue?.event.key.startsWith(kind)) {
+      this.skip(this.cue.event.key, 'expired');
+      this.cue = null;
+    }
     if (this.starting?.event.key.startsWith(kind)) {
       this.player.cancelBeforeStart();
       this.starting = null;
@@ -87,7 +112,7 @@ export class VoiceDirector {
   disconnected() {
     this.cancel('focus-');
     this.cancel('work-');
-    this.pause = this.phase = this.batch = null;
+    this.phase = this.batch = null;
   }
 
   remember(key, id, now, end) {
@@ -110,15 +135,21 @@ export class VoiceDirector {
   // are discarded at the source, including during the silent lead-in.
   offer(key, now, valid = () => true, wakeByMessage = false) {
     const event = this.player.events.get(key);
-    if (!event || !this.free(now) || !valid()) return false;
+    if (!event) return this.skip(key,'unavailable');
+    if (!this.free(now)) return this.skip(key,this.player.active ? 'busy' : 'cooldown');
+    if (!valid()) return this.skip(key,'expired');
     // A gesture waiting for its reference frame is silent. Don't let it swallow a manual timer event.
-    if (this.cue && !(key.startsWith('focus-') && this.cue.event.key.startsWith('life-'))) return false;
+    if (this.cue) {
+      if (!key.startsWith('focus-') || !this.cue.event.key.startsWith('life-')) return this.skip(key,'reserved');
+      this.skip(this.cue.event.key,'superseded');
+    }
     if (key.startsWith('work-')) {
       const keys = key === 'work-success' ? [key] : ['work-accept','work-continue'];
-      if (keys.some(k => this.history[k]?.at <= now && now - this.history[k].at < workGap)) return false;
+      if (keys.some(k => this.history[k]?.at <= now && now - this.history[k].at < workGap)) return this.skip(key,'work-gap');
     }
     const take = wakeByMessage ? event.takes[1] : chooseTake(event, this.lastTake.get(key), this.random);
-    this.cue = {event, take, valid, wakeByMessage, at:now};
+    this.trace?.('voice',key,take.id);
+    this.cue = {event, take, valid, wakeByMessage};
     return true;
   }
 
@@ -131,14 +162,16 @@ export class VoiceDirector {
     this.starting = cue;
     const started = this.player.play(take.id, late, duration => {
       this.starting = null;
+      this.trace?.('voice',take.id,'started');
       if (cue.shortRest) this.lastRest = key;
       if (key === 'touch-again') this.replied = true;
       this.remember(key, take.id, now, now + duration);
     }, end => {
+      this.trace?.('voice',take.id,'finished');
       this.lastEnd = this.history[key].end = end;
       this.save(this.history);
     });
-    if (!started) this.starting = null;
+    if (!started) { this.starting = null; this.skip(key,'unavailable'); }
     return started;
   }
 
@@ -153,7 +186,8 @@ export class VoiceDirector {
     }
     if (gap > 3000) { this.headCount = 1; return false; }
     this.headCount++;
-    if (this.replied || this.headCount > 3 || (this.headCount === 2 && this.random() >= .5)) return false;
+    if (this.replied || this.headCount > 3) return this.skip('touch-again','already-played');
+    if (this.headCount === 2 && this.random() >= .5) return this.skip('touch-again','probability');
     return this.offer('touch-again', now) && this.play(now);
   }
 
@@ -209,25 +243,20 @@ export class VoiceDirector {
       this.seenRest = this.seenNext = false;
     }
     if (action === 'settings' && !settings.sound) {
-      this.pause = null;
       this.cancel('focus-');
     }
     if (phase?.id === previous?.id && phase?.paused === previous?.paused) return;
-    const paused = this.pause;
-    this.pause = null;
     this.cancel('focus-');
-    if (!settings.sound || !visible) return;
+    if (!settings.sound || !visible) return this.skip('focus',visible ? 'disabled' : 'hidden');
     const sameGroup = key => this.group != null && this.history[key]?.group === this.group;
-    if (action === 'pause' && phase?.kind === 'work' && phase.paused && previous?.id === phase.id) {
-      this.pause = phase.id;
-      if (!sameGroup('focus-pause')) this.offer('focus-pause', now);
+    if ((action === 'pause' || action === 'resume') && phase?.kind === 'work') {
+      // The backend knows whether this was a manual pause, even across reloads.
+      const key = 'focus-' + action;
+      if (sameGroup(key)) return this.skip(key, 'already-played');
+      this.offer(key, now);
       return;
     }
     if (phase?.paused) return;
-    if (action === 'resume') {
-      if (paused && phase?.id === paused && !sameGroup('focus-resume')) this.offer('focus-resume', now);
-      return;
-    }
     if (action === 'end' && previous && !phase && !transitioned) {
       this.offer('focus-done', now);
       return;
@@ -243,7 +272,7 @@ export class VoiceDirector {
       }
     } else if (phase.kind === 'longRest') this.offer('focus-long', now);
     else if (phase.kind === 'rest') {
-      if (this.seenRest && this.restMisses < 2 && this.random() >= .5) { this.restMisses++; return; }
+      if (this.seenRest && this.restMisses < 2 && this.random() >= .5) { this.restMisses++; return this.skip('focus-rest','probability'); }
       this.seenRest = true;
       this.restMisses = 0;
       const done = this.lastRest ? this.lastRest !== 'focus-done' : this.random() < .5;
@@ -253,6 +282,7 @@ export class VoiceDirector {
       else {
         const consecutive = sameGroup('focus-next') && this.history['focus-next'].round === phase.round - 1;
         if (!this.seenNext || (!consecutive && this.random() < .5)) this.offer('focus-next', now);
+        else this.skip('focus-next',consecutive ? 'consecutive' : 'probability');
         this.seenNext = true;
       }
     }
@@ -261,6 +291,8 @@ export class VoiceDirector {
   step(facts, scene, out) {
     const {now} = facts;
     const entered = this.action !== scene.action;
+    if (entered && scene.action === 'sleep-message') this.focusWake = !!facts.focusing;
+    else if (entered && scene.action !== 'wake-to-phone') this.focusWake = false;
     this.action = scene.action;
     if (!facts.visible) { this.stop(); return; }
 
@@ -271,35 +303,51 @@ export class VoiceDirector {
       return valid();
     };
     if (this.starting && !allowed(this.starting)) this.cancel(this.starting.event.key);
-    if (this.cue && !allowed(this.cue)) this.cue = null;
+    if (this.cue && !allowed(this.cue)) { this.skip(this.cue.event.key,'expired'); this.cue = null; }
     if (entered && !scene.pending) {
-      const waking = scene.action === 'wake-to-phone';
+      const waking = scene.action === 'wake-to-phone' && !this.focusWake;
       const key = waking ? 'life-wake' : onEntry(scene.action, facts, out);
       if (key && (key !== 'life-music' || facts.musicPlaying)) {
         const repeat = this.seenGestures.has(key);
         if (gestures[scene.action]) this.seenGestures.add(key);
         if (!repeat || this.random() < .5) this.offer(key, now, undefined, waking);
+        else this.skip(key,'probability');
       }
     }
     if (!this.cue) return;
-    const {event, take, at, wakeByMessage} = this.cue;
+    const {event, take, wakeByMessage} = this.cue;
     if (event.key.startsWith('focus-')) {
-      // A timer event can bridge a pose change, never an occupied audio channel.
-      if (now - at > 600 || !this.free(now)) this.cue = null;
-      else if (!scene.pending && !scene.touching && focusPoses.has(scene.action)) this.play(now);
+      const cue = this.cue;
+      const frame = focusPose(scene, take);
+      // Only follow the actual sleep -> wake chain. Never carry a missed
+      // mouth cue across a different action or back into a later typing loop.
+      const lost = cue.pose && cue.pose !== scene.action &&
+        !(cue.frame === 'sleep' && ['sleep-breathing','sleep-message','wake-up','wake-to-phone'].includes(scene.action));
+      if (lost || !this.free(now) || (cue.frame > 0 && scene.frame > cue.frame + 5)) {
+        this.skip(event.key, lost ? 'interrupted' : !this.free(now) ? 'busy' : 'missed-frame');
+        this.cue = null;
+        return;
+      }
+      if (frame === 'sleep' || scene.frame < frame) {
+        if (cue.pose !== scene.action) this.trace?.('voice',event.key,scene.action);
+        cue.pose = scene.action;
+        cue.frame = frame;
+        return;
+      }
+      this.play(now, cue.frame > 0 ? scene.frame - cue.frame : 0);
       return;
     }
-    if (scene.pending || scene.touching) { this.cue = null; return; }
+    if (scene.pending || scene.touching) { this.skip(event.key,'incompatible'); this.cue = null; return; }
     if (!wakeByMessage && scene.action !== event.baseAction) {
       if (alternatives[event.key]?.includes(scene.action)) this.play(now);
-      else this.cue = null;
+      else { this.skip(event.key,'incompatible'); this.cue = null; }
       return;
     }
     // 13B has eight silent frames. The sleep-eye shape clears at wake-to-phone F31.
     const reference = wakeByMessage ? 23 : take.referenceStartFrame;
     const late = event.sync === 'action' ? scene.frame - reference : 0;
     if (late < 0) return;
-    if (late > 5) this.cue = null;
+    if (late > 5) { this.skip(event.key,'missed-frame'); this.cue = null; }
     else this.play(now, late);
   }
 }

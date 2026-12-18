@@ -50,7 +50,7 @@ desktop.onRoomVisibility(next => {
 });
 
 async function start() {
-  let stage, crt, music, tour, pointer, voices, paused = false, background = false, heard = false;
+  let stage, crt, music, tour, pointer, voices, openingRun, paused = false, background = false, heard = false;
   const firstSnapshot = new Promise(resolve => desktop.onEvent(event => {
     // An entire proactive turn can arrive between director ticks. Arm the
     // normal phone hold before the store's batched chat render, never on history.
@@ -65,7 +65,7 @@ async function start() {
   }));
   desktop.onConnection(connected => {
     store.setConnected(connected);
-    if (!connected) voices?.disconnected();
+    if (!connected) { openingRun = undefined; voices?.disconnected(); }
     if (!connected && !store.state.companionId) $('loading').querySelector('span').textContent = '正在重新连接后台…';
   });
   await firstSnapshot;
@@ -137,9 +137,15 @@ async function start() {
     }
     return true;
   }
-  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: state => {
+  const pomodoro = createPomodoro({ desktop: desktop.pomodoro, previewSound: () => music.chime('rest'), onState: (state, update) => {
     const phase = state?.phase;
-    focus = phase ? { kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
+    if (update.action === 'start') openingRun = update.opening;
+    if (focusPhase && (phase?.id !== focus?.id || phase?.paused && !focus?.paused)) {
+      chat.expireOpening(!focus ? 'focus-end' : focus.kind === 'work' ? 'focus-start' : 'focus-rest');
+      if (!focus) chat.expireOpening('greeting');
+    }
+    if (!phase || phase.paused || phase.round !== 1 || phase.kind !== 'work') openingRun = undefined;
+    focus = phase ? { id:phase.id, kind: phase.kind, round: phase.round, rounds: state.settings.rounds, remainingMs: phase.remainingMs, durationMs: phase.durationMs, paused: phase.paused } : null;
     idle(activityFocus.active());
     const key = [state?.today, phase?.id, phase?.paused].join(':');
     if (key !== focusPhase) {
@@ -374,7 +380,7 @@ async function start() {
       const data = JSON.parse(localStorage.getItem(key) || '{}');
       if (data && typeof data === 'object' && !Array.isArray(data)) history = data;
     } catch { /* Ignore a damaged local preference. */ }
-    voices = new VoiceDirector(pack, {history, save: value => {
+    voices = new VoiceDirector(pack, {history, trace: desktop.focusTrace, save: value => {
       try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Keep in-session history. */ }
     }});
     // Prime the short seated greeting first; decode the other local samples
@@ -402,8 +408,10 @@ async function start() {
     const now = Date.now();
     if (catchUp && (paused || background)) director.elapse(stage, now, background && !paused ? reportHerPlay : undefined);
     const run = incoming ?? store.companionRun();
+    const opening = openingRun && store.state.runs.get(openingRun);
+    if (opening && !store.isLive(opening) && !(opening.status === 'returned' && opening.result)) openingRun = undefined;
     const facts = {
-      now, workers: store.activeWorkers(),
+      now, workers: store.activeWorkers(), focusOpening: openingRun, openingPending: !!openingRun && !opening,
       companionRunning: !!run && store.isLive(run), companionStreaming: !!run && !!store.preview(run.id)?.text,
       companionRunId: run?.id, companionSource: run?.source, companionTrigger: run?.trigger, outreach: run?.source === 'review',
       revealing: visibility.mode === 'visible' && chat.revealing(), choosingMusic, userSendAt, inputBusy: chat.busy(), chatOpen: chat.expanded(),
@@ -411,6 +419,7 @@ async function start() {
       ownTime: !!store.state.activity?.running, focusing: focus?.kind === 'work' && !focus.paused, pomodoro: !!focus,
     };
     const out = director.direct(stage, facts);
+    if (out.perform) desktop.focusTrace?.('director', out.perform, openingRun ? 'focus-phone' : facts.focusing ? 'focus' : 'room');
     if (!paused && out.herPlay) reportHerPlay();
     if (paused || background) return;
     reportAction(currentAction());

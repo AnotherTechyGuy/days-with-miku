@@ -2,7 +2,7 @@
 // product protocol to the page. The page never sees the backend token.
 import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Tray, Notification, net, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { constants, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -199,6 +199,16 @@ function handle(channel, action) {
   });
 }
 
+if (process.env.MIKU_DEBUG_FOCUS === '1') {
+  handle('focus:trace', (_event, kind, action, reason) => {
+    if (!['voice', 'director'].includes(kind) ||
+        ![action, reason].every(value => typeof value === 'string' && /^[a-z0-9A-B/-]{1,64}$/.test(value))) return;
+    appendFileSync(resolve(config.dataDir, 'server.log'), '[' + kind + '] ' + new Date().toISOString() + ' ' + action + ' ' + reason + '\n');
+  });
+}
+
+const discoveries = new Map();
+handle('directory:cancel', (_event, id) => discoveries.get(id)?.abort());
 handle('api:request', async (_event, path, body) => {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('无效的请求路径');
   if (['/maintenance', '/shutdown'].includes(new URL('http://127.0.0.1' + path).pathname)) throw Error('请通过桌面应用操作后台。');
@@ -206,6 +216,15 @@ handle('api:request', async (_event, path, body) => {
   // Visibility can change while the window or backend is already closing.
   if (path === '/room-action') return composerId ? sendRoomAction(config.dataDir, body?.action, composerId).catch(() => null) : null;
   if (servicing && body !== undefined) throw Error('正在维护数据，请稍后再试。');
+  if (path === '/connections/discover' && typeof body?.discoveryId === 'string') {
+    const { discoveryId, ...input } = body;
+    const controller = new AbortController();
+    discoveries.set(discoveryId, controller);
+    try { return await request(config.dataDir, path, input, 60000, controller.signal); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { if (discoveries.get(discoveryId) === controller) discoveries.delete(discoveryId); }
+    return;
+  }
   return request(config.dataDir, path, body, 60000).catch(error => {
     if (error.message.includes('npm run cli')) throw Error('后台暂时无法连接，请稍后再试。');
     throw error;
@@ -402,7 +421,10 @@ async function open() {
     autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: join(root, 'desktop/preload.cjs'), contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required',
-      additionalArguments: !app.isPackaged && process.env.MIKU_PERF_OUTPUT && process.argv.includes('--perf') ? ['--miku-scene-check'] : [],
+      additionalArguments: [
+        ...(!app.isPackaged && process.env.MIKU_PERF_OUTPUT && process.argv.includes('--perf') ? ['--miku-scene-check'] : []),
+        ...(process.env.MIKU_DEBUG_FOCUS === '1' ? ['--miku-debug-focus'] : []),
+      ],
     },
   });
   // The taskbar otherwise pins the development host (electron.exe) without our entry point.

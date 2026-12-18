@@ -176,3 +176,29 @@ test('the final transition distinguishes skipped work from a fully completed gro
     } finally { f.close(); }
   }
 });
+
+test('the deadline takes precedence over coincident button events',()=>{
+  for (const button of ['pause','skip','end','settings']) {
+    const f=fixture();
+    try {
+      f.command('start',{settings:{rounds:1,work:1}});
+      f.elapse(60_000);
+      const result=f.command(button,{settings:{}});
+      assert.equal(result.cause,'tick');
+      assert.equal(result.completed,true);
+      assert.equal(f.command('end').cause,undefined);
+    } finally { f.close(); }
+  }
+});
+
+test('resume is eligible after a manual pause only, even after reattaching',()=>{
+  for(const action of ['pause','suspend']) {
+    const f=fixture();
+    try {
+      f.command('start',{settings:{}});
+      f.command(action);
+      f.restart('desktop');
+      assert.equal(f.command('resume').cause,action==='pause'?'resume':undefined);
+    } finally { f.close(); }
+  }
+});

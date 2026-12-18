@@ -17,7 +17,10 @@ if (desktopPage) {
 }
 
 if (desktopPage) contextBridge.exposeInMainWorld('miku', {
+  cancelDiscovery: id => void ipcRenderer.invoke('directory:cancel', id).catch(() => {}),
   sceneCheck: process.argv.includes('--miku-scene-check'),
+  focusTrace: process.argv.includes('--miku-debug-focus') ?
+    (kind, action, reason) => void ipcRenderer.invoke('focus:trace', kind, action, reason).catch(() => {}) : undefined,
   request: (path, body) => ipcRenderer.invoke('api:request', path, body).catch(error => {
     throw new Error(error.message.replace(/^Error invoking remote method 'api:request': Error:\s*/, ''));
   }),

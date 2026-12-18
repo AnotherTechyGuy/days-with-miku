@@ -1730,3 +1730,33 @@ test('focus diagnostics report decision and request without recording chat text'
     timer.close(); await f.close();
   }
 });
+
+test('a start waiting behind a draft cannot speak after pause or resume',async()=>{
+  const f=life();
+  const p=new Pomodoro(f.dataDir,f.now,Infinity,c=>f.work.focusChanged(c.state,c.node));
+  const send=(action:string)=>p.command({action,owner:'qa',phaseId:p.snapshot().phase?.id,settings:{}});
+  try {
+    await f.here(); send('attach');
+    f.work.typing({draft:true}); send('start'); f.tick();
+    send('pause'); send('resume');
+    f.work.typing({draft:false}); f.tick();
+    assert.ok(!f.work.snapshot().runs.some(r=>r.trigger==='focus-start'));
+  } finally { p.close(); await f.close(); }
+});
+
+test('the immediate focus run owns the opening, obsolete in-flight speech stays silent',async()=>{
+  const f=life();
+  const p=new Pomodoro(f.dataDir,f.now,Infinity,c=>f.work.focusChanged(c.state,c.node));
+  const send=(action:string)=>p.command({action,owner:'qa',phaseId:p.snapshot().phase?.id,settings:{}});
+  try {
+    await f.here(); send('attach'); send('start');
+    const id=f.work.openFocusStart();
+    assert.ok(id);
+    assert.equal(f.work.snapshot().runs.at(-1)?.id,id);
+    await until(()=>f.factory.pending.has(f.main()));
+    send('pause'); send('resume');
+    await f.finishMain('过时的开始消息');
+    assert.equal(f.work.getRun(id).status,'interrupted');
+    assert.ok(!f.work.getRun(id).result);
+  } finally { p.close(); await f.close(); }
+});

@@ -18,7 +18,7 @@ export const modelDirectoryFields = `<div class="fld model-directory">
   <small data-model-impact role="status"></small>
 </div>`;
 
-export function modelDirectory(form, { api, draft, initial = [], presets = [], single, hasKey, onChange, signal, canDiscover = true, canAddModel = true }) {
+export function modelDirectory(form, { api, draft, initial = [], presets = [], single, hasKey, cancelDiscovery, onChange, signal, canDiscover = true, canAddModel = true }) {
   const $ = selector => form.querySelector(selector);
   const directoryId = 'model-directory-' + ++nextDirectoryId;
   const input = $('[data-model]'), selected = new Set(initial);
@@ -151,35 +151,66 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
     }
   });
 
-  // Invalidate in-flight results immediately. A manual refresh supersedes the debounce.
-  function schedule() {
+  // Never send a typed key to a different origin, including intermediate
+  // hostnames while editing. Saved keys are also bound to the URL by draft().
+  const endpoint = $('[data-endpoint]'), secret = $('[data-secret]');
+  const original = endpoint?.value.trim();
+  function origin() {
+    const url = URL.parse(endpoint.value.trim());
+    return url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
+      !url.search && !url.hash ? url.origin : null;
+  }
+  let keyOrigin, pending;
+  function invalidate() {
     clearTimeout(timer);
     sequence++;
+    if (pending) cancelDiscovery?.(pending);
+    pending = undefined;
+  }
+  function schedule(editingAddress = false) {
+    invalidate();
     remote.clear(); sorted = []; refreshed = false;
     report('');
     draw(true);
+    if (endpoint && keyOrigin && origin() !== keyOrigin) {
+      secret.value = '';
+      keyOrigin = undefined;
+    }
+    if (endpoint && hasKey) {
+      secret.placeholder = endpoint.value.trim() === original ? '留空沿用已有密钥' : '请填写目标地址的 API Key';
+    }
     if (!canDiscover) return;
     const data = draft();
-    const ready = (data.apiKey || hasKey) && (data.provider || /^https?:\/\/[^/]+/i.test(data.baseUrl));
+    const saved = hasKey && (!endpoint || data.baseUrl === original);
+    const ready = !editingAddress && (data.apiKey || saved) && (!endpoint || origin());
     fetchButton.disabled = !ready;
-    if (ready) timer = setTimeout(refresh, 450);
+    if (ready) {
+      if (endpoint && data.apiKey) keyOrigin = origin();
+      timer = setTimeout(refresh, 450);
+    }
   }
-  function changed(event) {
-    if (event.target.matches('[data-endpoint], [data-protocol], [data-secret]')) schedule();
-  }
-  form.addEventListener('input', changed);
-  form.addEventListener('change', event => { if (event.target.matches('[data-protocol]')) changed(event); });
-  signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
+  form.addEventListener('input', event => {
+    if (event.target === endpoint) schedule(true);
+    if (event.target === secret) {
+      if (endpoint) keyOrigin = secret.value.trim() && origin();
+      schedule();
+    }
+  });
+  endpoint?.addEventListener('change', () => schedule());
+  $('[data-protocol]')?.addEventListener('change', () => schedule());
+  signal.addEventListener('abort', invalidate, {once:true});
   fetchButton.onclick = refresh;
   async function refresh() {
-    clearTimeout(timer);
-    if (signal.aborted || !form.isConnected) return;
-    const request = ++sequence, submitted = draft();
+    invalidate();
+    if (signal.aborted || !form.isConnected || fetchButton.disabled) return;
+    const request = sequence, submitted = draft();
+    if (endpoint && submitted.apiKey && keyOrigin !== origin()) return;
+    pending = directoryId + '-' + request;
     const current = () => request === sequence && !signal.aborted && form.isConnected;
     fetchButton.disabled = true;
     report('正在获取模型…');
     try {
-      const result = await api('/connections/discover', { ...submitted, includeMetadata: true });
+      const result = await api('/connections/discover', { ...submitted, discoveryId: pending, includeMetadata: true });
       if (!current()) return;
       if (result.unavailable) return report(canAddModel ? '目录不可用，可直接输入模型 ID。' : '目录不可用，请选择预设模型。');
       const metadata = new Map(result.models?.map(model => [model.id, model]));
@@ -194,7 +225,7 @@ export function modelDirectory(form, { api, draft, initial = [], presets = [], s
     } catch (error) {
       if (current()) report((canAddModel ? '目录获取失败，仍可手动输入。' : '') + error.message, 'bad');
     } finally {
-      if (current()) fetchButton.disabled = false;
+      if (current()) { pending = undefined; fetchButton.disabled = false; }
     }
   };
   schedule();

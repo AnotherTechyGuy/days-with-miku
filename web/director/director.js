@@ -117,7 +117,7 @@ export class Director {
 
   /**
    * @param {{now:number, workers:number, companionRunning:boolean, companionStreaming:boolean,
-   *   companionRunId?:string, companionSource?:string, companionTrigger?:string, outreach?:boolean, userSendAt?:number,
+   *   focusOpening?:string, openingPending?:boolean, companionRunId?:string, companionSource?:string, companionTrigger?:string, outreach?:boolean, userSendAt?:number,
    *   revealing?:boolean, choosingMusic?:boolean, chatOpen?:boolean, returnToRoom?:boolean, inputBusy:boolean, panelOpen:boolean, hour:number,
    *   ownTime?:boolean, focusing?:boolean, pomodoro?:boolean}} f product facts
    *   (revealing: her reply still has bubbles to show; ownTime: her own time is running;
@@ -137,16 +137,22 @@ export class Director {
       else this.phone = { user: true, since: now, last: now, delegated: false };
       this.phone.dismissed = false;
     }
+    // The timer receipt owns the initial route, independent of SSE ordering.
+    // A deferred start may still speak, but must not turn her back from typing.
+    if (this.phone?.opening && !this.phone.user && this.phone.opening !== f.focusOpening) this.phone = null;
+    if (f.focusOpening && f.focusOpening !== p.focusOpening && !this.phone && !f.workers) {
+      this.phone = { user:false, since:now, last:now, delegated:false, trigger:'focus-start', opening:f.focusOpening };
+    }
     // She reports the last finished work, or reaches out on her own: phone, without the close-up.
     if (f.companionRunId && f.companionRunId !== p.companionRunId && !this.phone && f.workers === 0
-      && !(f.focusing && f.companionTrigger === 'focus-start' && scene.action === 'sleep-breathing')
+      && f.companionTrigger !== 'focus-start'
       && (f.outreach || (f.companionRunning && f.companionSource === 'notification'))) {
       this.phone = { user: false, since: now, last: now, delegated: false, trigger: f.companionTrigger };
     }
     let remaining = 0;
     if (this.phone) {
       // The hold counts from her last bubble on screen, not from the end of the turn.
-      const speaking = f.companionRunning || !!f.revealing;
+      const speaking = f.companionRunning || !!f.revealing || !!(this.phone.opening && f.openingPending);
       if (speaking) this.phone.last = now;
       if (f.companionRunning) this.phone.workersAtRun ??= f.workers;
       if (p.companionRunning && !f.companionRunning) {

@@ -539,7 +539,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const overrides = dialog ? null : overrideEditor(form, p.overrides, focusModel ?? checkModel(p)[1]);
     if (focusModel && !dialog) form.querySelector('.advanced').open = true;
     const draft = () => ({ provider: p.id, apiKey: form.querySelector('[data-secret]')?.value.trim() ?? '' });
-    const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? initial.slice(0, 1) : initial,
+    const directory = modelDirectory(form, { api, draft, signal, cancelDiscovery: desktop?.cancelDiscovery, initial: dialog ? initial.slice(0, 1) : initial,
       presets: p.presets ?? p.models, single: !!dialog, hasKey: p.hasKey || p.external || p.sharedAuth === 'api_key',
       canDiscover: p.canDiscover, canAddModel: p.canAddModel,
       onChange(ids) {
@@ -641,7 +641,7 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
     const protocol = () => openai ? form.querySelector('[data-protocol]').value : 'anthropic-messages';
     const draft = () => ({ id: p.id, api: protocol(), baseUrl: $('[data-endpoint]').value.trim(), apiKey: $('[data-secret]').value.trim() });
 
-    const directory = modelDirectory(form, { api, draft, signal, initial: dialog ? ids.slice(0, 1) : ids, single: !!dialog,
+    const directory = modelDirectory(form, { api, draft, signal, cancelDiscovery: desktop?.cancelDiscovery, initial: dialog ? ids.slice(0, 1) : ids, single: !!dialog,
       hasKey: p.hasKey,
       onChange(ids) {
         const warning = editing && impact(p.id, ids);

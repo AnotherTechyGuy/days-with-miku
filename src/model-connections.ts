@@ -123,7 +123,7 @@ function endpoint(value: unknown, api: RelayApi) {
   return url.href.replace(/\/$/, '');
 }
 
-async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, paginate: boolean, excluded: string[] = []) {
+async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, paginate: boolean, excluded: string[] = [], cancel?: AbortSignal) {
   const headers: Record<string, string> = c.api === 'anthropic-messages'
     ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: 'Bearer ' + key };
   const first = new URL(c.baseUrl.replace(/\/$/, '') + (c.api === 'anthropic-messages' ? '/v1/models' : '/models'));
@@ -131,7 +131,8 @@ async function discover(c: Pick<Connection, 'baseUrl' | 'api'>, key: string, pag
   const nonChat = new Set(excluded);
   const result = () => ({ ids: [...ids], models: [...candidates.values()] });
   let page = new URL(first);
-  const signal = AbortSignal.timeout(paginate ? 30000 : 4000);
+  const timeout = AbortSignal.timeout(paginate ? 30000 : 4000);
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
   let remaining = 8 * 1024 * 1024;
   for (;;) {
     if (page.origin !== first.origin || page.username || page.password || page.hash || seen.has(page.href)) throw Error('模型目录的下一页地址无效');
@@ -236,7 +237,7 @@ function draft(config: AppConfig, book: ConnectionBook, input: RelayDiscoverRequ
   return { existing, api, baseUrl, key, newKey };
 }
 
-export async function discoverDraft(config: AppConfig, input: DiscoverRequest, factory?: ExecutionFactory): Promise<DiscoverResult> {
+export async function discoverDraft(config: AppConfig, input: DiscoverRequest, factory?: ExecutionFactory, cancel?: AbortSignal): Promise<DiscoverResult> {
   const book = readBook(config);
   const native = 'provider' in input;
   const preset = native ? (await factory?.getModelPresets?.())?.find(p => p.id === input.provider) : undefined;
@@ -251,7 +252,7 @@ export async function discoverDraft(config: AppConfig, input: DiscoverRequest, f
   const key = native ? newKey || await factory?.presetDirectoryKey?.(input.provider) : 'key' in route ? route.key : undefined;
   if (!key) throw Error('请填写用于获取目录的 API Key，或检查已保存的凭据');
   try {
-    const result = await discover(route, key, true, preset?.nonChat);
+    const result = await discover(route, key, true, preset?.nonChat, cancel);
     return { ids: result.ids, ...((native || input.includeMetadata === true) && result.models.length ? { models: result.models } : {}) };
   } catch (error) {
     const { httpStatus, first } = error as { httpStatus?: number; first?: boolean };

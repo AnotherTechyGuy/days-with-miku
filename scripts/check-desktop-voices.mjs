@@ -89,6 +89,12 @@ export async function checkVoices(window, capture) {
     await read("miku.pomodoro.command("+JSON.stringify(op)+",{phaseId:"+JSON.stringify(phase.id)+"})");
     await until(async () => (await history())[key], '未响应 '+op);
     await wait(2900);
+    if (op==='pause') {
+      page.send('room:visibility',{mode:'background',long:false,awayMs:0});
+      await wait(300);
+      page.send('room:visibility',{mode:'visible',long:false,awayMs:300});
+      await wait(400);
+    }
   }
   await read("miku.pomodoro.command('end',{phaseId:"+JSON.stringify(phase.id)+"})");
   await wait(600);

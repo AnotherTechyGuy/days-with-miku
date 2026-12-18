@@ -35,6 +35,7 @@ interface ActiveRun {
   accepting: boolean;
   stopping?: Promise<void>;
   privateInput?: (environment: string, active: ActiveRun) => string | undefined;
+  currentOpening?: () => boolean;
   share?: Share;
   arcadeSeen?: ArcadeStanding;
   confirmEnvironment?: () => void;
@@ -103,6 +104,7 @@ export class WorkService {
   private listening?: ListeningRequest;
   private roomAction?: RoomAction;
   private focusState?: PomodoroState;
+  private openingRevision = 0;
   private focusRest?: Extract<FocusNode, { kind: 'rest' }>;
   private focusNode?: { node: FocusNode; at: number; wait?: string };
   private readonly focusSpoken = new Map<FocusNode['kind'], number>();
@@ -273,6 +275,7 @@ export class WorkService {
     const firstVisit = this.presence.lastHereAt === undefined;
     const now = this.now(), greeting = this.presence.report(state, now, restored);
     if (greeting) this.outreach.resetUnanswered();
+    if (state === 'away') this.openingRevision++;
     if (state === 'away' && this.focusNode) {
       this.focusTrace('drop: away');
       this.focusNode = undefined;
@@ -310,8 +313,26 @@ export class WorkService {
     if (process.env.MIKU_DEBUG_FOCUS === '1') console.info('[focus]', this.timestamp(), reason);
   }
 
+  // The desktop can choose a route immediately, before the first model token.
+  // When busy, leave the ordinary one-minute opportunity to lifeTick.
+  openFocusStart(): string | undefined {
+    const now = this.now();
+    if (this.focusNode?.node.kind !== 'start' || !this.canSpeak(now) || this.lifeBusy()) return;
+    this.lifeTick(now);
+    const run = this.active.get(this.companionId)?.record;
+    return run?.trigger === 'focus-start' ? run.id : undefined;
+  }
+
   focusChanged(state: PomodoroState, node?: PomodoroTransition['node']) {
-    if (state.phase?.id !== this.focusState?.phase?.id)
+    const previous = this.focusState?.phase;
+    if (state.phase?.id !== previous?.id || state.phase?.paused !== previous?.paused) {
+      this.openingRevision++;
+      if (this.focusNode) {
+        this.focusTrace('invalidated: ' + this.focusNode.node.kind);
+        this.focusNode = undefined;
+      }
+    }
+    if (state.phase?.id !== previous?.id)
       this.focusRest = node?.kind === 'rest' ? node : undefined;
     this.focusState = state;
     const phase = state.phase;
@@ -324,12 +345,12 @@ export class WorkService {
       return;
     }
     const now = this.now();
-    if (this.focusNode) this.focusTrace('replaced: ' + this.focusNode.node.kind);
-    const skip = node.kind === 'work' || node.kind === 'rest' && phase?.round !== 1 ? 'later round'
+    if (node.kind === 'work') return this.focusTrace('work dropped: later round');
+    const skip = node.kind === 'rest' && phase?.round !== 1 ? 'later round'
       : !this.presence.here ? 'away' : !this.companionModel() ? 'no model'
       : now - (this.focusSpoken.get(node.kind) ?? -Infinity) < minute ? 'cooldown' : '';
     this.focusTrace(node.kind + (skip ? ' dropped: ' + skip : ' pending'));
-    this.focusNode = skip || node.kind === 'work' ? undefined : { node, at: now };
+    this.focusNode = skip ? undefined : { node, at: now };
   }
 
   private environment(active?: ActiveRun) {
@@ -444,8 +465,10 @@ export class WorkService {
         this.focusNode = undefined;
         if (!configured()) return this.focusTrace('drop: model removed');
         this.focusTrace('opening: ' + node.kind);
-        this.speak(main, `focus-${node.kind}`, environment => {
-          if (this.now() - at >= minute || this.focusState?.phase?.id !== phase?.id) {
+        const revision = this.openingRevision;
+        this.speak(main, `focus-${node.kind}`, (environment, active) => {
+          active.currentOpening = () => revision === this.openingRevision && this.now() - at < minute && this.presence.here;
+          if (!active.currentOpening()) {
             this.focusTrace('drop: expired or phase changed');
             return;
           }
@@ -459,8 +482,11 @@ export class WorkService {
         const greeting = this.greeting;
         this.greeting = undefined;
         if (!configured()) return;
-        this.speak(main, 'greeting', environment => {
-          if (this.now() - greeting.at < minute && !(this.focusState?.phase && !this.focusState.phase.paused))
+        const revision = this.openingRevision;
+        this.speak(main, 'greeting', (environment, active) => {
+          active.currentOpening = () => revision === this.openingRevision && this.presence.here &&
+            this.now() - greeting.at < minute && active.userRevision === this.userRevision && !this.focusState?.phase;
+          if (active.currentOpening())
             return greetingInput({ environment, ...greeting });
         });
         return;
@@ -1666,6 +1692,13 @@ export class WorkService {
       if (review && !this.closing) {
         try { await active.handle?.dispose(); }
         catch (error) { run.notices = [...run.notices ?? [], { level: 'warning', text: this.options.formatError?.(error) ?? String(error) }]; }
+      }
+      // Outreach is hidden while streaming. Suppress only an obsolete, unpublished
+      // final bubble. Never rewrite a previous turn or cancel a user's own reply.
+      if (run.status === 'returned' && active.currentOpening && !active.currentOpening() && !run.directives.length) {
+        this.focusTrace('obsolete result: ' + run.trigger);
+        run.status = 'interrupted';
+        delete run.result;
       }
       run.endedAt = this.timestamp();
       if (active.preview.after !== undefined && active.preview.after < run.directives.length) run.replyAfter = active.preview.after;

@@ -215,6 +215,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
   };
   // Store replaces changed runs. Reuse settled bubbles until their run or delivery changes.
   const settled = new WeakMap(), originals = new WeakMap();
+  const expiredOpenings = new WeakSet();
   // Probe only if a unique candidate would replace a relative link.
   function checkOriginal(run, path) {
     if (!originals.has(run)) originals.set(run, new Map());
@@ -247,6 +248,7 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
     const cwd = state.sessions.get(state.companionId)?.cwd;
     let pacing = false;
     for (const run of store.companionRuns()) {
+      if (expiredOpenings.has(run)) continue;
       const cached = settled.get(run);
       if (cached && cached.cwd === cwd && (!cached.links || cached.links.every(({id,task,report,session}) =>
         state.tasks.get(id) === task && state.runs.get(run.reportedRuns?.[id]) === report &&
@@ -886,6 +888,17 @@ export function createChat({ store, api, desktop, onOpenTask, onOpenCard, onSent
       if (chat.hidden === hidden) return;
       chat.hidden = hidden;
       if (!hidden) render(store.state);
+    },
+    // The backend may finish before she has picked up the phone. Suppress
+    // only unshown live bubbles, never remove transcript or history entries.
+    expireOpening(trigger) {
+      if (!hold) return;
+      const pending = store.companionRuns().findLast(run =>
+        run.trigger === trigger && textSeen.get(run.id) && !shownAt.has(run.id + '/e0'));
+      if (pending) {
+        expiredOpenings.add(pending);
+        render(store.state);
+      }
     },
     /** The director's "not reading the phone yet": hold her new bubbles and the peek. */
     holdReply(on) {

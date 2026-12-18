@@ -273,14 +273,20 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
         work.typing({ draft: input.draft, clearedAt: time(input.clearedAt), pickerAt: time(input.pickerAt) });
         return json(response, 200, { ok: true } satisfies TypingReceipt);
       }
-      if (url.pathname === '/pomodoro') return json(response, 200, pomodoro.command(input));
+      if (url.pathname === '/pomodoro') {
+        const result = pomodoro.command(input);
+        const opening = result.cause === 'start' ? work.openFocusStart() : undefined;
+        return json(response, 200, opening ? { ...result, opening } : result);
+      }
       if (url.pathname === '/presence') { work.reportPresence(input.state, input.restored === true, input.desktop === true); return json(response, 200, { ok: true }); }
       if (url.pathname === '/introduction') return json(response, 200, work.introduce(input.heard === true) satisfies IntroductionResult);
       if (url.pathname === '/listening') { work.reportListening(input); return json(response, 200, { ok: true }); }
       if (url.pathname === '/own-time') return json(response, 200, work.setOwnTimeLevel(input.level));
       if (url.pathname === '/arcade') return json(response, 200, work.playArcade(input));
       if (url.pathname === '/connections/discover') {
-        return json(response, 200, await discoverDraft(config, input as unknown as DiscoverRequest, factory));
+        const discovery = new AbortController();
+        response.once('close', () => discovery.abort());
+        return json(response, 200, await discoverDraft(config, input as unknown as DiscoverRequest, factory, discovery.signal));
       }
       if (url.pathname === '/connections/removal') return json(response, 200, await removal(text(input, 'provider')));
       if (url.pathname === '/connections/delete') {

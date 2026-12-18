@@ -120,7 +120,7 @@ export function createPomodoro({ desktop, onState, previewSound }) {
     }
     $('.focus-today').textContent = '今日专注 ' + (state.todayMs >= 60_000 ? shortDuration(Math.floor(state.todayMs / 60_000)) : Math.floor(state.todayMs / 1000) + ' 秒');
     summary();
-    onState?.(state);
+    onState?.(state, update);
   }
   async function command(action, settings) {
     if (busy || !state) return;

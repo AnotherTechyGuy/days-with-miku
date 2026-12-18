@@ -21,7 +21,7 @@ export interface PomodoroTransition {
   action: Action;
   node?: PomodoroNode;
 }
-type Phase = PomodoroPhase & { checkpoint?: number };
+type Phase = PomodoroPhase & { checkpoint?: number; manualPause?: boolean };
 interface Saved { settings: PomodoroSettings; phase?: Phase; group?: PomodoroState['group']; owner?: string }
 
 function settings(input: unknown, previous: PomodoroSettings, running: boolean): PomodoroSettings {
@@ -145,7 +145,7 @@ export class Pomodoro {
     return String(day);
   }
 
-  command(input: Record<string, unknown>): { attached: boolean; owned?: boolean; state: PomodoroState; transitioned?: boolean; completed?: boolean } {
+  command(input: Record<string, unknown>): { attached: boolean; owned?: boolean; state: PomodoroState; transitioned?: boolean; completed?: boolean; cause?: Action } {
     const action = input.action as Action, owner = input.owner;
     if (!actions.includes(action) || typeof owner !== 'string' || !owner) throw Error('无效的番茄钟操作');
     const now = this.now();
@@ -163,6 +163,7 @@ export class Pomodoro {
     const reset = newDesktop || action === 'detach';
     let transitioned = false;
     let node: PomodoroNode | undefined;
+    let cause: Action | undefined;
     this.db.exec('BEGIN');
     try {
       const from = saved.phase?.checkpoint;
@@ -171,9 +172,12 @@ export class Pomodoro {
       else if (from !== undefined && (at < from || at - from > this.heartbeatGrace)) pause(saved.phase);
       else transitioned = this.advance(saved, at);
 
+      // Settle the clock before attributing a transition to a button press.
+      if (transitioned && !reset && action !== 'suspend') cause = 'tick';
       const current = saved.phase;
       if (action === 'settings' || action === 'start' && !current) saved.settings = settings(input.settings, saved.settings, !!current);
       if (action === 'start' && !current) {
+        cause = 'start';
         saved.owner = owner;
         saved.phase = phase('work', 1, at, saved.settings);
         saved.group = { startedAt: at, workedMs: 0 };
@@ -181,10 +185,16 @@ export class Pomodoro {
       if (action === 'suspend') pause(current);
       if (action === 'detach') saved.phase = undefined;
       if (current && expected && current.id === input.phaseId) {
-        if (action === 'pause') pause(current);
-        if (action === 'resume' && current.paused) { current.paused = false; current.checkpoint = at; }
-        if (action === 'end') saved.phase = undefined;
+        if (action === 'pause' && !current.paused) {
+          pause(current); current.manualPause = true; cause = 'pause';
+        }
+        if (action === 'resume' && current.paused) {
+          if (current.manualPause) cause = 'resume';
+          delete current.manualPause; current.paused = false; current.checkpoint = at;
+        }
+        if (action === 'end') { saved.phase = undefined; cause = 'end'; }
         if (action === 'skip') {
+          cause = 'skip';
           saved.phase = next(current, at, saved.settings);
           if (current.paused) pause(saved.phase);
           transitioned = true;
@@ -213,7 +223,7 @@ export class Pomodoro {
     this.owner = action === 'detach' ? undefined : owner;
     const state = this.snapshot(now);
     this.changed?.({ before, state, action, node });
-    return { attached: true, state, transitioned: !reset && transitioned,
+    return { attached: true, state, cause, transitioned: !reset && transitioned,
       ...(node?.kind === 'end' && { completed: node.reason === 'elapsed' && node.workedMs === node.plannedMs }) };
   }
 

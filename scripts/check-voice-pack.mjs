@@ -33,7 +33,7 @@ model.scene.traverse(o => {
   if (o.isSkinnedMesh && o.morphTargetDictionary?.['あ'] !== undefined) meshes.push(o);
 });
 const pose = () => bones.map(o => [...o.position.toArray(), ...o.quaternion.toArray(), ...o.scale.toArray()]);
-const clips = new Set(), waves = new Set();
+const clips = new Set(), waves = new Set(), timerClips = [];
 let count = 0, vowel = 0;
 
 for (const event of pack.events) {
@@ -46,6 +46,7 @@ for (const event of pack.events) {
     assert.equal(take.id, id);
     const clip = await json(new URL(take.clip, manifest));
     const wav = await readFile(new URL(take.audio, audio));
+    if (event.key.startsWith('focus-')) timerClips.push(clip);
     clips.add(take.clip);
     waves.add(take.audio);
     assert.equal(clip.base.action, event.baseAction);
@@ -130,3 +131,40 @@ assert.deepEqual((await readdir(new URL('clips/', manifest))).sort(), [...clips]
 const files = await readdir(new URL('audio/', audio), {recursive:true,withFileTypes:true});
 assert.equal(files.filter(f => f.isFile()).length, count);
 console.log('Verified', count, 'C85-E1 animation/WAV pairs, including', vowel, 'takes with え.');
+
+// Timer overlays must also work away from their authored reference poses.
+// Probe the beginning, middle and end of the actual clips, including a touch.
+let blends = 0;
+for (const name of ['typing','seated-idle','phone-reading','chin-rest','headphone-listen',
+  'typing-to-idle','idle-to-typing','phone-to-typing','phone-pickup','idle-to-phone','phone-putdown',
+  'phone-putdown-idle','handheld-pickup','handheld-dock','handheld-play','handheld-to-phone','idle-message','handheld-message']) {
+  const action = model.animations.find(a => a.name === name);
+  assert.ok(action, name);
+  mixer.stopAllAction();
+  mixer.clipAction(action).play();
+  for (const time of [1/30, action.duration/2, action.duration-1/30]) {
+    mixer.setTime(time);
+    const touch = touched[name] && touchLayer(model, touched);
+    if (touch) {
+      assert.ok(touch.play(name));
+      touch.advance(touched[name].frames/2);
+      touch.sample();
+    }
+    const saved = meshes.map(mesh => mesh.morphTargetInfluences.slice());
+    const bonesBefore = pose();
+    for (const clip of timerClips) {
+      const peak = Math.max(...Object.values(clip.shapes).flat());
+      const frame = Object.values(clip.shapes).find(c => c.includes(peak)).indexOf(peak);
+      assert.ok(voice.controls.play(clip, () => frame/pack.fps));
+      voice.sample();
+      for (const mesh of meshes) assert.ok(mesh.morphTargetInfluences.every(Number.isFinite), name+' '+clip.clip);
+      voice.restore();
+      voice.controls.stop();
+      for (const [i,mesh] of meshes.entries()) assert.deepEqual(mesh.morphTargetInfluences, saved[i]);
+      blends++;
+    }
+    assert.deepEqual(pose(), bonesBefore);
+    touch?.restore();
+  }
+}
+console.log('Verified', blends, 'timer overlays on live pose samples.');

@@ -328,9 +328,9 @@ test('the phone stays up while bubbles are still showing, then goes down after t
   assert.equal(out.perform, 'phone-putdown/seated-idle', 'A turn she started: down about 5 s after the last bubble');
 
   const start = new Director({ random: () => .5 });
-  start.step({ ...base, now: 0, companionRunning: true, companionRunId: 'f1', companionSource: 'review', companionTrigger: 'focus-start', outreach: true }, ready('seated-idle'));
-  start.step({ ...base, now: 1000, companionRunId: 'f1', focusing: true }, ready('phone-reading'));
-  out = start.step({ ...base, now: 1000 + timing.afterFocusStart, companionRunId: 'f1', focusing: true }, ready('phone-reading'));
+  start.step({ ...base, focusOpening:'f1', focusing:true, now: 0, companionRunning: true, companionRunId: 'f1', companionSource: 'review', companionTrigger: 'focus-start', outreach: true }, ready('seated-idle'));
+  start.step({ ...base, focusOpening:'f1', now: 1000, companionRunId: 'f1', focusing: true }, ready('phone-reading'));
+  out = start.step({ ...base, focusOpening:'f1', now: 1000 + timing.afterFocusStart, companionRunId: 'f1', focusing: true }, ready('phone-reading'));
   assert.equal(out.perform, 'phone-putdown/typing', 'Focus start: down about 2 s after her line, straight to typing');
 
   const chat = new Director({ random: () => .5 });
@@ -379,4 +379,35 @@ test('seated idle in a focus rest never turns into the handheld or a nap', () =>
   let moved;
   for (let now = 0; now < 60 * 60_000 && !moved; now += 30_000) moved = after.step({ ...base, now, hour: 23 }, ready('seated-idle')).perform;
   assert(moved, 'Outside a focus set the idle life goes on');
+});
+
+test('focus route comes from the timer receipt, never a delayed chat or its arrival order',()=>{
+  for (const [pose,phone,solo] of [
+    ['seated-idle','idle-message/phone-reading','typing'],
+    ['typing','phone-pickup/phone-reading',undefined],
+    ['sleep-breathing','sleep-message/phone-reading','sleep-message/typing'],
+    ['handheld-play','handheld-message/phone-reading','handheld-dock/seated-idle'],
+    ['phone-reading',undefined,'phone-putdown/typing'],
+  ] as const) {
+    for (const delay of [0,50,100,500,1000,3000,10000]) {
+      const chat={companionRunId:'f',outreach:true,companionRunning:true,companionTrigger:'focus-start'};
+      for (const opening of [true,false]) {
+        const d=new Director();
+        const f={...base,focusing:true,pomodoro:true,focusOpening:opening?'f':undefined};
+        const start=d.step({...f,now:0,openingPending:opening && delay>0,...(delay?{}:chat)},ready(pose));
+        assert.equal(start.perform,opening?phone:solo,pose+' '+delay);
+        assert.equal(start.holdReply,opening && pose!=='phone-reading');
+        const next=d.step({...f,...chat,now:delay},ready(opening?'phone-reading':'typing'));
+        assert.equal(next.perform,undefined,'never reverse a route on SSE arrival');
+      }
+    }
+  }
+});
+
+test('focus failure releases the phone and a pending receipt holds it until SSE arrives',()=>{
+  const d=new Director();
+  const f={...base,focusing:true,focusOpening:'live',openingPending:true};
+  d.step({...f,now:0},ready('seated-idle'));
+  assert.equal(d.step({...f,now:5000},ready('phone-reading')).perform,undefined);
+  assert.equal(d.step({...base,now:5100,focusing:true},ready('phone-reading')).perform,'phone-putdown/typing');
 });

@@ -207,7 +207,38 @@ test('rest and next round: first, alternation, miss protection and no consecutiv
   }
 });
 
-test('focus events bridge transitions briefly and disappear on timeout or state change',()=>{
+test('starting focus asleep aligns either take with opening the eyes; never replays a lost wake cue',()=>{
+  for (const take of events.get('focus-start')!.takes) {
+    const r=room(()=>take.id==='17A'?0:.9);
+    const wake=(frame:number)=>r.d.step({visible:true,focusing:true,now:frame*1000/30},
+      {action:'sleep-message',destination:'typing',frame},{});
+    timer(r.d,'start',work(1),0);
+    for (let f=1;f<=268;f+=3) wake(f);
+    assert.deepEqual(r.log,[]);
+    wake(272); wake(275);
+    r.step('typing',1,10000,{focusing:true});
+    assert.deepEqual(r.log,[take.id]);
+    assert.deepEqual(r.offsets,[take.id==='17A'?2:1]);
+  }
+  for(const reason of ['pause','end','hidden','late','busy','changed','off']){
+    const r=room();
+    const wake=(frame:number)=>r.d.step({visible:true,focusing:true,now:frame*1000/30},
+      {action:'sleep-message',destination:'typing',frame},{});
+    timer(r.d,'start',work(1),0,{sound:reason!=='off'});
+    wake(1);
+    if(reason==='hidden') r.d.stop();
+    if(reason==='changed') r.step('phone-reading',10,3000,{focusing:true});
+    if(reason==='pause') timer(r.d,'pause',work(1,true),3000);
+    if(reason==='end') timer(r.d,'end',undefined,3000);
+    r.player.active=reason==='busy';
+    wake(reason==='late'?280:271);
+    r.player.active=false;
+    r.step('typing',1,10000,{focusing:true});
+    assert.deepEqual(r.log,reason==='pause'?['23A']:reason==='end'?['18A']:[],reason);
+  }
+});
+
+test('phone putdown is compatible, a rapid resume cannot bypass the one-second gap',()=>{
   const r=room();
   timer(r.d,'start',work(1),0);
   r.step('phone-putdown',1,0);
@@ -219,7 +250,7 @@ test('focus events bridge transitions briefly and disappear on timeout or state 
   r.step('chin-rest',2,3701);
   timer(r.d,'pause',work(1,true),5000);
   r.step('typing',4,5000);
-  assert.deepEqual(r.log,['17A','24A','23A']);
+  assert.deepEqual(r.log,['17A','23A']);
 });
 
 test('manual pause and resume count separately per group, repeated pauses and restarts',()=>{
@@ -247,7 +278,7 @@ test('suspend, skip, hidden, disconnect stay quiet, manual end uses 18',()=>{
   timer(r.d,'start',work(1),0,{visible:false});
   timer(r.d,'suspend',work(1,true),500);
   r.step('seated-idle',1,6000);
-  timer(r.d,'resume',work(1),40000);
+  timer(r.d,'sync',work(1),40000); // system recovery has no manual resume cause
   r.step('typing',1,41000);
   timer(r.d,'pause',work(1,true),43000);
   r.d.disconnected();
@@ -360,4 +391,77 @@ test('a silent gesture cannot block pause, partial groups do not celebrate',()=>
   r.d.timer({state:{settings:{rounds:4,sound:true}},action:'tick',transitioned:true,completed:false},5000,true);
   r.step('typing',1,5001);
   assert.deepEqual(r.log,['23A','18A']);
+});
+
+test('timer cues speak across ordinary pose changes even with a touch overlay',()=>{
+  for (const action of ['handheld-play','handheld-dock','handheld-pickup','handheld-message','handheld-to-phone',
+    'phone-pickup','phone-putdown','phone-putdown-idle','idle-to-phone','idle-message','recline-and-yawn','typing']) {
+    const r=room();
+    timer(r.d,'start',work(1),0);
+    r.d.step({now:50,visible:true,focusing:true},{action,frame:12,touching:action==='typing'},{});
+    assert.deepEqual(r.log,['17A'],action);
+  }
+});
+
+test('late sleep transitions use one 17 line on either wake path; yawn releases only after mouth closes',()=>{
+  for (const phone of [false,true]) {
+    const r=room();
+    timer(r.d,'start',work(1),0);
+    function act(action:string,frame:number,now:number) {
+      r.d.step({now,visible:true,focusing:true},{action,frame,destination:phone?'phone-reading':'typing'},{});
+    }
+    act('fall-asleep',95,100);
+    act('sleep-breathing',1,12000);
+    act('sleep-message',1,12200);
+    act('sleep-message',143,16900);
+    if(phone)act('wake-to-phone',1,17000);
+    assert.deepEqual(r.log,[]);
+    if(phone)act('wake-to-phone',26,17850);
+    else act('sleep-message',271,21200);
+    assert.deepEqual(r.log,['17A']);
+  }
+  const r=room();
+  timer(r.d,'sync',work(1),0);timer(r.d,'pause',work(1,true),1000);
+  r.step('recline-and-yawn',155,1100);
+  assert.deepEqual(r.log,[]);
+  r.step('recline-and-yawn',207,2800);
+  assert.deepEqual(r.log,['23A']);
+});
+
+test('every ordinary overlay, timer event and phase plays exactly once when eligible',()=>{
+  for(const action of ['typing','seated-idle','phone-reading','chin-rest','headphone-listen','typing-to-idle','idle-to-typing',
+    'phone-to-typing','phone-pickup','idle-to-phone','phone-putdown','phone-putdown-idle','handheld-pickup','handheld-dock',
+    'handheld-play','handheld-to-phone','idle-message','handheld-message']) {
+    for(const frame of [1,20,40]){
+      for(const [op,expected] of [['start','17A'],['pause','23A'],['resume','24A'],['rest','18A'],['end','18A'],['complete','25A']] as const){
+        const r=room();
+        if(op!=='start') timer(r.d,'sync',work(op==='complete'?4:1,op==='resume'),0);
+        if(op==='rest'||op==='complete') timer(r.d,'tick',op==='rest'?rest(1):undefined,1000);
+        else timer(r.d,op,op==='end'?undefined:work(1,op==='pause'),1000);
+        r.step(action,frame,1100);r.step(action,frame+3,1200);
+        assert.deepEqual(r.log,[expected],[action,frame,op].join(' '));
+      }
+    }
+  }
+});
+
+test('manual resume uses the settled cause after hiding and reload, never the raw button',()=>{
+  const r=room();
+  timer(r.d,'sync',work(1),0);
+  timer(r.d,'pause',work(1,true),1000);r.step('typing',1,1000);
+  r.d.stop();
+  timer(r.d,'resume',work(1),5000);r.step('typing',4,5000);
+  assert.deepEqual(r.log,['23A','24A']);
+  const reload=room();
+  timer(reload.d,'resume',work(1),7000);reload.step('typing',1,7000);
+  assert.deepEqual(reload.log,['24A']);
+});
+
+test('a focus wake does not substitute 13B if the original cue was cancelled',()=>{
+  const r=room();
+  timer(r.d,'start',work(1),0);
+  r.d.step({now:10,focusing:true,visible:true},{action:'sleep-message',destination:'phone-reading',frame:1},{});
+  r.d.stop();
+  r.step('wake-to-phone',23,5100,{focusing:true});
+  assert.deepEqual(r.log,[]);
 });

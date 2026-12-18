@@ -382,10 +382,19 @@ export async function checkWelcome(window, capture) {
   assert.ok(await read(chooser + '.parentElement.scrollHeight <= ' + chooser + '.parentElement.clientHeight + 1'));
   await click('#connection [data-relay=openai-completions]');
   await wait(400); await capture('endpoint');
-  let sent = 0;
+  let sent = 0, probes = 0, cancelled = false, otherHits = 0;
+  const other = createServer((req,res) => { otherHits++; req.resume(); res.end('{"data":[]}'); });
+  await new Promise(resolve => other.listen(0,'127.0.0.1',resolve));
   const relay = createServer(async (req,res) => {
     req.resume();
-    if (req.method === 'GET') return res.end('{"data":[]}');
+    if (req.method === 'GET') {
+      probes++;
+      if (req.headers.authorization === 'Bearer slow-fixture') {
+        res.once('close', () => { cancelled = !res.writableEnded; });
+        return;
+      }
+      return res.end('{"data":[]}');
+    }
     if (++sent === 1) {
       res.writeHead(401, { 'Content-Type':'application/json' });
       return res.end('{"error":{"message":"Invalid key"}}');
@@ -396,6 +405,24 @@ export async function checkWelcome(window, capture) {
   await new Promise(resolve => relay.listen(0,'127.0.0.1',resolve));
   try {
     const endpoint = 'http://127.0.0.1:' + relay.address().port + '/v1';
+    const typeField = (field,value,event='input') => read(`(() => {
+      const el=document.querySelector('[data-'+${JSON.stringify(field)}+']');
+      el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event(${JSON.stringify(event)},{bubbles:true}));
+    })()`);
+    await typeField('secret','slow-fixture');
+    await typeField('endpoint',endpoint);
+    await wait(650);
+    assert.equal(probes,0,'编辑地址时不能发出请求');
+    await typeField('endpoint',endpoint,'change');
+    for (let n=0;n<40&&!probes;n++) await wait(100);
+    assert.equal(probes,1);
+    const changed = 'http://127.0.0.1:' + other.address().port + '/v1';
+    await typeField('endpoint',changed);
+    await typeField('endpoint',changed,'change');
+    await wait(750);
+    assert.equal(otherHits,0,'换主机不能携带旧凭据');
+    assert.equal(await read("document.querySelector('[data-secret]').value"),'');
+    assert.ok(cancelled,'地址编辑应终止旧请求');
     await read(`document.querySelector('[data-endpoint]').value=${JSON.stringify(endpoint)};
       document.querySelector('[data-secret]').value='fixture';
       document.querySelector('[data-secret]').dispatchEvent(new Event('input',{bubbles:true}));
@@ -493,5 +520,5 @@ export async function checkWelcome(window, capture) {
     assert.deepEqual(runs.map(r=>r.trigger),['introduction']);
     assert.equal(sent,2);
     console.log('初见、对话、连接失败和重试、房间引导通过');
-  } finally { relay.close(); }
+  } finally { other.closeAllConnections(); other.close(); relay.closeAllConnections(); relay.close(); }
 }
