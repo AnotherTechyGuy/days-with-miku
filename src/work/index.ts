@@ -603,7 +603,7 @@ export class WorkService {
   }
 
   private openSession(session: SessionRecord, review?: SkillReview, reviewSource?: Parameters<ExecutionFactory['open']>[0]['reviewSource']): Promise<ExecutionSession> {
-    if (session.ownTime) throw new Error('她自己的时间仅保留运行记录');
+    if (session.ownTime) throw new Error('自主活动仅保留运行记录');
     if (session.skillReview && !review) throw new Error('后台复盘只通过 Skill 入口查看');
     const eviction = this.evictingWorkers.get(session.id);
     if (eviction) return eviction.then(() => this.openSession(session, review, reviewSource));

@@ -93,9 +93,9 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
           const levels = [['off', '关'], ['low', '少'], ['normal', '正常']];
           // A restarted window can still be connected to the previous backend.
           const { dailyLimits = { normal: 3, low: 2 }, focusMinutes = 5 } = own;
-          pg.innerHTML = `<div class="fld"><div class="help-label"><label>她自己的时间</label>${helpIcon('她自己的时间说明',
-            `她会用你的模型上网逛逛、写点东西。每天从本地 05:00 起计，正常最多 ${dailyLimits.normal} 次，少最多 ${dailyLimits.low} 次。每组番茄钟累计专注满 ${focusMinutes} 分钟后也可能开始，计入当天次数。`)}</div>
-            <div class="seg" role="radiogroup" aria-label="她自己的时间">${levels.map(([value, name]) =>
+          pg.innerHTML = `<div class="fld"><div class="help-label"><label>自主活动</label>${helpIcon('自主活动说明',
+            `Miku 会自己找感兴趣的事做，比如上网阅读、创作或打磨已有作品。每天从本地 05:00 起计，「正常」最多 ${dailyLimits.normal} 次，「少」最多 ${dailyLimits.low} 次。每组番茄钟累计专注满 ${focusMinutes} 分钟后也可能开始，计入当天次数。`)}</div>
+            <div class="seg" role="radiogroup" aria-label="自主活动">${levels.map(([value, name]) =>
               `<button role="radio" aria-checked="${own.level === value}" data-own-time="${value}">${name}</button>`).join('')}</div>
             <small>使用你的模型，可能产生费用。</small><small data-note class="bad" role="status"></small></div>
             <div class="fld"><div class="fld-head"><label>她的档案</label>

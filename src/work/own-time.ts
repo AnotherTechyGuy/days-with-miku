@@ -121,7 +121,7 @@ export class OwnTime {
     return { level: this.saved.level, dailyLimits: { normal: thresholds.normal.length, low: thresholds.low.length }, focusMinutes };
   }
   setLevel(level: unknown) {
-    if (level !== 'off' && level !== 'low' && level !== 'normal') throw new Error('无效的自己的时间档位');
+    if (level !== 'off' && level !== 'low' && level !== 'normal') throw new Error('无效的自主活动档位');
     this.saved.level = level;
     this.save();
     return this.settings();
@@ -160,7 +160,7 @@ export class OwnTime {
 
   private async run(model: ModelSelection, thinking: string | undefined, environment: string) {
     const at = new Date(this.options.now()).toISOString();
-    const session: SessionRecord = { id: randomUUID(), role: 'worker', ownTime: true, title: '她自己的时间',
+    const session: SessionRecord = { id: randomUUID(), role: 'worker', ownTime: true, title: '自主活动',
       cwd: this.studio, model, thinking, createdAt: at };
     const run: RunRecord = { id: randomUUID(), sessionId: session.id, source: 'review', input: '', status: 'running', startedAt: at, directives: [] };
     this.store.transaction(() => { this.store.saveSession(session); this.store.saveRun(run); });
@@ -227,7 +227,7 @@ export class OwnTime {
       }
       if (run.status === 'failed' && !this.saved.errors?.includes(run.error!)) {
         (this.saved.errors ??= []).push(run.error!);
-        warning = '她自己的时间没能进行：' + run.error;
+        warning = '自主活动未能完成：' + run.error;
       }
       this.store.transaction(() => {
         this.store.saveRun(run);

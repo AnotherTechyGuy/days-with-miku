@@ -226,7 +226,7 @@ test('own-time is detached, emits real steps, keeps working while chat and worke
     assert.deepEqual(f.factory.steering, []);
     const env = f.factory.environments;
     assert.equal(env.length, 1);
-    assert.match(env[0]!.text, /暂停在：人 - 歌（song\.flac）.*磁带/);
+    assert.match(env[0]!.text, /暂停在：人 - 歌（song\.flac）.*自主活动：正在搜「磁带」/);
     await f.finishMain();
     assert.equal(f.work.getRun(run.runId).input, '在做什么？');
     f.tick(3000); await f.finishMain();
@@ -251,7 +251,7 @@ test('own-time is detached, emits real steps, keeps working while chat and worke
     f.work.reportPresence('here'); f.tick(5 * min);
     await until(() => f.factory.pending.has(f.main()));
     const input = f.factory.inputs.filter(i => i.id === f.main()).at(-1)!.text;
-    assert.match(input, /【我自己的时间，[^】]*】最新小结。.*想给你看看我的随身听/);
+    assert.match(input, /【自主活动，[^】]*】最新小结。.*想给你看看我的随身听/);
     assert.ok(input.includes(file) && input.includes('最新小结') && !input.includes(log));
     assert.equal(f.work.snapshot().runs.at(-1)?.input, '');
     await f.finishMain('[看作品](<' + file.split('\\').join('/') + '>)');
@@ -290,8 +290,8 @@ test('failed and interrupted starts count once, never replay, and repeated error
     const store = new WorkStore(join(f.dataDir, 'work.sqlite'));
     try { assert.equal(store.runs().find(r => r.sessionId === interrupted.id)?.status, 'interrupted'); }
     finally { store.close(); }
-    assert.deepEqual(f.events.filter(e => e.text?.includes('她自己的时间没能进行')).map(e => e.text), [
-      '她自己的时间没能进行：fake key error', '她自己的时间没能进行：network broken',
+    assert.deepEqual(f.events.filter(e => e.text?.includes('自主活动未能完成')).map(e => e.text), [
+      '自主活动未能完成：fake key error', '自主活动未能完成：network broken',
     ]);
     f.work.reportPresence('here', true);
     await f.advanceIdle(2 * hour - 1);
@@ -1394,7 +1394,7 @@ test('three own-time summaries trigger review with chronological dialogue and se
     const review = f.factory.opened.find(o => o.memoryReview)!;
     await until(() => f.factory.pending.has(review.id));
     const text = f.factory.inputs.find(i => i.id === review.id)!.text;
-    assert.match(text, /自己的时间】\n第一件作品[\s\S]*在第一与第二件之间[\s\S]*自己的时间】\n第二件作品[\s\S]*自己的时间】\n第三件作品/);
+    assert.match(text, /自主活动】\n第一件作品[\s\S]*在第一与第二件之间[\s\S]*自主活动】\n第二件作品[\s\S]*自主活动】\n第三件作品/);
     assert.doesNotMatch(text, /（现在 /);
     f.factory.finish(review.id);
     await until(() => !!f.work.getSession(f.main()).memoryProgress?.ownTimeThrough);

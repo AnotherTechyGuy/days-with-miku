@@ -114,7 +114,7 @@ export function environmentLine(f: EnvironmentFacts) {
     const action = actions[f.roomAction] + (f.roomAction === 'listening' && f.listening?.playing ? '听音乐' : '');
     parts.push(f.beforeMessage ? '收到这条消息前，' + action : action);
   }
-  if (f.ownTime) parts.push('我自己的时间：' + stepText(f.ownTime));
+  if (f.ownTime) parts.push('自主活动：' + stepText(f.ownTime));
   if (f.replyAfterMs !== undefined) parts.push(`对方隔了 ${duration(f.replyAfterMs)}才回我上次主动发的消息`);
   if (f.arcadeScores?.length) parts.push(f.arcadeScores.map(arcadeStanding).join('。') + '。和这次聊天有关时再接着聊');
   for (const reply of f.diaryReplies ?? []) {
@@ -132,7 +132,7 @@ export function environmentLine(f: EnvironmentFacts) {
 export type OwnTimeMood = 'surf' | 'polish' | 'new';
 
 /** System prompt of her own time, after the persona and memory guide. */
-export const ownTimeRole = `## 我自己的时间
+export const ownTimeRole = `## 自主活动
 
 现在没人找我，这段时间归我自己。没人在看，也不用回谁。我可以去网上逛逛、做点自己的东西，或者回头打磨以前做的。
 
@@ -174,7 +174,7 @@ export function ownTimeInput(input: {
     ? input.mood === 'polish'
       ? '最近几次的小结：\n' + input.summaries.map(s => `【${localTime(s.at)}】\n${s.text.trim()}`).join('\n\n')
       : '最近几次做了什么（每次一句）：\n' + input.summaries.map(s => `- 【${localTime(s.at)}】${s.text}`).join('\n')
-    : '这是我第一次有自己的时间。';
+    : '这是我的第一次自主活动。';
   const works = input.works.length
     ? 'studio/ 里的作品：\n' + input.works.map(w => `- ${w.name}/（最后改于 ${localTime(w.modified)}）`).join('\n')
     : 'studio/ 里还没有作品。';
@@ -238,7 +238,7 @@ function projectLine(p: ItemProject) {
 /** The one thing she brings up this turn, with the tone for it; the casual tone alone when none. */
 function itemText(item: OwnTimeItem | undefined) {
   if (!item) return casual;
-  const note = (n: { at: Date; summary: string }) => `【我自己的时间，${localTime(n.at)}】${n.summary.trim().replace(/\s*\n\s*/g, ' ')}`;
+  const note = (n: { at: Date; summary: string }) => `【自主活动，${localTime(n.at)}】${n.summary.trim().replace(/\s*\n\s*/g, ' ')}`;
   const body = [
     ...(item.projects ?? []).map(projectLine),
     ...(item.projects?.length ? ['这次只聊这个作品，小结里其他作品先放一放。'] : []),

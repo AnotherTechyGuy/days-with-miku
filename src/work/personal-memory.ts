@@ -75,7 +75,7 @@ export class WorkMemory {
     const pages = this.notes.reviewContext(new Date(this.options.now()), aboutYou, latest);
     const material = reviewMaterial(pages, [
       // At the same timestamp, a finished activity precedes the next message.
-      ...ownTime.map(run => ({ at:run.endedAt!, label:'自己的时间', text:run.result ?? '' })),
+      ...ownTime.map(run => ({ at:run.endedAt!, label:'自主活动', text:run.result ?? '' })),
       ...runs.flatMap(run => reviewConversation(run, run.source === 'notification' ? reviewNotice(run) : [])),
       ...diaryMaterial(batch.pages, latest?.completeDays),
     ]);

@@ -315,7 +315,7 @@ app.once('browser-window-created', async (_event, window) => {
       stage = 'CRT 游戏、键盘与排行榜';
       await checkArcade(window, capture);
     } else if (process.argv.includes('--companion')) {
-      stage = '陪伴：专注、在场、CRT 游戏、她自己的时间、回复等待';
+      stage = '陪伴：专注、在场、CRT 游戏、自主活动、回复等待';
       await checkCompanionFlow(window, process.env.MIKU_CHECK_SHOTS || join(tmpdir(), 'miku-check-shots'));
     } else {
       stage = '选择模型、委托和继续修改文件';

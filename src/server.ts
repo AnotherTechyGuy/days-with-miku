@@ -133,7 +133,7 @@ export async function startServer(config: AppConfig, factory: ExecutionFactory =
     if (parts[0] === 'sessions' && parts[1]) {
       const session = work.getSession(parts[1]);
       if (session.skillReview) throw new Error('请通过 Skill 列表查看复盘');
-      if (session.ownTime) throw new Error('她自己的时间不在普通会话列表中');
+      if (session.ownTime) throw new Error('自主活动不在普通会话列表中');
     }
     if (request.method === 'GET') {
       if (url.pathname === '/skills/sources') return json(response, 200, work.skills.sources());

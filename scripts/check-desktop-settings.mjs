@@ -127,6 +127,8 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await tab('ext', '[data-res]');
   await shot('03-resources-1600');
   await tab('miku', '[data-edit-persona]');
+  await visible('[role=radiogroup][aria-label="自主活动"] [data-own-time=off][aria-checked=true]');
+  await visible('[data-help][aria-label="自主活动说明"]');
   await shot('04-miku-1600');
   await click('[data-edit-persona]');
   await read(`${query('[data-long]')}.value='未保存的档案'`);
