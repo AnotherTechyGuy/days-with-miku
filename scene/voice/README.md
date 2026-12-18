@@ -65,6 +65,11 @@ npm run check
 node --import tsx --test tests/voice.test.ts tests/voice-triggers.test.ts tests/director.test.ts
 npm run build
 npm run desktop:check -- --voices
+npm run desktop:check -- --voice-playback
 ```
 
 第一项核对 64 条原声的 SHA-256、采样格式、时间轴、首尾权重、触碰叠加与模型兼容性。替换任何一条音频时，都需要重新核对口型、样本数和起音时间。
+
+两项桌面检查均使用临时配置。`--voices` 走应用界面与计时器事件，检查坐姿欢迎、重复启动、轻触和首次专注。`--voice-playback` 在独立的 Three.js 场景里按清单切换基底动作，逐条原速播放 A/B，检查起音次数、静音输出前的音频信号、面部权重变化和收尾还原。该项直接调用播放器，事件选择和去重由触发用例覆盖。
+
+设置环境变量 `MIKU_CHECK_SHOTS` 为输出目录后，全量播放检查会为每条语音保存一张面部权重变化最大的采样帧，并输出 `playback.json`。截图适合复核姿势和表情，口型与发音的自然程度仍需看连续画面。

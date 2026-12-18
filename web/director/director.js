@@ -50,6 +50,7 @@ export function startupGreeting(stage) {
 }
 
 export class Director {
+  /** @param {{random?:()=>number, startupVoice?:string|null, touchVoiceActive?:()=>boolean}} [options] */
   constructor({ random = Math.random, startupVoice = 'startup', touchVoiceActive = () => false } = {}) {
     this.random = random;
     this.startupVoice = startupVoice;
