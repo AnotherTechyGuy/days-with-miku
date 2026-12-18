@@ -44,7 +44,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
           drafts.set(page, { view, node: pg.firstElementChild, editing: pg.dataset.editing, scroll: pg.scrollTop });
         } else view?.abort();
         delete pg.dataset.editing;
-        pg.scrollTop = 0;
+        if (changed) pg.scrollTop = 0;
         page = params.page = next;
         el.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false'));
         const draft = drafts.get(page);
@@ -58,7 +58,7 @@ export function settingsPanel({ api, desktop, music, models, store, focus, resol
         }
         view = new AbortController();
         const { signal } = view;
-        pg.innerHTML = '<p class="from">正在读取…</p>';
+        if (next !== 'model') pg.innerHTML = '<p class="from">正在读取…</p>';
         try {
           await views[page](signal);
           if (!signal.aborted && changed) animate(pg, [{ opacity: .58 }, { opacity: 1 }]);

@@ -249,7 +249,7 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   }
 
   // The director advances hidden time explicitly through elapse().
-  let active = true, playing = true, last = 0, dirty = true, runHidden = false;
+  let active = true, playing = true, last = 0, dirty = true, runHidden = false, covered = false;
   const area = canvas.parentElement;
   let resolution = 'auto';
   function resize() {
@@ -288,7 +288,8 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
       if (playing) { tick(dt); fufuMixer.update(dt); monitor(dt*1000); }
       else if (moving) cam.update(dt*30);
     }
-    last = now; draw(); dirty = false;
+    last = now;
+    if (!covered) { draw(); dirty = false; }
   }
   renderer.setAnimationLoop(renderFrame);
   let pending, disposed=false;
@@ -405,6 +406,13 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     state: () => ({...player.state(), lighting:period, camera:cam.state(), bubble:room.bubble.visible, monitor:terminal?.mode()}),
     setResolution(value) { resolution = value; resized(); },
     setActive(value) { active = value; last = 0; dirty = true; },
+    // Keep the animation clock live behind a fully opaque transition. Reveal
+    // the current pose synchronously, including when the user skips the sweep.
+    setCovered(value) {
+      if (value === covered) return;
+      covered = value;
+      if (!covered && active && !runHidden && !document.hidden) draw();
+    },
     setRunHidden(value) {
       if (runHidden===value) return;
       if (value && active && playing && last) elapse(Math.max(0,performance.now()-last));

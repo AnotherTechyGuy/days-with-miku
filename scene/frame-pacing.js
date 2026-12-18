@@ -1,6 +1,8 @@
-// A deadline on the display clock. Preserve normal cadence, but rebase after
-// a late frame so the next callback cannot replay part of the missed interval.
+// Keep the fractional remainder when a refresh falls between two deadlines
+// (e.g. 75 Hz driving 60 FPS). Only rebase after missing a whole interval.
 export function nextFrameAt(now, deadline, budget) {
-  if (deadline && now + 1 < deadline) return null;
-  return deadline && now-deadline < budget/2 ? deadline+budget : now+budget;
+  const due = now + 1; // Allow 1 ms of timestamp rounding.
+  if (due < deadline) return null;
+  const next = deadline + budget;
+  return deadline && due < next ? next : now + budget;
 }

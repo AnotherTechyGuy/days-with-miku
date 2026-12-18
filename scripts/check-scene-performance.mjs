@@ -13,6 +13,11 @@ function installProbe() {
   const curtain = document.querySelector('#curtain canvas');
   const ctx = curtain.getContext('2d');
   let sample, pending = [], raf, fixedPose = false;
+  const setCovered = stage.setCovered;
+  stage.setCovered = value => {
+    if (sample && value !== !!sample.cover.at(-1)?.value) sample.cover.push({ at:performance.now(), value });
+    setCovered(value);
+  };
   const render = renderer.render, clear = ctx.clearRect, shot = stage.shot, perform = stage.perform;
   let forcedCamera;
   stage.shot = name => shot(forcedCamera ?? name);
@@ -21,10 +26,12 @@ function installProbe() {
   stage.scene.traverse(o => { if (o.isMesh) orders.set(o,o.renderOrder); });
   const opaque = o => !Array.isArray(o.material) && !o.material.transparent && o.material.depthWrite && o.material.depthTest;
   function order(mode) {
-    for (const [o, original] of orders) {
-      o.renderOrder = original;
-      if (!opaque(o)) continue;
-      if ((mode === 'chair' || mode === 'both') && ['back','seat'].includes(o.userData.part)) o.renderOrder = 1;
+    if (!['current','original','chair','actor','both'].includes(mode)) throw Error('未知的绘制顺序');
+    for (const [o, current] of orders) {
+      o.renderOrder = current;
+      if (mode === 'current' || !opaque(o)) continue;
+      // The shipped scene already defers the chair. Reconstruct its pre-change order.
+      if (['back','seat'].includes(o.userData.part)) o.renderOrder = mode === 'chair' || mode === 'both' ? 1 : 0;
       if ((mode === 'actor' || mode === 'both') && o.isSkinnedMesh && o.material.uniforms?.baseMap && o.material.lights && !o.material.defines?.PMX_ALPHA_CUTOUT) o.renderOrder = -1;
     }
   }
@@ -81,12 +88,12 @@ function installProbe() {
       });
       return renderer.info.programs.map(({id,name}) => ({id,name,objects:objects[id]??[]}));
     },
-    fixedShots() {
+    fixedShots(modes = ['original','current','chair','actor','both']) {
       const rows = {};
-      for (const mode of ['original','chair','actor','both']) {
+      for (const mode of modes) {
         order(mode); stage.advance(0); rows[mode] = renderer.domElement.toDataURL();
       }
-      order('original'); stage.advance(0);
+      order('current'); stage.advance(0);
       return rows;
     },
     environment: () => ({
@@ -97,7 +104,7 @@ function installProbe() {
       parallelShaderCompile: !!gl.getExtension('KHR_parallel_shader_compile'),
       three: '0.172.0', reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     }),
-    start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], visibility: []}; },
+    start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], cover: [], visibility: []}; },
     async stop() {
       const result = sample;
       result.end = performance.now(); sample = undefined;
@@ -107,7 +114,7 @@ function installProbe() {
       }
       return result;
     },
-    dispose() { unlisten(); cancelAnimationFrame(raf); renderer.render = render; ctx.clearRect = clear; stage.shot = shot; stage.perform = perform; for (const {query} of pending) gl.deleteQuery(query); },
+    dispose() { stage.setCovered = setCovered; unlisten(); cancelAnimationFrame(raf); renderer.render = render; ctx.clearRect = clear; stage.shot = shot; stage.perform = perform; for (const {query} of pending) gl.deleteQuery(query); },
   };
 }
 
@@ -136,6 +143,9 @@ export async function checkScenePerformance(window, startup) {
   const longOnly = process.argv.includes('--long-only');
   const panelOnly = process.argv.includes('--panel-only');
   const panelLong = process.argv.includes('--panel-long');
+  const lighting = process.argv.find(arg => arg.startsWith('--lighting='))?.split('=')[1];
+  const hours = {daylight:10, dusk:17, 'night-cel':21};
+  if (lighting && !Object.hasOwn(hours, lighting)) throw Error('未知光照时段');
   const actionsOnly = visual && process.argv.includes('--actions-only');
   const small = process.argv.includes('--small'), fixed2k = process.argv.includes('--2k');
   window.show(); window.focus();
@@ -151,10 +161,14 @@ export async function checkScenePerformance(window, startup) {
     startup.settleCallbacks=timing(startupFrames.raf.filter(t=>t>=startupFrames.marks?.interactive));
     writeFileSync(join(output,'startup-frames.json'),JSON.stringify(startupFrames));
   }
+  if (lighting) {
+    await read(`Date.prototype.getHours = () => ${hours[lighting]}; mikuCheck.syncLighting()`);
+    await wait(500);
+  }
   await read(`(${installProbe.toString()})()`);
   const variant = process.argv.find(arg => arg.startsWith('--order='))?.split('=')[1];
   if (variant) await read(`scenePerf.order(${JSON.stringify(variant)})`);
-  if (process.argv.includes('--panel-60')) await read(`void (mikuCheck.stage().setMaxFps=new Proxy(mikuCheck.stage().setMaxFps,{apply:(fn,self,args)=>fn.call(self,60)}))`);
+  const panelFps = process.argv.includes('--panel-30') ? 30 : 60;
   const display = screen.getDisplayMatching(window.getBounds());
   const report = {commit: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), date: new Date().toISOString(),
     os: `${platform()} ${release()}`, cpu: cpus()[0]?.model, electron: process.versions.electron,
@@ -170,23 +184,29 @@ export async function checkScenePerformance(window, startup) {
     writeFileSync(join(output, name+'.json'), JSON.stringify(state,null,2));
     if (process.argv.includes('--order-visual') && (['room','chat','panel'].includes(name) || name.startsWith('lighting-'))) {
       const shots = await read('scenePerf.fixedShots()');
-      const baseline = nativeImage.createFromDataURL(shots.original).toBitmap();
-      report.pixelDifferences ??= {};
-      report.pixelDifferences[name] = {};
-      for (const [mode, url] of Object.entries(shots)) {
-        const image = nativeImage.createFromDataURL(url), pixels = image.toBitmap();
-        let changed = 0, largest = 0;
-        for (let i = 0; i < pixels.length; i += 4) {
-          const difference = Math.max(Math.abs(pixels[i]-baseline[i]), Math.abs(pixels[i+1]-baseline[i+1]),
-            Math.abs(pixels[i+2]-baseline[i+2]), Math.abs(pixels[i+3]-baseline[i+3]));
-          if (difference) changed++;
-          largest = Math.max(largest,difference);
-        }
-        report.pixelDifferences[name][mode] = {changed, largest, pixels: pixels.length/4};
-        writeFileSync(join(output,`${name}-${mode}.png`),image.toPNG());
-      }
+      compareShots(name, shots);
+      save();
     }
   };
+  function compareShots(name, shots) {
+    const baseline = nativeImage.createFromDataURL(shots.original).toBitmap();
+    report.pixelDifferences ??= {};
+    report.pixelDifferences[name] = {};
+    for (const [mode, url] of Object.entries(shots)) {
+      const image = nativeImage.createFromDataURL(url), pixels = image.toBitmap();
+      let changed = 0, largest = 0, peak = null;
+      if (pixels.length !== baseline.length) throw Error('画布尺寸不一致');
+      const width = image.getSize().width;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const difference = Math.max(Math.abs(pixels[i]-baseline[i]), Math.abs(pixels[i+1]-baseline[i+1]),
+          Math.abs(pixels[i+2]-baseline[i+2]), Math.abs(pixels[i+3]-baseline[i+3]));
+        if (difference) changed++;
+        if (difference > largest) { largest = difference; peak = [i/4 % width, Math.floor(i/4 / width)]; }
+      }
+      report.pixelDifferences[name][mode] = {changed, largest, peak, pixels: pixels.length/4};
+      writeFileSync(join(output,`${name}-${mode}.png`),image.toPNG());
+    }
+  }
   const start = () => read('scenePerf.start()');
   const stop = async name => {
     const raw = await read('scenePerf.stop()');
@@ -196,15 +216,34 @@ export async function checkScenePerformance(window, startup) {
       state:await read('mikuCheck.scene()'), visibility:raw.visibility, nativeWindow:{minimized:window.isMinimized(),visible:window.isVisible()},
       curtain:await read('document.querySelector("#curtain").open'),
       resources:await read('({...mikuCheck.stage().renderer.info.memory})')};
+    // Keep the raw cadence including skipped submissions. Also report the
+    // visible tail so the intentional opaque interval isn't mistaken for a stall.
+    const reveal = raw.cover.find(edge => !edge.value);
+    if (reveal) {
+      result.coveredMs = reveal.at - raw.cover[0].at;
+      result.visibleThree = timing(raw.draws.filter(at => at >= reveal.at));
+    }
     report.results[name]=result;
     writeFileSync(join(output,name+'.json'),JSON.stringify(raw)); save();
     console.log(name, JSON.stringify({fps:result.three.fps, maxMs:result.three.frameMs?.max, draws:result.three.count,
       gpuMs:result.gpuMs?.median, ribbonFps:result.ribbon.fps, camera:result.state.camera.target}));
   };
+  // A fast machine must not shorten a route, nor a slow one leave us sampling the wrong pose.
+  const arrive = (target, action) => read(`new Promise((resolve,reject)=>{
+    const start=performance.now();
+    function check(){
+      const {camera,action,ready}=mikuCheck.scene();
+      if(camera.target===${JSON.stringify(target)} && camera.arrived &&
+         (${!action} || (ready && action===${JSON.stringify(action)}))) return resolve(true);
+      if(performance.now()-start>15000) return reject(Error('未到达目标镜头或动作：'+camera.target+' / '+action));
+      requestAnimationFrame(check);
+    }
+    check();
+  })`);
   const sample = async (name, action, ms = 2200) => {
     if (!visual) await start();
     if (action) await action();
-    await wait(ms);
+    if (ms) await wait(ms);
     if (!visual) await stop(name);
     if (!visual && ['room','chat','panel-first','panel-second','crt-in'].includes(name)) {
       report.results[name].shaderPrograms = await read('scenePerf.programs()'); save();
@@ -218,9 +257,16 @@ export async function checkScenePerformance(window, startup) {
   const metrics=async()=>Object.fromEntries((await inspector.sendCommand('Performance.getMetrics')).metrics.map(({name,value})=>[name,value]));
   async function panelSample(name) {
     const before=diagnostics && await metrics();
+    const fontCount = () => read("[...document.fonts].filter(f=>f.status==='loaded').length");
+    const fonts = diagnostics && await fontCount();
+    if (diagnostics) await read(`window.slowPanelFrames = [];
+      window.panelObserver = new PerformanceObserver(list => slowPanelFrames.push(...list.getEntries().map(frame=>frame.toJSON())));
+      panelObserver.observe({type:'long-animation-frame'})`);
     await sample(name,()=>click('[data-open=settings]'),1300);
     if (diagnostics) {
       const after=await metrics();
+      report.results[name].slowFrames = await read('panelObserver.disconnect(); slowPanelFrames');
+      report.results[name].fontsLoaded = (await fontCount()) - fonts;
       report.results[name].chromiumMetrics=Object.fromEntries(['LayoutDuration','RecalcStyleDuration','ScriptDuration','TaskDuration','JSHeapUsedSize']
         .map(key=>[key,after[key]-before[key]])); save();
     }
@@ -237,7 +283,7 @@ export async function checkScenePerformance(window, startup) {
       await read('scenePerf.fixedPose(true)');
       for (const camera of ['main','phone','portrait']) {
         await read(`scenePerf.camera('${camera}')`);
-        await wait(3000);
+        await arrive(camera);
         for (let round=1;round<=3;round++) {
           const modes=['original','chair','actor','both'];
           for (const mode of [...modes.slice(round-1),...modes.slice(0,round-1)]) {
@@ -246,21 +292,23 @@ export async function checkScenePerformance(window, startup) {
           }
         }
       }
-      await read('scenePerf.order("original");scenePerf.fixedPose(false);scenePerf.camera(null)');
+      await read('scenePerf.order("current");scenePerf.fixedPose(false);scenePerf.camera(null)');
       return;
     }
     if (!actionsOnly) {
+      await arrive('main','seated-idle');
       await sample('room', null, 3500);
       report.opaqueOrder = await read('scenePerf.orderInfo()'); save();
     }
     if (!backgroundOnly && !ribbonOnly && !actionsOnly && !longOnly) {
       if (!panelOnly) {
-        await sample('chat-in', async () => { await click('#chat-open'); await read('scenePerf.camera("phone")'); }, 2800);
+        await sample('chat-in', async () => { await read('mikuCheck.chatTurn(true)'); await arrive('phone','phone-reading'); }, 0);
         await sample('chat', null, 3500);
-        await sample('chat-out', async () => { await click('#chat-open'); await read('scenePerf.camera("main")'); }, 2800);
-        await read('scenePerf.camera(null)');
+        await sample('chat-out', async () => { await read('mikuCheck.chatTurn(false)'); await arrive('main','seated-idle'); }, 0);
       }
       await panelSample('panel-first');
+      await arrive('portrait');
+      await read(`mikuCheck.stage().setMaxFps(${panelFps})`);
       if(panelLong)app.getAppMetrics();
       await sample('panel', null, panelLong?20000:3500);
       if(panelLong) {
@@ -274,13 +322,15 @@ export async function checkScenePerformance(window, startup) {
         report.panelScroll=await read(`(()=>{const p=document.querySelector('#ws .pg');return {top:p.scrollTop,content:p.scrollHeight,viewport:p.clientHeight}})()`);
         save();window.maximize();await wait(500);
       }
+      await read('mikuCheck.stage().setMaxFps(60)');
       await sample('panel-out', () => click('[data-open=settings]'), 1300);
       await panelSample('panel-second');
       await sample('panel-out-second', () => click('[data-open=settings]'), 1300);
       if (panelOnly) return;
-      await sample('crt-in', () => read('mikuCheck.openCrt()'), 1600);
-      await sample('crt-out', () => read('mikuCheck.leaveCrt()'), 1600);
-      if (visual) {
+      await sample('crt-in', async () => { await read('mikuCheck.openCrt()'); await arrive('crt'); }, 0);
+      await sample('crt', null, 2200);
+      await sample('crt-out', async () => { await read('mikuCheck.leaveCrt()'); await arrive('main'); }, 0);
+      if (visual && !lighting) {
         const original = await read('mikuCheck.scene().lighting');
         for (const [period,hour] of [['daylight',10],['dusk',17],['night-cel',21]]) {
           await read(`(async()=>{const getHours=Date.prototype.getHours;Date.prototype.getHours=()=>${hour};try{await mikuCheck.syncLighting()}finally{Date.prototype.getHours=getHours}})()`);
@@ -310,6 +360,9 @@ export async function checkScenePerformance(window, startup) {
       if (!visual) await stop(name+'-restore');
       await capture(name+'-end');
       if (await read('document.querySelector("#curtain").open')) throw Error(name+': curtain did not close');
+      if (!visual && report.results[name+'-hidden'].interrupted) throw Error(name+': 后台采样被打断，请重测');
+      if (!visual && ms >= 10000 && tray && !report.results[name+'-restore'].ribbon.count)
+        throw Error(name+': 未采集到恢复过渡');
     }
     if (longOnly) { await background('minimize-65s',65000); return; }
     if (!ribbonOnly && !actionsOnly) {
@@ -331,21 +384,39 @@ export async function checkScenePerformance(window, startup) {
           if(stage.state().action===to)return true;
           const edge=stage.routes().find(r=>r.to===to);
           return !!edge && stage.perform(edge.id,false,true) && waitFor(()=>stage.state().action===to && stage.state().ready)};
-        function take(name){stage.resume(); shots[name]={state:stage.state(),png:stage.renderer.domElement.toDataURL()};stage.setActive(false)}
+        function take(name) {
+          stage.resume();
+          stage.setActive(false);
+          const state=stage.state();
+          shots[name]=${process.argv.includes('--order-visual')}
+            ? {state, pair:scenePerf.fixedShots(['original','current'])}
+            : {state, png:stage.renderer.domElement.toDataURL()};
+        }
         if(!route('seated-idle')){route('typing');route('seated-idle')}
         if(stage.state().action==='seated-idle')take('seated-idle');
         if(route('typing')){
           take('typing');
           const yawn=stage.routes().find(r=>r.clip==='recline-and-yawn');
-          if(yawn && stage.perform(yawn.id,false,true)){stage.elapse(1800);take('yawn');waitFor(()=>stage.state().action==='typing' && stage.state().ready)}
+          if(yawn && stage.perform(yawn.id,false,true)){
+            for(const time of [600,1200,1800,2400,3000]) {
+              stage.elapse(600);
+              take(time===1800?'yawn':'yawn-'+time);
+            }
+            waitFor(()=>stage.state().action==='typing' && stage.state().ready);
+          }
           if(route('phone-reading'))take('phone-reading');
         }
         stage.resume();return shots;
       })()`);
+      for (const key of ['seated-idle','typing','yawn','phone-reading']) {
+        if (!shots[key]) throw Error('未采集到动作：'+key);
+      }
       for (const [name, shot] of Object.entries(shots)) {
-        writeFileSync(join(output,`action-${name}.png`),nativeImage.createFromDataURL(shot.png).toPNG());
+        if (shot.pair) compareShots('action-'+name,shot.pair);
+        else writeFileSync(join(output,`action-${name}.png`),nativeImage.createFromDataURL(shot.png).toPNG());
         writeFileSync(join(output,`action-${name}.json`),JSON.stringify(shot.state,null,2));
       }
+      save();
     }
   } finally { if(diagnostics && inspector.isAttached())inspector.detach(); await read('scenePerf.dispose()'); save(); }
 }

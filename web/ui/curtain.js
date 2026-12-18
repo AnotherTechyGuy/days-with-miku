@@ -1,11 +1,13 @@
 // Screen-space masks. The scene clock drives the eyelids; ribbons start
 // immediately on restore and never wait for a network round trip.
+import { nextFrameAt } from '../../scene/frame-pacing.js';
+
 const ease = v => v <= 0 ? 0 : v >= 1 ? 1 : v*v*(3-2*v);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 export const ribbonMs = 1900;
 const frameBudget = 1000/60;
 
-export function createCurtain(dialog) {
+export function createCurtain(dialog, setCovered = () => {}) {
   const canvas = dialog.querySelector('canvas');
   const failure = dialog.querySelector('.resume-error'), retry = failure.querySelector('button');
   const shade = canvas.getContext('2d');
@@ -99,12 +101,14 @@ export function createCurtain(dialog) {
       }
     }
     shade.restore();
+    return full >= 0;
   }
 
   let frame, skip, nextPaint=0;
   function paintDue(now) {
-    if(now+1<nextPaint)return false;
-    nextPaint=nextPaint && now-nextPaint<frameBudget/2 ? nextPaint+frameBudget : now+frameBudget;
+    const next=nextFrameAt(now,nextPaint,frameBudget);
+    if(next===null)return false;
+    nextPaint=next;
     return true;
   }
   function paint() {
@@ -119,6 +123,7 @@ export function createCurtain(dialog) {
   function cover(color) {
     cancelAnimationFrame(frame);
     nextPaint=0;
+    setCovered(false);
     skip = undefined;
     failure.hidden = true;
     retry.onclick = null;
@@ -131,6 +136,7 @@ export function createCurtain(dialog) {
   function finish() {
     cancelAnimationFrame(frame);
     skip = undefined;
+    setCovered(false);
     canvas.width = 0;
     dialog.close();
   }
@@ -168,12 +174,37 @@ export function createCurtain(dialog) {
     park() { cover(midnight); },
     failed: () => !failure.hidden,
     dismiss() { if (dialog.open) finish(); },
-    resume(restore, long, onRetry) {
-      cover(midnight);
+    resume(restore, long, onRetry, onFailure = () => {}) {
+      // showModal closes open popovers and takes focus even if closed in
+      // the same task. A short return needs only the new room frame.
+      if (long) cover(midnight);
       const start = performance.now();
       let origin;
       const duration = reduced.matches ? 300 : ribbonMs;
-      function tick(now) {
+      // The first visible draw can fail on resume, during the sweep or
+      // when skipping. Keep the same retry path for all three cases.
+      function guard(action) {
+        return (...args) => {
+          try { action(...args); return true; }
+          catch (error) {
+            onFailure();
+            cover(midnight);
+            dialog.setAttribute('closedby', 'none');
+            dialog.setAttribute('aria-label', '房间恢复失败');
+            failure.hidden = false;
+            retry.disabled = false;
+            retry.onclick = event => {
+              event.stopPropagation();
+              retry.disabled = true;
+              onRetry();
+            };
+            retry.focus();
+            console.error(error);
+            return false;
+          }
+        };
+      }
+      const tick = guard(now => {
         // The compositor can resume later than the renderer. Start the
         // sweep at zero on its first frame, with the solid cover still up.
         origin ??= now;
@@ -185,34 +216,25 @@ export function createCurtain(dialog) {
           if (reduced.matches) {
             shade.fillStyle = 'rgba(13,23,43,' + (1-t) + ')';
             shade.fillRect(0,0,1920,1080);
-          } else drawBand(t);
+            setCovered(false);
+          } else {
+            // The same geometry that proves a full fill also gates room draws.
+            // Both canvases are submitted before this callback returns.
+            setCovered(drawBand(t));
+          }
         }
         frame = requestAnimationFrame(tick);
-      }
-      if (long) frame = requestAnimationFrame(tick);
+      });
       // Keep the solid backing until the room has submitted a fresh draw.
-      try {
+      return guard(() => {
         restore();
         performance.clearMeasures('resume-room');
         performance.measure('resume-room', {start});
-        skip = finish;
-        if (!long) finish();
-      } catch (error) {
-        cover(midnight);
-        dialog.setAttribute('closedby', 'none');
-        dialog.setAttribute('aria-label', '房间恢复失败');
-        failure.hidden = false;
-        retry.disabled = false;
-        retry.onclick = event => {
-          event.stopPropagation();
-          retry.disabled = true;
-          onRetry();
-        };
-        retry.focus();
-        console.error(error);
-        return false;
-      }
-      return true;
+        if (long) {
+          skip = guard(finish);
+          frame = requestAnimationFrame(tick);
+        } else if (dialog.open) finish();
+      })();
     },
   };
 }

@@ -32,6 +32,7 @@ const perf = process.argv.includes('--perf');
 const launched = performance.now();
 app.setPath('userData', profile);
 if (!perf) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+else writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ trayHint:true }));
 // Other windows on the desktop must not hide the check window from the page's visibility.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 process.env.MIKU_HOME = join(profile, 'state');
@@ -97,6 +98,7 @@ app.once('browser-window-created', async (_event, window) => {
       const image = await page.capturePage();
       writeFileSync(join(shots, name + '.png'), settings || /^(activity-|focus-controls-|diary-focus-footer)/.test(name) ? image.toPNG() : image.resize({ width: 1152 }).toPNG());
     };
+    if (!perf) assert.equal(await page.executeJavaScript("typeof window.mikuCheck?.stage"), 'undefined');
     stage = '初见与无模型启动';
     if (await page.executeJavaScript("!document.querySelector('#ws').hidden")) throw Error('启动时不应打开设置');
     if (!window.isVisible()) window.showInactive();

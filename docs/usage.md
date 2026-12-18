@@ -449,3 +449,18 @@ HTTP 仅监听 127.0.0.1，要求本机连接令牌并拒绝带 Origin 的浏览
 在 Windows 运行 `npm run desktop:check`，通过本地模拟模型检查桌面委托、文件写入和同一任务的后续修改。该检查不评估真实模型的回答质量。
 
 可追加 `-- --methods` 检查做法列表、正文、历史和归档，`-- --room` 检查轻触、渐隐、画质、静音、托盘与备份，`-- --exit --busy` 检查退出确认和取消，`-- --exit --no-tray` 检查托盘失效时安全退出，`-- --providers` 检查模型目录、检测和删除，`-- --settings` 检查设置交互与音乐目录同步，`-- --diary` 检查日记和活动日历。
+
+### 房间性能与画面对照
+
+先运行 `npm run build`。桌面验收使用隔离的数据目录，请让测试窗口自行切换前后台。运行 `npm run desktop:check -- --resume` 可核对短暂切回时的弹层、快速恢复、深蓝首帧、失败重试与时段切换。
+
+`npm run perf:scene` 默认启动三个独立实例依次采样，报告保存在本地 `docs/acceptance/performance/`。可以追加以下参数。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run perf:scene -- --quick --rounds=1 --lighting=dusk` | 快速采样，光照可选 `daylight`、`dusk`、`night-cel`。聊天由本地导演信号触发，不调用模型 |
+| `npm run perf:scene -- --panel-only --panel-long --panel-diagnostics` | 对照首次和第二次进入设置，检查稳定帧率和小窗口滚动。另加 `--panel-30` 对照旧的面板稳态上限 |
+| `npm run perf:scene -- --visual --actions-only --order-visual` | 对比旧绘制顺序与当前顺序下的闲坐、打字、伸展和读手机画面。可配合 `--lighting` 参数指定时段 |
+| `npm run perf:scene -- --rounds=1 --ribbon-reference --ribbon-cases` | 核对遮挡范围、时长、提前跳过、再次隐藏、重试和减少动态效果 |
+
+`three` 记录原始 3D 提交间隔，`raf` 记录浏览器回调，`ribbon` 记录过渡画布重绘。恢复时先提交新画面，再仅在彩带完全遮住房间时跳过重复的 3D 绘制，动作继续推进。报告中的 `coveredMs` 为跳绘时长，`visibleThree` 单独统计房间开始露出后的绘制节奏。上述数据都不能直接代表屏幕实际呈现时间。截图和逐像素对照请与性能采样分开运行。

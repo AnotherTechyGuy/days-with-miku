@@ -67,12 +67,15 @@ export function createPanel({ panels, onChange, enterDuration }) {
       else clear();
       return;
     }
+    // The duration samples the camera through a canvas bounds read. Do that
+    // before inserting the panel, otherwise it forces a layout mid-mount.
+    const enter = !swap && enterDuration();
     ws.inert = false;
     ws.hidden = false;
     cleanup = panels[top.kind].render(ws, top.params ||= {}, nav) || null;
     if (!swap) {
       // Continue a reversed transition from its current opacity.
-      const duration = from ? Math.max(120, (1 - Number(from.opacity)) * enterDuration()) : enterDuration();
+      const duration = from ? Math.max(120, (1 - Number(from.opacity)) * enter) : enter;
       motion = animate(ws, [from ?? { opacity: 0, translate: '.95rem 0' },
         { opacity: 1, translate: '0 0' }], duration, 'cubic-bezier(.32,.14,.58,1)');
     } else if (direction) {

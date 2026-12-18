@@ -62,7 +62,7 @@ async function start() {
   });
   await firstSnapshot;
 
-  const curtain = createCurtain($('curtain'));
+  const curtain = createCurtain($('curtain'), covered => stage?.setCovered(covered));
   const currentAction = (scene = stage?.state()) => visibility.mode !== 'visible' || document.hidden ? null : roomAction(scene?.action);
   const opening = openingForDay(localStorage.getItem('miku-opening-day'));
   const { startupVoice, next: nextGreeting } = opening.action === 'startup-greeting'
@@ -435,11 +435,11 @@ async function start() {
     }
     if (mode === 'paused' && !paused) {
       direct();
+      stage.setActive(false);
       curtain.park();
       paused = true;
       background = false;
       crt.pause(true);
-      stage.setActive(false);
       stage.setRunHidden(false);
       void desktop.roomParked();
     } else if (mode === 'visible' && (paused || background)) {
@@ -454,14 +454,13 @@ async function start() {
         if (wasPaused) crt.pause(false);
         stage.setRunHidden(false);
         stage.resume();
-      }, long, () => roomChanged(visibility));
-      if (!restored) {
+      }, long, () => roomChanged(visibility), () => {
         background = false;
         paused = true;
         crt.pause(true);
         stage.setActive(false);
-        return;
-      }
+      });
+      if (!restored) return;
       paused = false;
       background = false;
       if (document.body.classList.contains('opening')) {
@@ -480,7 +479,15 @@ async function start() {
     scene: () => stage?.state(), shot: () => shot, head: () => stage?.head(),
     audioGain: () => sounds.output.gain.value,
     frames: () => stage?.renderer.info.render.frame,
-    stage: () => stage,
+    ...(desktop.sceneCheck && {
+      stage: () => stage,
+      // Drive the normal pickup and putdown without sending a model request.
+      chatTurn(active) {
+        if (active) { chat.focus(); userSendAt = Date.now(); }
+        else { chat.collapse(); if (director.phone) director.phone.last = 0; }
+        direct();
+      },
+    }),
     syncLighting: () => stage.syncLighting(),
     textures: () => stage.renderer.info.memory.textures,
   };

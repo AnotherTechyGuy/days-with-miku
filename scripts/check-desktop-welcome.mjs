@@ -18,6 +18,12 @@ export async function checkResume(window, capture) {
     })`);
   const before = await frames();
   const poseBefore = await read('mikuCheck.scene()');
+  await read(`(() => {
+    document.querySelector('#attach-menu').showPopover();
+    const curtain = document.querySelector('#curtain');
+    window.shortCover = new MutationObserver(() => { window.shortCovered = true; });
+    shortCover.observe(curtain, {attributes:true, attributeFilter:['open']});
+  })()`);
   window.minimize();
   await wait(3000);
   const short = await frames();
@@ -30,6 +36,9 @@ export async function checkResume(window, capture) {
   await wait(450);
   assert.equal(await covered(),false);
   assert.ok(await frames() > short, '短时恢复应提交新场景');
+  assert.equal(await read('shortCover.disconnect(); !!window.shortCovered'), false, '短时恢复不应抢占焦点');
+  assert.ok(await read("document.querySelector('#attach-menu').matches(':popover-open')"), '短时恢复保留已打开的菜单');
+  await read("document.querySelector('#attach-menu').hidePopover()");
   for (let i=0;i<10;i++) {
     window.minimize(); await wait(200);
     const hidden = await frames();

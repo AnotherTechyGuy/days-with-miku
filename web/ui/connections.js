@@ -63,8 +63,8 @@ export async function connectionForm(pg, { api, desktop, models, edit, signal, d
   const replace = (html, name) => {
     for (const fn of cleanup) fn();
     cleanup = [];
+    if (pg.hasChildNodes()) (pg.closest('.pg') ?? pg).scrollTop = 0;
     pg.innerHTML = html;
-    (pg.closest('.pg') ?? pg).scrollTop = 0;
     if (dialog) {
       title.textContent = name || heading;
       back.hidden = !name;

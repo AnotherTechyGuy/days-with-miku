@@ -12,19 +12,20 @@ export async function captureRibbonReference(window, output) {
     dialog.removeAttribute('id');dialog.removeAttribute('open');document.body.append(dialog);
     const raf=window.requestAnimationFrame,caf=window.cancelAnimationFrame;
     let frame,serial=0;
-    const shots={};
+    const shots={},hidden=[];
+    let opaque=false;
     window.requestAnimationFrame=callback=>{frame=callback;return ++serial};
     window.cancelAnimationFrame=()=>{frame=undefined};
-    const curtain=createCurtain(dialog);
+    const curtain=createCurtain(dialog,value=>{opaque=value});
     function step(at){const callback=frame;frame=undefined;callback(10000+at)}
     try {
       curtain.resume(()=>{},true,()=>{});
       for(const at of [0,50,100,200,350,500,950,1400,1800,1899]) {
-        step(at); shots[at]=dialog.querySelector('canvas').toDataURL();
+        step(at); if(opaque)hidden.push(at); shots[at]=dialog.querySelector('canvas').toDataURL();
       }
       const openBeforeEnd=dialog.open;
       step(ribbonMs);
-      return {duration:ribbonMs,openBeforeEnd,closedAtEnd:!dialog.open,shots};
+      return {duration:ribbonMs,openBeforeEnd,closedAtEnd:!dialog.open,shots,hidden};
     } finally {
       curtain.dismiss();dialog.remove();window.requestAnimationFrame=raf;window.cancelAnimationFrame=caf;
     }
@@ -35,10 +36,12 @@ export async function captureRibbonReference(window, output) {
     let transparent=0;
     for(let i=3;i<pixels.length;i+=4) if(pixels[i]<255) transparent++;
     result.alphaCoverage[at]={transparent,pixels:pixels.length/4};
+    if(result.hidden.includes(Number(at))) assert.equal(transparent,0,'不可跳过未完全遮住的房间');
     writeFileSync(join(output,`ribbon-${at}.png`),image.toPNG());
   }
   delete result.shots;
   writeFileSync(join(output,'ribbon-reference.json'),JSON.stringify(result,null,2));
+  assert.ok(result.hidden.includes(0) && !result.hidden.includes(950));
   assert.equal(result.duration,1900);
   assert.ok(result.openBeforeEnd && result.closedAtEnd);
   console.log('固定彩带时间点及 1900ms 结束检查通过');
@@ -66,12 +69,23 @@ export async function checkRibbonCases(window, output) {
   }
   const esc=()=>{page.sendInputEvent({type:'keyDown',keyCode:'Escape'});page.sendInputEvent({type:'keyUp',keyCode:'Escape'});};
   try {
-    const start=await begin();await until('!'+covered);
+    const start=await begin();
+    await wait(60);
+    const before=await read('[mikuCheck.frames(),mikuCheck.scene().frame]');
+    await wait(120);
+    const after=await read('[mikuCheck.frames(),mikuCheck.scene().frame]');
+    assert.equal(after[0],before[0],'完全遮挡期间不重复绘制房间');
+    assert.notEqual(after[1],before[1],'遮挡期间仍推进动作');
+    await until('!'+covered);
+    assert.ok(await read('mikuCheck.frames()')>after[0]);
     rows.fullMs=Date.now()-start;
     assert.ok(rows.fullMs>=1700 && rows.fullMs<2600);
     for(const [name,delay,skip] of [['early',80,()=>read('document.querySelector("#curtain").click()')],['middle',800,esc],['late',1650,esc]]) {
       await read('document.querySelector("#chat-open").focus()');
-      await begin();await wait(delay);await skip();await until('!'+covered,700);
+      await begin();await wait(delay);
+      const frames=await read('mikuCheck.frames()');
+      await skip();await until('!'+covered,700);
+      if(name==='early')assert.ok(await read('mikuCheck.frames()')>frames,'跳过时应立即补画');
       rows[name]=true;
       assert.equal(await read('document.activeElement.id'),'chat-open');
     }
@@ -80,6 +94,19 @@ export async function checkRibbonCases(window, output) {
     await until('!'+covered);rows.resize=true;
     await begin();await wait(400);window.minimize();await wait(350);window.restore();window.focus();
     await until('!'+covered);rows.rehide=true;
+    // Simulate a lost draw at the first reveal, not just at resume().
+    await begin(); await wait(100);
+    await read(`(() => {
+      const renderer=mikuCheck.stage().renderer, render=renderer.render;
+      renderer.render=function(){renderer.render=render;throw Error('fixture: reveal failed')};
+      document.querySelector('#curtain').click();
+    })()`);
+    const retry="document.querySelector('#curtain .resume-error button')";
+    await until(retry+'.checkVisibility()');
+    assert.ok(await read(covered));
+    await read(retry+'.click()');
+    await until('!'+covered);
+    rows.revealRetry=true;
     const inspector=page.debugger;inspector.attach();
     try {
       await inspector.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});

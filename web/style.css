@@ -404,6 +404,12 @@ body:is(.ui-hidden,.panel-open,.opening,.away) .room-hint{visibility:hidden}
 
 /* Let Chromium paint the controls once behind the opaque loading layer.
    Their first paint used to block the greeting-to-idle handoff. */
+/* Warm the panel shadow on a small surface behind the loading screen.
+   No panel DOM or data requests, and no extra surface after loading. */
+body.opening:has(#loading:not([hidden]) #retry-room[hidden]) #ui::before{
+  content:"";position:absolute;inset:5rem auto auto 5rem;width:18rem;height:18rem;
+  background:var(--paper);border-radius:var(--radius-panel);box-shadow:var(--shadow-panel)
+}
 #loading{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;gap:var(--space-6);background:#000;color:var(--ink);font-size:var(--text-body);will-change:opacity}
 #loading:has(#retry-room[hidden]):not(.error) span{visibility:hidden;animation:slow-load 0s 8s forwards}
 #loading:has(#retry-room:not([hidden])){inset:auto auto 1rem 50%;transform:translateX(-50%);border-radius:var(--radius-control);padding:var(--space-3) var(--space-6);font-size:var(--text-body)}

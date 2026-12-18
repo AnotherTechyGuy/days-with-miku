@@ -17,6 +17,7 @@ if (desktopPage) {
 }
 
 if (desktopPage) contextBridge.exposeInMainWorld('miku', {
+  sceneCheck: process.argv.includes('--miku-scene-check'),
   request: (path, body) => ipcRenderer.invoke('api:request', path, body).catch(error => {
     throw new Error(error.message.replace(/^Error invoking remote method 'api:request': Error:\s*/, ''));
   }),

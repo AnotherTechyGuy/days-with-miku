@@ -4,7 +4,7 @@ import { nextFrameAt } from '../scene/frame-pacing.js';
 
 const budget = 1000/60;
 
-for (const hz of [60,120,144,170]) {
+for (const hz of [60, 65, 72, 75, 80, 85, 90, 95, 100, 120, 144, 165, 170]) {
   test(`60 FPS target on a ${hz} Hz display sequence`, () => {
     const period=1000/hz, draws:number[]=[];
     let deadline=0;

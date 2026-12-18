@@ -387,7 +387,10 @@ async function open() {
     width: 1600, height: 900, minWidth: 960, minHeight: 540, backgroundColor: '#000000', title: 'Days with Miku',
     icon,
     autoHideMenuBar: true, show: false,
-    webPreferences: { preload: join(root, 'desktop/preload.cjs'), contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required' },
+    webPreferences: {
+      preload: join(root, 'desktop/preload.cjs'), contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required',
+      additionalArguments: !app.isPackaged && process.env.MIKU_PERF_OUTPUT && process.argv.includes('--perf') ? ['--miku-scene-check'] : [],
+    },
   });
   // The taskbar otherwise pins the development host (electron.exe) without our entry point.
   if (process.platform === 'win32' && !app.isPackaged) {
