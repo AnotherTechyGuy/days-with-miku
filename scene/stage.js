@@ -9,6 +9,7 @@ import {powershellRecording} from './powershell-recording.js';
 import {actionRoutes, performancePlayer} from './performance.js';
 import {cameraPlayer} from './camera.js';
 import {bindGreetingCloth, group, loadRoom} from './room.js';
+import {nextFrameAt} from './frame-pacing.js';
 
 function displayGeometry(surface) {
   const geometry = new T.BufferGeometry();
@@ -275,15 +276,13 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
   };
   let frameBudget = 1000 / maxFps;
   let nextFrame = 0;
-  function renderFrame() {
+  function renderFrame(now) {
     if (!active || runHidden || document.hidden) return;
-    const now=performance.now();
     const moving = !playing && cam.moving();
     if (!playing && !dirty && !moving) {last=0; return;}
-    if (last && now + 1 < nextFrame) return;
-    // Keep the cadence when the OS rounds a timer up. Never replay a
-    // missed frame or take a large step to make up for a stalled window.
-    nextFrame = last && now - nextFrame < frameBudget ? nextFrame + frameBudget : now + frameBudget;
+    const deadline=nextFrameAt(now,last?nextFrame:0,frameBudget);
+    if (deadline===null) return;
+    nextFrame=deadline;
     if (last) {
       const dt = Math.min(.15, (now-last)/1000);
       if (playing) { tick(dt); fufuMixer.update(dt); monitor(dt*1000); }
@@ -417,8 +416,9 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     resume() {
       sampleElapsed();
       renderer.setRenderTarget(null);
+      const now=performance.now();
       draw();
-      last=0; active=true; dirty=false;
+      last=now; nextFrame=now+frameBudget; active=true; dirty=false;
     },
     crtRect(){
       const box=room.crtBody.bounds.clone().applyMatrix4(
@@ -428,7 +428,12 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
         width:(box.max.x-box.min.x)*r.width/2,height:(box.max.y-box.min.y)*r.height/2};
     },
     setPlaying(value) { playing = value; last = 0; dirty = true; },
-    setMaxFps(fps) { frameBudget = 1000 / fps; },
+    setMaxFps(fps) {
+      const budget=1000/fps;
+      if(budget===frameBudget)return;
+      frameBudget=budget;
+      nextFrame=last ? last+budget : 0;
+    },
     /** Advance deterministically, for checks. */
     advance(ms) { for (let left=ms/1000; left>1e-7; left-=1/30) { const dt=Math.min(1/30,left); tick(dt); monitor(dt*1000); } draw(); },
     redraw() { dirty = true; },

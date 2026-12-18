@@ -135,6 +135,7 @@ export async function checkScenePerformance(window, startup) {
   const backgroundOnly = process.argv.includes('--background-only'), ribbonOnly = process.argv.includes('--ribbon-only');
   const longOnly = process.argv.includes('--long-only');
   const panelOnly = process.argv.includes('--panel-only');
+  const panelLong = process.argv.includes('--panel-long');
   const actionsOnly = visual && process.argv.includes('--actions-only');
   const small = process.argv.includes('--small'), fixed2k = process.argv.includes('--2k');
   window.show(); window.focus();
@@ -153,7 +154,7 @@ export async function checkScenePerformance(window, startup) {
   await read(`(${installProbe.toString()})()`);
   const variant = process.argv.find(arg => arg.startsWith('--order='))?.split('=')[1];
   if (variant) await read(`scenePerf.order(${JSON.stringify(variant)})`);
-  if (process.argv.includes('--panel-60')) await read(`mikuCheck.stage().setMaxFps=new Proxy(mikuCheck.stage().setMaxFps,{apply:(fn,self,args)=>fn.call(self,60)})`);
+  if (process.argv.includes('--panel-60')) await read(`void (mikuCheck.stage().setMaxFps=new Proxy(mikuCheck.stage().setMaxFps,{apply:(fn,self,args)=>fn.call(self,60)}))`);
   const display = screen.getDisplayMatching(window.getBounds());
   const report = {commit: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(), date: new Date().toISOString(),
     os: `${platform()} ${release()}`, cpu: cpus()[0]?.model, electron: process.versions.electron,
@@ -260,7 +261,19 @@ export async function checkScenePerformance(window, startup) {
         await read('scenePerf.camera(null)');
       }
       await panelSample('panel-first');
-      await sample('panel', null, 3500);
+      if(panelLong)app.getAppMetrics();
+      await sample('panel', null, panelLong?20000:3500);
+      if(panelLong) {
+        report.panelProcesses=app.getAppMetrics().map(({type,cpu,memory})=>({type,cpuPercent:cpu.percentCPUUsage,workingSetKB:memory?.workingSetSize}));
+        await click('[data-page=general]');
+        await wait(600);window.unmaximize();window.setContentSize(1280,720);await wait(700);
+        const point=await read(`(()=>{const box=document.querySelector('#ws .pg').getBoundingClientRect();return {x:Math.round(box.x+box.width/2),y:Math.round(box.y+box.height/2)}})()`);
+        await sample('panel-scroll-small',async()=>{
+          for(let i=0;i<8;i++) {page.sendInputEvent({type:'mouseWheel',...point,deltaX:0,deltaY:-120,canScroll:true});await wait(40);}
+        },1600);
+        report.panelScroll=await read(`(()=>{const p=document.querySelector('#ws .pg');return {top:p.scrollTop,content:p.scrollHeight,viewport:p.clientHeight}})()`);
+        save();window.maximize();await wait(500);
+      }
       await sample('panel-out', () => click('[data-open=settings]'), 1300);
       await panelSample('panel-second');
       await sample('panel-out-second', () => click('[data-open=settings]'), 1300);

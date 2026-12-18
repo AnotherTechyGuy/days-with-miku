@@ -272,7 +272,6 @@ async function start() {
   function syncShot() {
     const camera = stage.state().camera;
     if (document.body.dataset.intro === 'returning' && camera.target === 'main' && camera.arrived) tour.roomArrived();
-    stage.setMaxFps(camera.target === 'portrait' && camera.arrived ? 30 : 60);
     const mode = camera.target === 'crt' && camera.arrived ? 'list' : 'now';
     if (mode !== crtMode) { crtMode = mode; crt.update({ mode }); }
     chat.setHidden(camera.target === 'crt');
