@@ -75,11 +75,21 @@ app.once('browser-window-created', async (_event, window) => {
     }
     await new Promise(resolve => window.webContents.once('did-finish-load', resolve));
     const page = window.webContents;
+    if (perf) await page.executeJavaScript(`(()=>{
+      const data={raf:[],observedDraws:[],marks:{}};let last,frame;
+      function tick(now){data.raf.push(now);const count=window.mikuCheck?.frames();
+        if(count!==undefined && count!==last){data.observedDraws.push(now);last=count}
+        frame=requestAnimationFrame(tick)}
+      frame=requestAnimationFrame(tick);
+      window.markSceneStartup=name=>{data.marks[name]=performance.now()};
+      window.stopSceneStartup=()=>{cancelAnimationFrame(frame);return data};
+    })()`);
     while (!await page.executeJavaScript("document.querySelector('#loading').hidden && !!document.querySelector('[data-open=tasks]')")) {
       if (Date.now() > deadline) throw Error('Room or task controls did not load');
       await wait(200);
     }
     const roomLoadedMs = performance.now() - launched;
+    if(perf) await page.executeJavaScript('window.markSceneStartup("room")');
     const shots = process.env.MIKU_CHECK_SHOTS;
     if (shots) mkdirSync(shots,{recursive:true});
     const capture = async name => {
@@ -131,6 +141,7 @@ app.once('browser-window-created', async (_event, window) => {
     if (welcome) await page.executeJavaScript('new Promise(resolve => requestAnimationFrame(resolve))');
     if (perf) {
       stage = '本地场景性能';
+      await page.executeJavaScript('window.markSceneStartup("interactive")');
       const { checkScenePerformance } = await import('./check-scene-performance.mjs');
       await checkScenePerformance(window, {roomLoadedMs, interactiveMs: performance.now()-launched});
     } else if (methods) {

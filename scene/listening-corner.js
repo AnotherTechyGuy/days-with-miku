@@ -50,8 +50,28 @@ export function createListeningCorner(root, period) {
     }
   }
   light(period);
+  let nextWarm=0,idle,compiling=false;
   return {
     light,
+    // The portrait shot first exposes these two materials. Prepare one at a
+    // time during an idle callback; the normal draw still owns all geometry.
+    warmup(renderer,camera,scene,allowed) {
+      if(idle!==undefined || compiling || nextWarm>=root.children.length || !allowed())return;
+      idle=requestIdleCallback(async()=>{
+        idle=undefined;
+        if(!allowed())return;
+        compiling=true;
+        const mesh=root.children[nextWarm++];
+        try { await renderer.compileAsync(mesh,camera,scene); }
+        catch(error) { console.warn('唱片角预热失败',error); }
+        finally { compiling=false; }
+      });
+    },
+    cancelWarmup() {
+      if(idle!==undefined)cancelIdleCallback(idle);
+      idle=undefined;
+      nextWarm=root.children.length;
+    },
     cull(camera) {
       view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       root.visible = frustum.setFromProjectionMatrix(view).intersectsBox(bounds);

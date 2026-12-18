@@ -368,18 +368,25 @@ async function assembleStage(renderer, canvas, assets, fit, start, maxFps, perio
     fufuMixer.update(skipped/1000); monitor(skipped);
     skipped=0;
   }
+  function canWarmPortrait() {
+    if(disposed || !active || runHidden || document.hidden || pending || !player.state().ready)return false;
+    const view=cam.state();
+    return view.target==='main' && view.arrived;
+  }
 
   return {
     syncLighting, greet:player.greet,
     dispose() {
       disposed=true;
       discardPending();
+      room.corner.cancelWarmup();
       observer.disconnect();
       window.removeEventListener('resize', resized);
       document.removeEventListener('visibilitychange', visibility);
       renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss();
     },
     renderer, scene, camera, crt:room.crt, radio:room.radio,
+    warmPortrait() { room.corner.warmup(renderer,camera,scene,canWarmPortrait); },
     crtFeedback:room.crtBody.set, crtBody:room.crtBody, deskOccluders:room.deskOccluders,
     /** Exits available from the current loop. */
     routes: () => actionRoutes[player.state().action] || [],

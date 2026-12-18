@@ -384,7 +384,11 @@ async function start() {
     syncShot();
     pointer?.update();
   }
-  setInterval(() => { if (!paused) direct(); }, 100);
+  setInterval(() => {
+    if (paused) return;
+    direct();
+    if (!background && !document.body.classList.contains('opening')) stage?.warmPortrait();
+  }, 100);
   setInterval(() => {
     if (stage && !paused && visibility.mode === 'visible') stage.syncLighting().catch(console.error);
   }, 10_000);

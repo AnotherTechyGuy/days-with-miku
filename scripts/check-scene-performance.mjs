@@ -94,6 +94,7 @@ function installProbe() {
       devicePixelRatio, screen: [screen.width, screen.height], lighting: stage.state().lighting,
       antialias: gl.getContextAttributes().antialias, samples: gl.getParameter(gl.SAMPLES),
       gpu: gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER), timerQuery: !!ext,
+      parallelShaderCompile: !!gl.getExtension('KHR_parallel_shader_compile'),
       three: '0.172.0', reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     }),
     start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], visibility: []}; },
@@ -133,6 +134,7 @@ export async function checkScenePerformance(window, startup) {
   const quick = process.argv.includes('--quick'), visual = process.argv.includes('--visual');
   const backgroundOnly = process.argv.includes('--background-only'), ribbonOnly = process.argv.includes('--ribbon-only');
   const longOnly = process.argv.includes('--long-only');
+  const panelOnly = process.argv.includes('--panel-only');
   const actionsOnly = visual && process.argv.includes('--actions-only');
   const small = process.argv.includes('--small'), fixed2k = process.argv.includes('--2k');
   window.show(); window.focus();
@@ -141,6 +143,13 @@ export async function checkScenePerformance(window, startup) {
   if (fixed2k) await read('mikuCheck.stage().setResolution("2k")');
   if (await read('!document.querySelector("#chat").classList.contains("closed")')) await click('#chat-open');
   await wait(2000);
+  const startupFrames=await read('window.stopSceneStartup?.()');
+  if(startupFrames){
+    startup.callbacks=timing(startupFrames.raf);startup.observedDraws=timing(startupFrames.observedDraws);
+    startup.roomCallbacks=timing(startupFrames.raf.filter(t=>t>=startupFrames.marks?.room));
+    startup.settleCallbacks=timing(startupFrames.raf.filter(t=>t>=startupFrames.marks?.interactive));
+    writeFileSync(join(output,'startup-frames.json'),JSON.stringify(startupFrames));
+  }
   await read(`(${installProbe.toString()})()`);
   const variant = process.argv.find(arg => arg.startsWith('--order='))?.split('=')[1];
   if (variant) await read(`scenePerf.order(${JSON.stringify(variant)})`);
@@ -184,7 +193,8 @@ export async function checkScenePerformance(window, startup) {
       gpuSamples:raw.gpu.length, calls:statistics(raw.calls), triangles:statistics(raw.triangles), programs:statistics(raw.programs),
       firstSubmissionMs:raw.draws.length ? raw.draws[0]-raw.start : null, durationMs:raw.end-raw.start,
       state:await read('mikuCheck.scene()'), visibility:raw.visibility, nativeWindow:{minimized:window.isMinimized(),visible:window.isVisible()},
-      curtain:await read('document.querySelector("#curtain").open')};
+      curtain:await read('document.querySelector("#curtain").open'),
+      resources:await read('({...mikuCheck.stage().renderer.info.memory})')};
     report.results[name]=result;
     writeFileSync(join(output,name+'.json'),JSON.stringify(raw)); save();
     console.log(name, JSON.stringify({fps:result.three.fps, maxMs:result.three.frameMs?.max, draws:result.three.count,
@@ -202,7 +212,20 @@ export async function checkScenePerformance(window, startup) {
     await capture(name);
   };
   const pressEsc = () => { page.sendInputEvent({type:'keyDown',keyCode:'Escape'}); page.sendInputEvent({type:'keyUp',keyCode:'Escape'}); };
+  const diagnostics=!visual && process.argv.includes('--panel-diagnostics');
+  const inspector=page.debugger;
+  const metrics=async()=>Object.fromEntries((await inspector.sendCommand('Performance.getMetrics')).metrics.map(({name,value})=>[name,value]));
+  async function panelSample(name) {
+    const before=diagnostics && await metrics();
+    await sample(name,()=>click('[data-open=settings]'),1300);
+    if (diagnostics) {
+      const after=await metrics();
+      report.results[name].chromiumMetrics=Object.fromEntries(['LayoutDuration','RecalcStyleDuration','ScriptDuration','TaskDuration','JSHeapUsedSize']
+        .map(key=>[key,after[key]-before[key]])); save();
+    }
+  }
   try {
+    if(diagnostics){inspector.attach();await inspector.sendCommand('Performance.enable');}
     if (process.argv.includes('--ribbon-reference') || process.argv.includes('--ribbon-cases')) {
       const { captureRibbonReference, checkRibbonCases } = await import('./check-ribbon-performance.mjs');
       if (process.argv.includes('--ribbon-reference')) await captureRibbonReference(window,output);
@@ -230,15 +253,18 @@ export async function checkScenePerformance(window, startup) {
       report.opaqueOrder = await read('scenePerf.orderInfo()'); save();
     }
     if (!backgroundOnly && !ribbonOnly && !actionsOnly && !longOnly) {
-      await sample('chat-in', async () => { await click('#chat-open'); await read('scenePerf.camera("phone")'); }, 2800);
-      await sample('chat', null, 3500);
-      await sample('chat-out', async () => { await click('#chat-open'); await read('scenePerf.camera("main")'); }, 2800);
-      await read('scenePerf.camera(null)');
-      await sample('panel-first', () => click('[data-open=settings]'), 1300);
+      if (!panelOnly) {
+        await sample('chat-in', async () => { await click('#chat-open'); await read('scenePerf.camera("phone")'); }, 2800);
+        await sample('chat', null, 3500);
+        await sample('chat-out', async () => { await click('#chat-open'); await read('scenePerf.camera("main")'); }, 2800);
+        await read('scenePerf.camera(null)');
+      }
+      await panelSample('panel-first');
       await sample('panel', null, 3500);
       await sample('panel-out', () => click('[data-open=settings]'), 1300);
-      await sample('panel-second', () => click('[data-open=settings]'), 1300);
+      await panelSample('panel-second');
       await sample('panel-out-second', () => click('[data-open=settings]'), 1300);
+      if (panelOnly) return;
       await sample('crt-in', () => read('mikuCheck.openCrt()'), 1600);
       await sample('crt-out', () => read('mikuCheck.leaveCrt()'), 1600);
       if (visual) {
@@ -308,5 +334,5 @@ export async function checkScenePerformance(window, startup) {
         writeFileSync(join(output,`action-${name}.json`),JSON.stringify(shot.state,null,2));
       }
     }
-  } finally { await read('scenePerf.dispose()'); save(); }
+  } finally { if(diagnostics && inspector.isAttached())inspector.detach(); await read('scenePerf.dispose()'); save(); }
 }
