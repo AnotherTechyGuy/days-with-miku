@@ -1,46 +1,44 @@
 <p align="center">
-  <img src="docs/images/cover.webp" width="100%" alt="Days with Miku · 清晨，Miku 在窗边回头看向你">
+  <img src="docs/images/cover.webp" width="100%" alt="Days with Miku · Miku turns to look at you from by the window in the early morning">
 </p>
 
-<p align="center"><b>和初音未来一起生活、一起工作的开源 AI 桌面伙伴</b></p>
+<p align="center"><b>An open-source AI desktop companion—live and work alongside Hatsune Miku</b></p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="docs/usage.md">使用手册</a>　·　<a href="#致谢">致谢</a>
+  <a href="#quick-start">Quick Start</a>　·　<a href="docs/usage.md">User Manual</a>　·　<a href="#acknowledgments">Acknowledgments</a>
 </p>
 
-**Days with Miku** 是一款以初音未来为主角的 Windows 桌面应用。Miku 生活在一个随昼夜变化的 3D 房间里。你可以和她聊天、听歌、一起专注，也可以和她讨论项目，把调研和编程工作交给她。
+**Days with Miku** is a Windows desktop application featuring Hatsune Miku. Miku lives in a 3D room that shifts with the time of day. You can chat with her, listen to music, stay focused together, or discuss projects—letting her handle research and programming tasks.
 
-房间设计与专注模式参考了[《Chill with You: Lo-Fi Story》](https://www.nestopi.co.jp/chillwithyou/)。
+The room design and "focus mode" are inspired by [*Chill with You: Lo-Fi Story*](https://www.nestopi.co.jp/chillwithyou/).
 
-![房间实机画面。白天 Miku 挥手打招呼，傍晚低头看消息，夜里戴着耳机听歌。](docs/images/moments.webp)
+![In-game footage of the room: Miku waves hello during the day, checks messages in the evening, and listens to music with headphones at night.](docs/images/moments.webp)
 
-## 关于 Miku
+## About Miku
 
-Miku 有自己的性格和长期记忆。她会记住你的喜好，空闲时也会去网上看看自己感兴趣的内容，偶尔和你分享新发现。你们各有一本日记，可以互相翻阅、留言。
+Miku has her own personality and long-term memory. She remembers your preferences, explores the web for things that interest her during her free time, and occasionally shares her new discoveries with you. You each have a diary that you can read and leave notes in for one another.
 
-房间由 Three.js 实时渲染。收到消息时，Miku 会拿起手机。休息时，她会戴上耳机听歌、玩掌机，或是打个盹。桌上的小电视可以点歌、玩小游戏，开启番茄钟后还会显示倒计时。
+The room is rendered in real-time using Three.js. When a message arrives, Miku picks up her phone. During breaks, she might listen to music with headphones, play on a handheld console, or take a nap. The small TV on the desk can be used to play music or mini-games, and it displays a countdown when the Pomodoro timer is active.
 
-## 你的 Personal Agent
+## Your Personal Agent
 
-作为你的个人智能体，Miku 可以同时跟进多个项目。你可以在同一段对话里和她讨论方案、安排任务，也可以在预览成果时直接标注想改的地方。
+As your personal AI agent, Miku can keep track of multiple projects simultaneously. You can discuss plans and organize tasks within a single conversation, or even annotate specific areas that need changes when reviewing your work.  Miku acts as the **primary Agent**, responsible for task planning and verifying results. Multiple **sub-Agents** can operate in parallel in the background, handling tasks such as research, document processing, programming, and testing.
 
-Miku 作为**主 Agent**，负责规划任务和核对结果。多个**子 Agent** 可以在后台并行工作，分别承担资料调研、文件处理、编程和测试。
+The project is built upon [Pi](https://github.com/earendil-works/pi) and supports scheduled tasks, Skills, and the Model Context Protocol (MCP). Its architectural design draws inspiration from [OpenAI Dots](https://openai.com/index/introducing-dots/) and the [DeepSeek SuperAgent](https://github.com/deepseek-ai/dsh-superagent-prototype).
 
-项目基于 [Pi](https://github.com/earendil-works/pi) 构建，支持定时任务、Skill 和 MCP。工程设计参考了 [OpenAI Dots](https://openai.com/index/introducing-dots/) 和 [DeepSeek SuperAgent](https://github.com/deepseek-ai/dsh-superagent-prototype)。
+## Quick Start
 
-## 快速开始
+### Windows Installation
 
-### Windows 安装版
+1. [Download the Windows installer (64-bit)](https://github.com/freezinlove/days-with-miku/releases/download/v0.1.0/Days-with-Miku-Setup-0.1.0-x64.exe).
+2. Double-click the downloaded file and follow the on-screen prompts to install.
+3. Launch "Days with Miku," navigate to **Settings → Models**, and [add a model service](#configuring-models) to begin chatting with Miku.
 
-1. [点击下载 Windows 安装包（64 位）](https://github.com/freezinlove/days-with-miku/releases/download/v0.1.0/Days-with-Miku-Setup-0.1.0-x64.exe)。
-2. 双击下载好的文件，按提示安装。
-3. 打开 Days with Miku，在 **设置 → 模型** 里[添加模型服务](#配置模型)，就可以和 Miku 聊天了。
+If Windows blocks the installation, please do not disable your security protections. Alternatively, you can [run the application from source](#running-from-source).
 
-如果 Windows 阻止安装，请不要关闭安全保护。你也可以[从源码启动](#从源码启动)。
+### Running from Source
 
-### 从源码启动
-
-在 Windows 上安装 [Node.js 24 或更高版本](https://nodejs.org/) 和 [Git](https://git-scm.com/) 后，在 PowerShell 里运行以下命令即可启动。
+After installing [Node.js 24 (or higher)](https://nodejs.org/) and [Git](https://git-scm.com/) on Windows, execute the following commands in PowerShell to launch the application:
 
 ```powershell
 git clone https://github.com/freezinlove/days-with-miku.git
@@ -49,23 +47,21 @@ npm ci
 npm run desktop
 ```
 
-房间资源随仓库提供，无需安装 Blender。使用 Skill 扫描与补丁功能需要 Python 3.11 或更高版本。
+Room assets are included with the repository; there is no need to install Blender. Using the Skill-based scanning and patching features requires Python 3.11 or higher.
 
-### 配置模型
+### Configuring Models
 
-打开 **设置 → 模型 → 添加服务商**，接入自己的模型服务。支持 OpenAI 兼容和 Anthropic 兼容接口。聊天和后台任务可以共用一个模型，也可以分别设置。
+Navigate to **Settings → Models → Add Provider** to connect your own model service. The application supports both OpenAI-compatible and Anthropic-compatible interfaces. You may use the same model for both chat and background tasks, or configure them separately.  Chat logs, memories, and journals are stored locally on your device. Data required for conversations, tasks, and memory recall is sent to the model service of your choice, which may incur costs. Both primary conversations and background tasks can execute commands with the permissions of your local user account, and any file modifications will take effect immediately. Please only connect to models and extensions that you trust.
 
-聊天记录、记忆和日记保存在本机。对话、任务和记忆回顾所需的内容会发送给你选择的模型服务，可能产生费用。主对话和后台任务都能以你的本机账户权限运行命令，文件改动会直接生效。请只连接你信任的模型和扩展。
+For more options, see [Model Configuration](docs/usage.md#configuring-models), [Terminal Commands](docs/usage.md#terminal-and-commands), and [Room Preview](docs/usage.md#room-preview).
 
-更多选项见[模型配置](docs/usage.md#配置模型)、[终端命令](docs/usage.md#终端与命令)和[房间预览](docs/usage.md#房间预览)。
+## Acknowledgments
 
-## 致谢
+- **Hatsune Miku** — [Crypton Future Media, INC.](https://piapro.jp/license/character_guideline) | **Miku V4 Model** — [ISAO](https://booth.pm/ja/items/5381802)
+- **Original Artwork (Avatars, Expressions, and App Icon)** — [miratsu](https://x.com/miratsu169)
+- **Desktop Plushie ("Fufu")** — [revsworks · Hatsune Miku Plushie](https://sketchfab.com/3d-models/hatsune-miku-plushie-22e25b5fbd444102a175c088e14eb541)
+- **Background Music** — [39ch · STUDY WITH MIKU](https://karent.jp/artist/pp000964)
 
-- **初音未来**　[Crypton Future Media, INC.](https://piapro.jp/license/character_guideline)　·　**Miku V4 模型**　[ISAO](https://booth.pm/ja/items/5381802)
-- **头像、表情与应用图标原画**　[miratsu（みらつ）](https://x.com/miratsu169)
-- **桌面布偶 Fufu**　[revsworks · Hatsune Miku Plushie](https://sketchfab.com/3d-models/hatsune-miku-plushie-22e25b5fbd444102a175c088e14eb541)
-- **背景音乐**　[39ch · STUDY WITH MIKU](https://karent.jp/artist/pp000964)
+*Days with Miku* is an unofficial fan project. The original source code is licensed under the [MIT License](LICENSE). For information regarding the licensing of characters, models, music, and other dependencies, please refer to the [Third-Party Notices](THIRD_PARTY_NOTICES.md).
 
-Days with Miku 是非官方同人项目。原创程序代码采用 [MIT 许可证](LICENSE)。角色、模型、音乐等素材的授权和其他依赖的许可见[第三方使用声明](THIRD_PARTY_NOTICES.md)。
-
-![夜晚的窗边，耳机搁在合起的笔记本上](docs/images/goodnight.webp)
+![By the window at night; headphones resting on a closed laptop](docs/images/goodnight.webp)
