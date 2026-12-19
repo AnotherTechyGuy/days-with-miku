@@ -2,7 +2,7 @@
 #stage{position:fixed;inset:0;overflow:hidden;background:#0b101c;display:grid;place-items:center}
 #stage canvas{display:block;flex:none}
 #vig{position:fixed;inset:0;pointer-events:none;z-index:3;background:linear-gradient(180deg,rgba(8,11,20,.55),rgba(8,11,20,0) 9rem)}
-#vig::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,11,20,.55),rgba(8,11,20,0) 40rem);opacity:0;transition:opacity var(--duration-normal)}
+#vig::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,11,20,.55),rgba(8,11,20,0) 40rem);opacity:0;transition:opacity var(--duration-normal);will-change:opacity}
 body.chat-full #vig::after{opacity:1}
 
 /* ---------- interface layer ---------- */

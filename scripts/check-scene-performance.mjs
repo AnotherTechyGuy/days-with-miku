@@ -105,6 +105,7 @@ function installProbe() {
       three: '0.172.0', reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     }),
     start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], cover: [], visibility: []}; },
+    markAction() { sample.actionAt = performance.now(); },
     async stop() {
       const result = sample;
       result.end = performance.now(); sample = undefined;
@@ -216,6 +217,10 @@ export async function checkScenePerformance(window, startup) {
       state:await read('mikuCheck.scene()'), visibility:raw.visibility, nativeWindow:{minimized:window.isMinimized(),visible:window.isVisible()},
       curtain:await read('document.querySelector("#curtain").open'),
       resources:await read('({...mikuCheck.stage().renderer.info.memory})')};
+    if (raw.actionAt !== undefined) {
+      result.actionWindows = Object.fromEntries([100,200,400].map(ms => [ms,timing(raw.draws.filter(at => at >= raw.actionAt && at <= raw.actionAt+ms))]));
+      result.after400 = timing(raw.draws.filter(at => at >= raw.actionAt+400));
+    }
     // Keep the raw cadence including skipped submissions. Also report the
     // visible tail so the intentional opaque interval isn't mistaken for a stall.
     const reveal = raw.cover.find(edge => !edge.value);
@@ -288,6 +293,43 @@ export async function checkScenePerformance(window, startup) {
   }
   try {
     if(diagnostics){inspector.attach();await inspector.sendCommand('Performance.enable');}
+    const chatVariant = process.argv.find(arg=>arg.startsWith('--chat-variant='))?.split('=')[1];
+    if (chatVariant) {
+      const effects = {
+        full: '', ui: '', scene: '#chat, #vig::after { visibility:hidden!important }',
+        bubble: '.message-bubble { display:none!important }',
+        shadow: '.message-bubble { filter:none!important }',
+        gradient: '#vig::after { visibility:hidden!important }',
+        fade: '', focus: '',
+        gradientLayer: '#vig::after { will-change:opacity }',
+        bubbleLayer: '.message-bubble { will-change:transform,opacity }',
+      };
+      const variants = chatVariant.split(',');
+      if (variants.some(variant => !Object.hasOwn(effects,variant))) throw Error(`Unknown chat variant: ${chatVariant}`);
+      await arrive('main','seated-idle');
+      const repetitions = process.argv.includes('--chat-cold') ? 1 : 3;
+      for (let round=1;round<=repetitions;round++) {
+        for (const variant of variants) {
+          await read(`(()=>{document.querySelector('#perf-chat-variant')?.remove();const style=document.createElement('style');style.id='perf-chat-variant';style.textContent=${JSON.stringify(effects[variant])};document.head.append(style)})()`);
+          await wait(500);
+          await start();
+          await read(`(()=>{
+            const originalFocus=HTMLElement.prototype.focus, originalAnimate=Element.prototype.animate;
+            if (${JSON.stringify(variant)}==='focus') HTMLElement.prototype.focus=function(){};
+            if (${JSON.stringify(variant)}==='fade') Element.prototype.animate=function(frames,options){return originalAnimate.call(this,frames,this.matches('#stream,.comp')?{duration:0}:options)};
+            scenePerf.markAction();
+            try { if (${JSON.stringify(variant)}==='ui') document.querySelector('#chat-open').click(); else mikuCheck.chatTurn(true); }
+            finally { HTMLElement.prototype.focus=originalFocus;Element.prototype.animate=originalAnimate; }
+          })()`);
+          await wait(1000);
+          await stop(`chat-${variant}-${round}`);
+          await read('mikuCheck.chatTurn(false)');
+          await arrive('main','seated-idle');
+          await wait(500);
+        }
+      }
+      return;
+    }
     if (process.argv.includes('--ribbon-reference') || process.argv.includes('--ribbon-cases')) {
       const { captureRibbonReference, checkRibbonCases } = await import('./check-ribbon-performance.mjs');
       if (process.argv.includes('--ribbon-reference')) await captureRibbonReference(window,output);
