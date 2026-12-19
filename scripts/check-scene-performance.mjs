@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { app, nativeImage, screen } from 'electron';
 
 // Inject only during an explicit performance check. No readback or synchronous GPU wait.
-function installProbe() {
+function installProbe(resumeDiagnostics) {
   const stage = mikuCheck.stage(), renderer = stage.renderer, gl = renderer.getContext();
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
@@ -74,6 +74,31 @@ function installProbe() {
   }
   raf = requestAnimationFrame(callback);
   const unlisten = miku.onRoomVisibility(signal => { if (sample) sample.visibility.push({at:performance.now(),...signal}); });
+  const mark = (name, detail) => { if (sample) sample.marks?.push({at:performance.now(),name,detail}); };
+  const documentVisibility = () => mark('document.visibilitychange',document.visibilityState);
+  const resized = () => mark('window.resize',[innerWidth,innerHeight]);
+  const instrumented = [];
+  if (resumeDiagnostics) {
+    document.addEventListener('visibilitychange',documentVisibility);
+    window.addEventListener('resize',resized);
+    for (const name of ['syncLighting','elapse','resume','setRunHidden','shot']) {
+      const method = stage[name];
+      instrumented.push([stage,name,method]);
+      stage[name] = function(...args) {
+        mark(`${name}:start`,args);
+        try {
+          const result = method.apply(this,args);
+          if (result instanceof Promise) return result.finally(()=>mark(`${name}:end`));
+          mark(`${name}:end`); return result;
+        } catch (error) { mark(`${name}:error`); throw error; }
+      };
+    }
+    for (const name of ['setSize','setPixelRatio']) {
+      const method = renderer[name];
+      instrumented.push([renderer,name,method]);
+      renderer[name] = function(...args) { mark(`renderer.${name}`,args); return method.apply(this,args); };
+    }
+  }
   window.scenePerf = {
     camera(name) { forcedCamera = name; if (name) shot(name); },
     fixedPose(value) { fixedPose = value; stage.setPlaying(!value); },
@@ -104,7 +129,7 @@ function installProbe() {
       parallelShaderCompile: !!gl.getExtension('KHR_parallel_shader_compile'),
       three: '0.172.0', reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     }),
-    start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], cover: [], visibility: []}; },
+    start() { sample = {start: performance.now(), draws: [], cpu: [], gpu: [], calls: [], triangles: [], programs: [], raf: [], ribbon: [], cover: [], visibility: []}; if (resumeDiagnostics) Object.assign(sample,{timeOrigin:performance.timeOrigin,marks:[]}); },
     markAction() { sample.actionAt = performance.now(); },
     async stop() {
       const result = sample;
@@ -115,7 +140,14 @@ function installProbe() {
       }
       return result;
     },
-    dispose() { stage.setCovered = setCovered; unlisten(); cancelAnimationFrame(raf); renderer.render = render; ctx.clearRect = clear; stage.shot = shot; stage.perform = perform; for (const {query} of pending) gl.deleteQuery(query); },
+    dispose() {
+      for (const [target,name,method] of instrumented) target[name]=method;
+      document.removeEventListener('visibilitychange',documentVisibility);
+      window.removeEventListener('resize',resized);
+      stage.setCovered = setCovered; unlisten(); cancelAnimationFrame(raf);
+      renderer.render = render; ctx.clearRect = clear; stage.shot = shot; stage.perform = perform;
+      for (const {query} of pending) gl.deleteQuery(query);
+    },
   };
 }
 
@@ -166,7 +198,8 @@ export async function checkScenePerformance(window, startup) {
     await read(`Date.prototype.getHours = () => ${hours[lighting]}; mikuCheck.syncLighting()`);
     await wait(500);
   }
-  await read(`(${installProbe.toString()})()`);
+  const resumeDiagnostics = !visual && process.argv.includes('--resume-diagnostics');
+  await read(`(${installProbe.toString()})(${resumeDiagnostics})`);
   const variant = process.argv.find(arg => arg.startsWith('--order='))?.split('=')[1];
   if (variant) await read(`scenePerf.order(${JSON.stringify(variant)})`);
   const panelFps = process.argv.includes('--panel-30') ? 30 : 60;
@@ -220,6 +253,16 @@ export async function checkScenePerformance(window, startup) {
     if (raw.actionAt !== undefined) {
       result.actionWindows = Object.fromEntries([100,200,400].map(ms => [ms,timing(raw.draws.filter(at => at >= raw.actionAt && at <= raw.actionAt+ms))]));
       result.after400 = timing(raw.draws.filter(at => at >= raw.actionAt+400));
+    }
+    const visibleSignal = raw.visibility.find(signal => signal.mode === 'visible');
+    if (visibleSignal) {
+      const visibleDraws = raw.draws.filter(at => at >= visibleSignal.at);
+      result.resumeFirstMs = visibleDraws.length ? visibleDraws[0]-visibleSignal.at : null;
+      if (!raw.cover.some(edge=>edge.value)) {
+        result.resume500 = timing(visibleDraws.filter(at => at <= visibleSignal.at+500));
+        const intervals = visibleDraws.slice(1).map((at,i)=>({at:at-visibleSignal.at,ms:at-visibleDraws[i]}));
+        result.resume200To250 = intervals.filter(frame=>frame.at>=200 && frame.at<=250);
+      }
     }
     // Keep the raw cadence including skipped submissions. Also report the
     // visible tail so the intentional opaque interval isn't mistaken for a stall.
@@ -307,7 +350,8 @@ export async function checkScenePerformance(window, startup) {
       const variants = chatVariant.split(',');
       if (variants.some(variant => !Object.hasOwn(effects,variant))) throw Error(`Unknown chat variant: ${chatVariant}`);
       await arrive('main','seated-idle');
-      const repetitions = process.argv.includes('--chat-cold') ? 1 : 3;
+      const repetitions = Number(process.argv.find(arg=>arg.startsWith('--chat-repeats='))?.split('=')[1] ?? (process.argv.includes('--chat-cold') ? 1 : 3));
+      if (!Number.isInteger(repetitions) || repetitions < 1) throw Error('Expected a positive --chat-repeats value');
       for (let round=1;round<=repetitions;round++) {
         for (const variant of variants) {
           await read(`(()=>{document.querySelector('#perf-chat-variant')?.remove();const style=document.createElement('style');style.id='perf-chat-variant';style.textContent=${JSON.stringify(effects[variant])};document.head.append(style)})()`);
@@ -325,6 +369,8 @@ export async function checkScenePerformance(window, startup) {
           await stop(`chat-${variant}-${round}`);
           await read('mikuCheck.chatTurn(false)');
           await arrive('main','seated-idle');
+          if (await read("!!document.querySelector('.message-bubble') || !document.querySelector('#chat').classList.contains('closed')"))
+            throw Error('Chat close left visible content or a message bubble');
           await wait(500);
         }
       }
@@ -409,6 +455,8 @@ export async function checkScenePerformance(window, startup) {
       if (process.argv.includes('--render-only')) return;
     }
     async function background(name, ms, tray = false, skip = false) {
+      const resumeFrames = visual && process.argv.includes('--resume-frames');
+      if (resumeFrames) await capture(name+'-before');
       if (!visual) await start();
       if (tray) window.close(); else window.minimize();
       await wait(ms);
@@ -420,12 +468,38 @@ export async function checkScenePerformance(window, startup) {
         }
       }
       if (!visual) await start();
+      const nativeTimeline = [];
+      const nativeEvents = ['restore','show','focus'].map(event=>[event,()=>nativeTimeline.push({event,epochMs:Date.now()})]);
+      if (resumeDiagnostics) for (const [event,listener] of nativeEvents) window.on(event,listener);
       if (tray) window.show(); else window.restore();
       window.focus();
-      if (visual) { await capture(name+'-start'); await wait(700); await capture(name+'-middle'); }
+      if (resumeFrames) {
+        const restoredAt = performance.now();
+        const captures = [];
+        for (const offset of [0,100,200,300,500]) {
+          await wait(Math.max(0,restoredAt+offset-performance.now()));
+          const startMs = performance.now()-restoredAt;
+          const state = await read('mikuCheck.scene()');
+          const image = await page.capturePage();
+          captures.push({offset,startMs,endMs:performance.now()-restoredAt,state,image});
+        }
+        // PNG encoding can exceed the requested spacing at 2K. Keep it out of
+        // the visual sampling interval and record when each capture was requested.
+        for (const {offset,state,image} of captures) {
+          const label = name+'-after-'+offset+'ms';
+          writeFileSync(join(output,label+'.png'),image.toPNG());
+          writeFileSync(join(output,label+'.json'),JSON.stringify(state,null,2));
+        }
+        writeFileSync(join(output,name+'-visual-timeline.json'),JSON.stringify(captures.map(({offset,startMs,endMs})=>({offset,startMs,endMs})),null,2));
+      } else if (visual) { await capture(name+'-start'); await wait(700); await capture(name+'-middle'); }
       if (skip) { await wait(500); if (skip==='click') await click('#curtain'); else pressEsc(); }
       await wait(2400);
       if (!visual) await stop(name+'-restore');
+      if (resumeDiagnostics) {
+        for (const [event,listener] of nativeEvents) window.off(event,listener);
+        report.results[name+'-restore'].nativeTimeline=nativeTimeline;
+        save();
+      }
       await capture(name+'-end');
       if (await read('document.querySelector("#curtain").open')) throw Error(name+': curtain did not close');
       if (!visual && report.results[name+'-hidden'].interrupted) throw Error(name+': 后台采样被打断，请重测');
@@ -435,6 +509,7 @@ export async function checkScenePerformance(window, startup) {
     if (longOnly) { await background('minimize-65s',65000); return; }
     if (!ribbonOnly && !actionsOnly) {
       await background('minimize-3s',3000);
+      if (process.argv.includes('--short-resume-only')) return;
       if (!quick) { await background('minimize-30s',30000); await background('minimize-65s',65000); }
     }
     if (!actionsOnly) await background('tray-11s',11000,true);

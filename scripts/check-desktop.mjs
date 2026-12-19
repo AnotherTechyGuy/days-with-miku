@@ -67,7 +67,7 @@ app.once('browser-window-created', async (_event, window) => {
       page.capturePage = (rect, options) => {
         if (mode === 'background' && rect?.width === 1 && rect?.height === 1 && options?.stayHidden) {
           const now = performance.now();
-          const interval = capturePolicy === '10hz' ? 100 : Infinity;
+          const interval = capturePolicy === '10hz' ? 100 : capturePolicy === '2hz' ? 500 : Infinity;
           if (capturePolicy === 'none' || now-last < interval) return Promise.resolve(nativeImage.createEmpty());
           last = now;
         }
