@@ -71,6 +71,15 @@ export async function checkDesktopWrite(window, profile, capture) {
       referencedWorker = Boolean(worker && user.includes(worker));
       result = tool('task_send', { taskId: worker, message: second });
     } else if (last?.role === 'user' && user.includes('write-check.txt') && user.includes('first') && tools.includes('write')) {
+      if (!window.isMinimized()) {
+        const before = await read('mikuCheck.frames()');
+        window.minimize(); await wait(3000);
+        const hidden = await read('mikuCheck.frames()');
+        assert.ok(hidden <= before+3,'委托处理中隐藏应停止绘制');
+        window.restore(); window.focus(); await wait(500);
+        assert.ok(await read('mikuCheck.frames()') > hidden,'委托处理中恢复应重新绘制');
+        console.log('委托 worker 请求未返回时最小化与恢复通过');
+      }
       result = tool('write', { path: 'write-check.txt', content: 'first' });
     } else if (last?.role === 'user' && user.includes(second) && tools.includes('edit')) {
       result = tool('edit', { path: 'write-check.txt', edits: [{ oldText: 'first', newText: 'second' }] });
