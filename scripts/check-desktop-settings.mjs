@@ -246,6 +246,10 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   await click('#music [data-m=pp]');
   await until('!mikuCheck.music().playing');
   const pausedAt = await read('fixturePlayer.currentTime');
+  window.minimize(); await wait(3000); window.restore(); window.focus(); await wait(500);
+  assert.equal(await read('fixturePlayer.currentTime'),pausedAt);
+  assert.equal(await read('mikuCheck.music().playing'),false);
+  console.log('音乐暂停状态下恢复通过');
   await rm(join(folder, file(11)));
   await count(10);
   assert.equal(await read('fixturePlayer.currentTime'), pausedAt);
@@ -279,6 +283,9 @@ export async function checkSettings(window, profile, folder, provider, capture) 
   assert.equal(await read('mikuCheck.music().playing'), false);
   await click('#music [data-m=pp]');
   await until('mikuCheck.music().playing');
+  window.minimize(); await wait(3000); window.restore(); window.focus(); await wait(500);
+  assert.ok(await read('mikuCheck.music().playing'));
+  console.log('音乐播放状态下恢复通过');
   await rm(join(folder, renamed));
   await count(11);
   assert.equal(await read('mikuCheck.music().tracks[mikuCheck.music().index].file'), file(3));

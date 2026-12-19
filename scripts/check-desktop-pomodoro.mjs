@@ -156,6 +156,18 @@ export async function checkPomodoroFlow(window, shot = async () => {}, realInput
   // She types through the focus phase even with nothing of her own running.
   await a.until("window.mikuCheck?.scene()?.action === 'typing'", 30_000);
   assert.equal(await a.read("window.mikuCheck.scene().monitor"), 'replay', '打字时显示器是 PowerShell');
+  const activePhase = (await status()).phase;
+  const beforeResume = await a.read('mikuCheck.frames()');
+  window.minimize(); await wait(3000);
+  const hiddenFrames = await a.read('mikuCheck.frames()');
+  assert.ok(hiddenFrames <= beforeResume+3);
+  window.restore(); window.focus(); await wait(500);
+  const afterPhase = (await status()).phase;
+  assert.equal(afterPhase.id,activePhase.id);
+  assert.equal(afterPhase.paused,false);
+  assert.ok(afterPhase.remainingMs < activePhase.remainingMs);
+  assert.ok(await a.read('mikuCheck.frames()') > hiddenFrames);
+  console.log('专注打字时最小化与恢复、后台计时连续通过');
 
   await a.click('.focus-dial');
   await a.until(panelOpen);
